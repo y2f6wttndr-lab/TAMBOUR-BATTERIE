@@ -73,7 +73,10 @@ jobs:
       - name: Compiler
         env:
           TAMBOUR_ROLE: complet
-          BUILD_NUMBER: ${{ github.run_number }}
+          # L'ancienne app complète (dépôt ESSAI) était montée jusqu'au build 92. Le compteur de ce
+          # nouveau workflow repart à 1 : +1000 le place au-dessus pour qu'iOS / Sideloadly la voie
+          # comme une mise à jour de TAMBOUR BATTERIE (même CFBundleIdentifier), pas comme un downgrade.
+          BUILD_NUMBER: ${{ github.run_number + 1000 }}
           MARKETING_VERSION: ${{ steps.version.outputs.valeur }}
         run: bash scripts/build-ipa.sh
 
@@ -100,7 +103,7 @@ jobs:
             echo "| | |"
             echo "|---|---|"
             echo "| Version | ${{ steps.version.outputs.valeur }} |"
-            echo "| Build | ${{ github.run_number }} |"
+            echo "| Build | ${{ github.run_number + 1000 }} |"
             echo "| Commit | \`$COURT\` |"
             echo "| Rôle | \`complet\` (aucun rôle figé) |"
             echo "| Identifiant | \`com.symphonikla.tambourbatterie\` |"

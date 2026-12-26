@@ -185,8 +185,13 @@ assert.deepStrictEqual(Array.from(role('synthe').sons), ['acid', 'bassline', 'fm
   assert.ok(html.indexOf('interface/bundle-role.js') > 0 && html.indexOf('interface/bundle-role.js') < html.indexOf('interface/ui-roles.js'), 'bundle-role.js chargé avant ui-roles.js');
   const build = lire('scripts/build-ipa.sh');
   assert.ok(build.includes('TAMBOUR_ROLE') && build.includes('PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID"') && build.includes('web/interface/bundle-role.js'), 'script de build par rôle');
-  const workflow = lire('.github/workflows/ipa.yml');
-  assert.ok(workflow.includes('TAMBOUR_ROLE: ${{ matrix.role }}') && workflow.includes('TAMBOUR-RYTHME.ipa') && workflow.includes('TAMBOUR-SYNTHE.ipa'), 'workflow : deux rôles');
+  const wr = lire('.github/workflows/ipa-rythme.yml');
+  const ws = lire('.github/workflows/ipa-synthe.yml');
+  assert.ok(!fs.existsSync(path.join(ROOT, '.github/workflows/ipa.yml')), 'ancien workflow combiné retiré');
+  assert.ok(wr.includes('TAMBOUR_ROLE: rythme') && wr.includes('TAMBOUR-RYTHME.ipa') && !wr.includes('TAMBOUR-SYNTHE.ipa'), 'workflow RYTHME séparé');
+  assert.ok(ws.includes('TAMBOUR_ROLE: synthe') && ws.includes('TAMBOUR-SYNTHE.ipa') && !ws.includes('TAMBOUR-RYTHME.ipa'), 'workflow SYNTHÉ séparé');
+  assert.ok(!wr.includes('matrix:') && !ws.includes('matrix:'), 'un workflow par rôle, sans matrice partagée');
+  assert.ok(wr.includes('group: ipa-rythme-') && ws.includes('group: ipa-synthe-'), 'files de concurrence distinctes');
 
   /* 10. Chaque rôle : projet sauvegardé puis rechargé à l'identique (sérialisation + stockage local). */
   for (const id of ['rythme', 'synthe']) {

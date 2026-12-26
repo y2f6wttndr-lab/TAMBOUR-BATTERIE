@@ -172,7 +172,7 @@ assert.deepStrictEqual(Array.from(role('synthe').sons), ['acid', 'bassline', 'fm
   assert.ok(liens(TA.plan.standard()).has('t5.fx>bus.fx.entree'), 'plan historique inchangé');
   assert.ok(liens(TA.plan.standard()).has('t4.fx>bus.batterie.fx.entree'), 'plan historique : T4 batterie');
 
-  /* 9. Options de compilation : deux noms, identifiants et icônes distincts, rôle injecté avant ui-roles. */
+  /* 9. Options de compilation : bundle RYTHME / SYNTHÉ et version COMPLÈTE (aucun rôle figé). */
   const { ROLES } = require(path.join(ROOT, 'scripts', 'bundle-roles.js'));
   const rb = ROLES.rythme, sb = ROLES.synthe;
   for (const cle of ['appName', 'file', 'bundleId', 'icon']) assert.notStrictEqual(rb[cle], sb[cle], 'compilation : ' + cle + ' distinct');
@@ -192,6 +192,14 @@ assert.deepStrictEqual(Array.from(role('synthe').sons), ['acid', 'bassline', 'fm
   assert.ok(ws.includes('TAMBOUR_ROLE: synthe') && ws.includes('TAMBOUR-SYNTHE.ipa') && !ws.includes('TAMBOUR-RYTHME.ipa'), 'workflow SYNTHÉ séparé');
   assert.ok(!wr.includes('matrix:') && !ws.includes('matrix:'), 'un workflow par rôle, sans matrice partagée');
   assert.ok(wr.includes('group: ipa-rythme-') && ws.includes('group: ipa-synthe-'), 'files de concurrence distinctes');
+  const rc = ROLES.complet;
+  assert.ok(rc && rc.appName === 'TAMBOUR BATTERIE' && rc.file === 'TAMBOUR-BATTERIE' && rc.bundleId === 'com.symphonikla.tambourbatterie', 'métadonnées de la version complète');
+  assert.strictEqual(rc.icon, null, 'version complète : l’icône par défaut est laissée (pas de rôle)');
+  assert.strictEqual(new Set([rb.bundleId, sb.bundleId, rc.bundleId]).size, 3, 'trois identifiants distincts');
+  assert.ok(build.includes('rythme|synthe|complet') && build.includes('ROLE_ICON=""'), 'scripts/build-ipa.sh accepte le rôle complet');
+  const wc = lire('.github/workflows/ipa-complet.yml');
+  assert.ok(wc.includes('TAMBOUR_ROLE: complet') && wc.includes('TAMBOUR-BATTERIE.ipa') && !wc.includes('TAMBOUR-RYTHME.ipa') && !wc.includes('TAMBOUR-SYNTHE.ipa'), 'workflow COMPLET séparé');
+  assert.ok(!wc.includes('matrix:') && wc.includes('group: ipa-complet-'), 'workflow COMPLET sans matrice partagée');
 
   /* 10. Chaque rôle : projet sauvegardé puis rechargé à l'identique (sérialisation + stockage local). */
   for (const id of ['rythme', 'synthe']) {

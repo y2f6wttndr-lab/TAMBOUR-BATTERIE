@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * TAMBOUR — métadonnées des deux compilations du bundle.
- * Utilisé par scripts/build-ipa.sh et .github/workflows/ipa.yml (option TAMBOUR_ROLE).
+ * TAMBOUR — métadonnées des compilations du bundle (RYTHME, SYNTHÉ) et de la version complète.
+ * Utilisé par scripts/build-ipa.sh et les workflows IPA (option TAMBOUR_ROLE).
  */
 const ROLES = {
   rythme: {
@@ -18,6 +18,15 @@ const ROLES = {
     file: 'TAMBOUR-SYNTHE',
     bundleId: 'com.symphonikla.tamboursynthe',
     icon: 'assets/bundle/icone-synthe.png'
+  },
+  // [COMPLET] aucun rôle n'est figé dans le web embarqué : toutes les fonctions et tous les rôles
+  // de TAMBOUR BATTERIE restent disponibles. Identifiant et nom de l'application complète.
+  complet: {
+    role: 'complet',
+    appName: 'TAMBOUR BATTERIE',
+    file: 'TAMBOUR-BATTERIE',
+    bundleId: 'com.symphonikla.tambourbatterie',
+    icon: null
   }
 };
 

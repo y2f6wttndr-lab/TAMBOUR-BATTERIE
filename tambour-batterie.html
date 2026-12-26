@@ -31289,6 +31289,44 @@ const NET = (() => {
     get target() { return target; }, get remote() { return mode; }, get pilote() { return !!retour && performance.now() - retour.t < 60000; } };
 })();
 
+// [CLAVIER MPK] Notes jouées depuis le clavier du MPK sur le pupitre du Pi.
+// Le Pi envoie `mpk:<note MIDI>` en NRPN à l'iPad choisi par le sélecteur A–D : valeur > 0 = note-on
+// (vélocité), 0 = note-off. On appelle directement la piste choisie (ST.sel) de cet iPad : ça joue
+// sur tous les écrans, sans dépendre de l'écran CLAVIER ni de ZONE SÉQUENCES du MIDI.
+if (typeof CTRL !== 'undefined') {
+  const notesMpk = new Map();   // clé "mpk:<note>" -> { i, n, rec }
+  CTRL.ext('mpk', {
+    fire(r, on, vel) {
+      const num = Math.max(0, Math.min(127, +r.arg | 0));
+      const cle = String(r.arg);
+      if (on === false) {
+        const o = notesMpk.get(cle); if (!o) return;
+        notesMpk.delete(cle);
+        TB.noteOff(o.i, o.n);
+        if (o.rec) CTRL.recordEnd(o.rec);
+        return;
+      }
+      const i = (typeof ST !== 'undefined' && ST && ST.sel != null) ? ST.sel | 0 : 0;
+      const precedent = notesMpk.get(cle);
+      if (precedent) {
+        notesMpk.delete(cle);
+        TB.noteOff(precedent.i, precedent.n);
+        if (precedent.rec) CTRL.recordEnd(precedent.rec);
+      }
+      const v = Math.max(0.01, Math.min(1, Number(vel) || 0.8));
+      if (!TB.ctx) return;
+      if (TB.KIND && TB.KIND[i] === 'drum') {
+        TB.hit(i, v, num - 60);
+        CTRL.record(i, num, v);
+        return;
+      }
+      TB.noteOn(i, num, v);
+      notesMpk.set(cle, { i, n: num, rec: CTRL.record(i, num, v) });
+    },
+    label: (r) => 'CLAVIER MPK · NOTE ' + (+r.arg | 0)
+  });
+}
+
 // [MIXEUR CONSOLE] cibles distantes du nouvel etage master TAMBOUR.
 // mx:tone = tilt BASS/AIGU (0..1, 0,5 = plat) · mx:hp (nom historique) = FILTRE bipolaire : 0,5 = NEUTRE,
 // à gauche = passe-bas (grave), à droite = passe-haut (aigu) — même loi que le FILTER STRAWBERRY.

@@ -22,6 +22,10 @@ assert.ok(net.includes("label: (r) => r && r.arg === 'songs' ? 'RENVOI DES SONG'
 assert.ok(net.includes("CTRL.ext('miroir',"), 'cible miroir distincte attendue');
 assert.ok(net.includes("return r && r.arg === 'songs' ? dumpSongs() : false;"), 'miroir:songs doit répondre à la demande du Pi');
 assert.ok(net.includes("'MIROIR DES SONG'"), 'libellé miroir:songs attendu');
+// Clavier MPK : cible distante directe, indépendante de l’écran CLAVIER et de ZONE SÉQUENCES.
+assert.ok(net.includes("CTRL.ext('mpk',"), 'cible mpk attendue');
+assert.ok(net.includes('TB.noteOn(i, num, v)') && net.includes('TB.hit(i, v, num - 60)'), 'mpk:<note> doit jouer la piste choisie (note ou batterie)');
+assert.ok(net.includes('notesMpk.delete(cle)') && net.includes('CTRL.recordEnd(precedent.rec)'), 'note-off mpk au bon endroit et fin d’enregistrement');
 
 // Vérifie l’encodage/décodage avec les mêmes arrondis que messagesX/le pupitre (16383 pas).
 const plain = new Set([0, 1, 5, 9, 12, 31, 47, 63]);

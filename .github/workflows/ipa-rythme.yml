@@ -1,16 +1,16 @@
-# TAMBOUR — fabrique deux IPA NON SIGNÉES (RYTHME et SYNTHÉ) à chaque push.
+# TAMBOUR RYTHME — fabrique l'IPA NON SIGNÉE du rôle RYTHME.
 #
-#   push sur main/master/bundle → vérification puis les deux rôles (artefacts, 30 jours)
-#   tag v1.2.0            → en plus, release GitHub avec l'IPA attachée
-#   Actions → Run workflow → build à la demande, version au choix
+#   push sur main/master → vérification puis IPA RYTHME (artefact, 30 jours)
+#   tag v1.2.0          → en plus, release GitHub avec l'IPA RYTHME attachée
+#   Actions → IPA — TAMBOUR RYTHME → Run workflow → build à la demande
 #
-# L'IPA n'est pas signée : la resigner (Sideloadly, AltStore, TrollStore)
-# avant de l'installer. Voir README.md.
-name: IPA — TAMBOUR RYTHME + SYNTHÉ
+# Workflow séparé du rôle SYNTHÉ : chaque rôle a sa propre file et son propre artefact.
+# L'IPA n'est pas signée : la resigner (Sideloadly, AltStore, TrollStore) avant de l'installer.
+name: IPA — TAMBOUR RYTHME
 
 on:
   push:
-    branches: [main, master, bundle]
+    branches: [main, master]
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -19,17 +19,16 @@ on:
         required: false
         default: "1.0"
 
-# contents: write sert à créer la release quand un tag v* est poussé.
 permissions:
   contents: write
 
 concurrency:
-  group: ipa-${{ github.ref }}
+  group: ipa-rythme-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   verifier:
-    name: Vérifier les sources
+    name: Vérifier les sources — RYTHME
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -45,23 +44,10 @@ jobs:
         run: npx --yes eslint@9.39.5 .
 
   ipa:
-    name: Compiler l'IPA — ${{ matrix.app }}
+    name: Compiler l'IPA — TAMBOUR RYTHME
     needs: verifier
     runs-on: macos-26
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        include:
-          - role: rythme
-            app: TAMBOUR RYTHME
-            ipa: TAMBOUR-RYTHME.ipa
-            id: com.symphonikla.tambourrythme
-          - role: synthe
-            app: TAMBOUR SYNTHÉ
-            ipa: TAMBOUR-SYNTHE.ipa
-            id: com.symphonikla.tamboursynthe
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -84,15 +70,15 @@ jobs:
 
       - name: Compiler
         env:
-          TAMBOUR_ROLE: ${{ matrix.role }}
+          TAMBOUR_ROLE: rythme
           BUILD_NUMBER: ${{ github.run_number }}
           MARKETING_VERSION: ${{ steps.version.outputs.valeur }}
         run: bash scripts/build-ipa.sh
 
       - name: Contrôler l'IPA
         env:
-          IPA: out/${{ matrix.ipa }}
-          ROLE: ${{ matrix.role }}
+          IPA: out/TAMBOUR-RYTHME.ipa
+          ROLE: rythme
         run: |
           set -euo pipefail
           test -f "$IPA"
@@ -108,15 +94,15 @@ jobs:
         run: |
           COURT="$(printf '%s' "$GITHUB_SHA" | cut -c1-7)"
           {
-            echo "### ${{ matrix.app }} ${{ steps.version.outputs.valeur }}"
+            echo "### TAMBOUR RYTHME ${{ steps.version.outputs.valeur }}"
             echo ""
             echo "| | |"
             echo "|---|---|"
             echo "| Version | ${{ steps.version.outputs.valeur }} |"
             echo "| Build | ${{ github.run_number }} |"
             echo "| Commit | \`$COURT\` |"
-            echo "| Rôle | \`${{ matrix.role }}\` |"
-            echo "| Identifiant | \`${{ matrix.id }}\` |"
+            echo "| Rôle | \`rythme\` |"
+            echo "| Identifiant | \`com.symphonikla.tambourrythme\` |"
             echo ""
             echo "IPA **non signée** : la resigner avec Sideloadly, AltStore ou TrollStore avant installation."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -124,11 +110,11 @@ jobs:
       - name: Garder l'IPA
         uses: actions/upload-artifact@v4
         with:
-          name: TAMBOUR-${{ matrix.role }}-${{ steps.version.outputs.valeur }}-${{ github.run_number }}
+          name: TAMBOUR-rythme-${{ steps.version.outputs.valeur }}-${{ github.run_number }}
           path: |
-            out/${{ matrix.ipa }}
-            out/SHA256SUMS-${{ matrix.role }}
-            out/version-${{ matrix.role }}.txt
+            out/TAMBOUR-RYTHME.ipa
+            out/SHA256SUMS-rythme
+            out/version-rythme.txt
           if-no-files-found: error
           retention-days: 30
 
@@ -140,13 +126,9 @@ jobs:
           set -euo pipefail
           TAG="$GITHUB_REF_NAME"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" \
-              "out/${{ matrix.ipa }}" "out/SHA256SUMS-${{ matrix.role }}" "out/version-${{ matrix.role }}.txt" --clobber
+            gh release upload "$TAG" "out/TAMBOUR-RYTHME.ipa" "out/SHA256SUMS-rythme" "out/version-rythme.txt" --clobber
           else
-            gh release create "$TAG" \
-              "out/${{ matrix.ipa }}" \
-              "out/SHA256SUMS-${{ matrix.role }}" \
-              "out/version-${{ matrix.role }}.txt" \
+            gh release create "$TAG" "out/TAMBOUR-RYTHME.ipa" "out/SHA256SUMS-rythme" "out/version-rythme.txt" \
               --title "TAMBOUR $TAG" \
               --notes "IPA **non signée**. La resigner avec Sideloadly, AltStore ou TrollStore avant de l'installer."
           fi

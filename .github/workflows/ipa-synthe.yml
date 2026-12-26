@@ -1,0 +1,134 @@
+# TAMBOUR SYNTHÉ — fabrique l'IPA NON SIGNÉE du rôle SYNTHÉ.
+#
+#   push sur main/master → vérification puis IPA SYNTHÉ (artefact, 30 jours)
+#   tag v1.2.0          → en plus, release GitHub avec l'IPA SYNTHÉ attachée
+#   Actions → IPA — TAMBOUR SYNTHÉ → Run workflow → build à la demande
+#
+# Workflow séparé du rôle RYTHME : chaque rôle a sa propre file et son propre artefact.
+# L'IPA n'est pas signée : la resigner (Sideloadly, AltStore, TrollStore) avant de l'installer.
+name: IPA — TAMBOUR SYNTHÉ
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version de l'app (1.0, 1.2.0…). Vide = déduite du tag, sinon 1.0."
+        required: false
+        default: "1.0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ipa-synthe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verifier:
+    name: Vérifier les sources — SYNTHÉ
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vérifier que l'app est complète
+        run: node outils/verifier.js
+      - name: Lancer les tests
+        run: node outils/tester.js
+      - name: Vérifier le style
+        run: npx --yes eslint@9.39.5 .
+
+  ipa:
+    name: Compiler l'IPA — TAMBOUR SYNTHÉ
+    needs: verifier
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Version
+        id: version
+        env:
+          VERSION_INPUT: ${{ github.event.inputs.version }}
+        run: |
+          set -euo pipefail
+          VERSION="${VERSION_INPUT:-1.0}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then VERSION="${GITHUB_REF_NAME#v}"; fi
+          # CFBundleShortVersionString : uniquement des nombres séparés par des points
+          VERSION="$(printf '%s' "$VERSION" | grep -Eo '^[0-9]+(\.[0-9]+){0,2}' || true)"
+          [ -n "$VERSION" ] || VERSION="1.0"
+          echo "valeur=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Version $VERSION"
+
+      - name: Compiler
+        env:
+          TAMBOUR_ROLE: synthe
+          BUILD_NUMBER: ${{ github.run_number }}
+          MARKETING_VERSION: ${{ steps.version.outputs.valeur }}
+        run: bash scripts/build-ipa.sh
+
+      - name: Contrôler l'IPA
+        env:
+          IPA: out/TAMBOUR-SYNTHE.ipa
+          ROLE: synthe
+        run: |
+          set -euo pipefail
+          test -f "$IPA"
+          unzip -l "$IPA" | head -20
+          unzip -p "$IPA" Payload/App.app/Info.plist > /dev/null
+          test -f out/SHA256SUMS
+          test -f "out/SHA256SUMS-${ROLE}"
+          test -f "out/version-${ROLE}.txt"
+          grep -q "^role=${ROLE}$" "out/version-${ROLE}.txt"
+          du -h "$IPA"
+
+      - name: Résumé
+        run: |
+          COURT="$(printf '%s' "$GITHUB_SHA" | cut -c1-7)"
+          {
+            echo "### TAMBOUR SYNTHÉ ${{ steps.version.outputs.valeur }}"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Version | ${{ steps.version.outputs.valeur }} |"
+            echo "| Build | ${{ github.run_number }} |"
+            echo "| Commit | \`$COURT\` |"
+            echo "| Rôle | \`synthe\` |"
+            echo "| Identifiant | \`com.symphonikla.tamboursynthe\` |"
+            echo ""
+            echo "IPA **non signée** : la resigner avec Sideloadly, AltStore ou TrollStore avant installation."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Garder l'IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: TAMBOUR-synthe-${{ steps.version.outputs.valeur }}-${{ github.run_number }}
+          path: |
+            out/TAMBOUR-SYNTHE.ipa
+            out/SHA256SUMS-synthe
+            out/version-synthe.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Release (tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "out/TAMBOUR-SYNTHE.ipa" "out/SHA256SUMS-synthe" "out/version-synthe.txt" --clobber
+          else
+            gh release create "$TAG" "out/TAMBOUR-SYNTHE.ipa" "out/SHA256SUMS-synthe" "out/version-synthe.txt" \
+              --title "TAMBOUR $TAG" \
+              --notes "IPA **non signée**. La resigner avec Sideloadly, AltStore ou TrollStore avant de l'installer."
+          fi

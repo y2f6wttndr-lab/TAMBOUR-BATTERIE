@@ -200,7 +200,7 @@ assert.deepStrictEqual(Array.from(role('synthe').sons), ['acid', 'bassline', 'fm
   const wc = lire('.github/workflows/ipa-complet.yml');
   assert.ok(wc.includes('TAMBOUR_ROLE: complet') && wc.includes('TAMBOUR-BATTERIE.ipa') && !wc.includes('TAMBOUR-RYTHME.ipa') && !wc.includes('TAMBOUR-SYNTHE.ipa'), 'workflow COMPLET séparé');
   assert.ok(!wc.includes('matrix:') && wc.includes('group: ipa-complet-'), 'workflow COMPLET sans matrice partagée');
-  assert.ok(wc.includes('BUILD_NUMBER: ${{ github.run_number + 1000 }}'), 'version complète : build au-dessus de l’ancienne app (92) pour la mise à jour Sideloadly');
+  assert.ok(wc.includes('BUILD_NUMBER: ${{ steps.build.outputs.numero }}') && wc.includes('GITHUB_RUN_NUMBER} + 1000'), 'version complète : build au-dessus de l’ancienne app (92) pour la mise à jour Sideloadly');
 
   /* 10. Chaque rôle : projet sauvegardé puis rechargé à l'identique (sérialisation + stockage local). */
   for (const id of ['rythme', 'synthe']) {

@@ -21336,6 +21336,10 @@ const MODULES = (() => {
   const ALL = ['mix', 'edit', 'clav', 'fx', 'morph', 'reg'];
   // ecrans : écrans que le module utilise (U.screens) ; pages : pages du SMC montrées ; touches : mem, dj, pads, perso
   const LIST = [
+    // [FULL BUNDLE] rôle unique de la version complète : tout TAMBOUR BATTERIE, sans aucune liste blanche.
+    //   sons absent = tous les sons ; routage absent = plan historique (T1–T4 batterie, T5–T8 synthé).
+    { id: 'fullbundle', n: 'FULL BUNDLE', d: 'Version complète : les 8 pistes, tous les sons, tous les écrans et tous les modules de TAMBOUR BATTERIE, sans restriction.', niveaux: ['A', 'B'], moteur: 1,
+      ecrans: ['pistes', 'clavier', 'effets', 'reglages', 'dj', 'duo', 'pads', 'perso', 'sampler'], pages: ALL, touches: ['mem', 'dj', 'pads', 'perso'], depart: 'mix', eco: 0 },
     // [BUNDLE] les deux rôles livrés : mêmes pages, même clavier, même aléatoire ; seuls les sons permis changent.
     //   RYTHME : les 8 pistes batterie (2 blocs de 4) et l'acoustique.
     //   SYNTHÉ : 303, bassline, FM, nappes et acoustique.
@@ -21426,16 +21430,17 @@ const MODULES = (() => {
   }
   const niveau = () => choisi() || (mesure() && mesure().n) || estime();
   function setNiveau(v) { try { if (v) STORE.ecrireTexte(KEY, v); else STORE.retirer(KEY); } catch (e) { /* rien */ } }
-  const pour = (niv) => LIST.filter((m) => m.niveaux.includes(niv));
+  // [BUNDLE] dans une compilation à rôle figé, un seul rôle est proposé : celui de la compilation.
+  const roleBuild = () => {
+    const b = typeof globalThis !== 'undefined' ? globalThis.TAMBOUR_BUNDLE_ROLE : '';
+    return typeof b === 'string' && LIST.some((m) => m.id === b) ? b : '';
+  };
+  const pour = (niv) => { const b = roleBuild(); return b ? LIST.filter((m) => m.id === b) : LIST.filter((m) => m.niveaux.includes(niv)); };
   const NOMS = { A: 'A · COMPLET', B: 'B · ALLÉGÉ', C: 'C · TÉLÉCOMMANDE' };
   // le démarrage attend la fin d'une mesure en cours (elle rend hors ligne, sans son)
   const attendre = () => MESURE || Promise.resolve();
   // [BUNDLE] dans une compilation à rôle figé, le rôle proposé est celui de la compilation.
-  const propose = () => {
-    const b = typeof globalThis !== 'undefined' ? globalThis.TAMBOUR_BUNDLE_ROLE : '';
-    if ((b === 'rythme' || b === 'synthe') && LIST.some((m) => m.id === b)) return b;
-    return PROPOSE[niveau()];
-  };
+  const propose = () => roleBuild() || PROPOSE[niveau()];
   return { LIST, ALL, PROPOSE, NOMS, get, roles, niveau, estime, choisi, setNiveau, pour, propose, mesure, mesurer, mesureAuto, setMesure, attendre };
 })();
 
@@ -29109,8 +29114,8 @@ const REG = (() => {
       const list = h('div', { class: 'rl' }); ROLE.list().forEach((r) => list.append(btn(r.n + (r.remote ? ' · SANS SON' : ''), () => { ROLE.apply(r.id); open('role'); }, ROLE.cur() === r.id ? 'on' : '')));
       const Rcur = ROLE.get(ROLE.cur());
       out.push(line('RÔLE', list),
-        h('p', { class: 'rpara' }, Rcur.d + ' Ce choix est retenu par cet appareil et repris au démarrage. Appui long sur le BPM : changer de rôle de partout.'),
-        h('p', { class: 'rpara' }, 'LES RÔLES MARQUÉS « SANS SON » (TÉLÉCOMMANDE, TÉLÉCOMMANDE iPAD MINI) N’ONT AUCUN MOTEUR AUDIO : CET iPAD NE JOUE RIEN, IL PILOTE UN AUTRE TAMBOUR. POUR REJOUER ICI, PRENEZ BOÎTE À RYTHMES (OU 4 PISTES), PUIS RÉGLAGES › MIDI › PILOTER PAR = PERSONNE (JOUER ICI).'),
+        h('p', { class: 'rpara' }, Rcur.d + (ROLE.buildRole ? ' Rôle unique de cette version complète : ' + Rcur.n + '.' : ' Ce choix est retenu par cet appareil et repris au démarrage. Appui long sur le BPM : changer de rôle de partout.')),
+        ...(ROLE.buildRole ? [] : [h('p', { class: 'rpara' }, 'LES RÔLES MARQUÉS « SANS SON » (TÉLÉCOMMANDE, TÉLÉCOMMANDE iPAD MINI) N’ONT AUCUN MOTEUR AUDIO : CET iPAD NE JOUE RIEN, IL PILOTE UN AUTRE TAMBOUR. POUR REJOUER ICI, PRENEZ BOÎTE À RYTHMES (OU 4 PISTES), PUIS RÉGLAGES › MIDI › PILOTER PAR = PERSONNE (JOUER ICI).')]),
         ...(Rcur.remote ? [line('REVENIR', btn('REVENIR AU JEU LOCAL', () => {
           ST.netMode = false; ST.netOut = ''; NET.setTarget(''); NET.setMode(false); CTRL.saveSoon();
           const p = MODULES.propose(); ROLE.apply(p && p !== 'mini' ? p : 'rythme'); open('role');
@@ -29128,6 +29133,7 @@ const REG = (() => {
           else { toast('MESURE EN COURS · TROIS SECONDES DE MUSIQUE, SANS SON'); const r = await MODULES.mesurer(); toast(r ? 'NIVEAU ' + MODULES.NOMS[r.n] + ' · ×' + String(r.f.toFixed(1)).replace('.', ',') : 'MESURE IMPOSSIBLE ICI'); }
           open('role');
         }), h('span', { class: 'rnote' }, 'rendu silencieux de trois secondes ; sans choix, la mesure remplace l’estimation'))); }
+      if (ROLE.buildRole) return out;
       const nm = h('input', { class: 'mem-in', type: 'text', maxlength: '28', value: ROLE.get(ROLE.cur()).n + ' (COPIE)', 'aria-label': 'Nom du rôle copié' });
       nm.addEventListener('keydown', (e) => e.stopPropagation());
       out.push(line('COPIER', nm, btn('COPIER CE RÔLE', () => { const C = ROLE.copy(ROLE.cur(), nm.value); ROLE.apply(C.id); open('role'); })));
@@ -30322,8 +30328,9 @@ const FACEPLATE = (() => {
 <!-- [BUNDLE] rôle figé par la compilation (rempli dans web/ par scripts/build-ipa.sh ; vide en développement) -->
 <script>
 /* interface/bundle-role.js */
-/* [BUNDLE] rôle de la compilation. En développement, aucun rôle n'est imposé.
- * scripts/build-ipa.sh remplace ce fichier dans web/ par TAMBOUR_BUNDLE_ROLE = 'rythme' ou 'synthe'. */
+/* [BUNDLE] rôle de la compilation. La version complète TAMBOUR BATTERIE n'a qu'un seul rôle : FULL BUNDLE.
+ * scripts/build-ipa.sh remplace ce fichier dans web/ par TAMBOUR_BUNDLE_ROLE = 'rythme', 'synthe' ou 'fullbundle'. */
+window.TAMBOUR_BUNDLE_ROLE = 'fullbundle';
 
 </script>
 <script>
@@ -30341,7 +30348,7 @@ const ROLE = (() => {
   const ALL = MODULES.ALL;
   // start : une page (mix, edit…) ou un écran à part (dj, pads, perso, sampler)
   const BUILT = MODULES.roles();
-  // [BUNDLE] une compilation peut verrouiller son rôle (TAMBOUR_BUNDLE_ROLE = rythme | synthe).
+  // [BUNDLE] une compilation peut verrouiller son rôle (TAMBOUR_BUNDLE_ROLE = rythme | synthe | fullbundle).
   const ROLE_BUILD = (typeof globalThis !== 'undefined' && typeof globalThis.TAMBOUR_BUNDLE_ROLE === 'string'
     && BUILT.some((r) => r.id === globalThis.TAMBOUR_BUNDLE_ROLE)) ? globalThis.TAMBOUR_BUNDLE_ROLE : '';
   let mine = [], cur = ROLE_BUILD || 'rythme', ready = false;

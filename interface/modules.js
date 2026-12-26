@@ -17,6 +17,10 @@ const MODULES = (() => {
   const ALL = ['mix', 'edit', 'clav', 'fx', 'morph', 'reg'];
   // ecrans : écrans que le module utilise (U.screens) ; pages : pages du SMC montrées ; touches : mem, dj, pads, perso
   const LIST = [
+    // [FULL BUNDLE] rôle unique de la version complète : tout TAMBOUR BATTERIE, sans aucune liste blanche.
+    //   sons absent = tous les sons ; routage absent = plan historique (T1–T4 batterie, T5–T8 synthé).
+    { id: 'fullbundle', n: 'FULL BUNDLE', d: 'Version complète : les 8 pistes, tous les sons, tous les écrans et tous les modules de TAMBOUR BATTERIE, sans restriction.', niveaux: ['A', 'B'], moteur: 1,
+      ecrans: ['pistes', 'clavier', 'effets', 'reglages', 'dj', 'duo', 'pads', 'perso', 'sampler'], pages: ALL, touches: ['mem', 'dj', 'pads', 'perso'], depart: 'mix', eco: 0 },
     // [BUNDLE] les deux rôles livrés : mêmes pages, même clavier, même aléatoire ; seuls les sons permis changent.
     //   RYTHME : les 8 pistes batterie (2 blocs de 4) et l'acoustique.
     //   SYNTHÉ : 303, bassline, FM, nappes et acoustique.
@@ -107,15 +111,16 @@ const MODULES = (() => {
   }
   const niveau = () => choisi() || (mesure() && mesure().n) || estime();
   function setNiveau(v) { try { if (v) STORE.ecrireTexte(KEY, v); else STORE.retirer(KEY); } catch (e) { /* rien */ } }
-  const pour = (niv) => LIST.filter((m) => m.niveaux.includes(niv));
+  // [BUNDLE] dans une compilation à rôle figé, un seul rôle est proposé : celui de la compilation.
+  const roleBuild = () => {
+    const b = typeof globalThis !== 'undefined' ? globalThis.TAMBOUR_BUNDLE_ROLE : '';
+    return typeof b === 'string' && LIST.some((m) => m.id === b) ? b : '';
+  };
+  const pour = (niv) => { const b = roleBuild(); return b ? LIST.filter((m) => m.id === b) : LIST.filter((m) => m.niveaux.includes(niv)); };
   const NOMS = { A: 'A · COMPLET', B: 'B · ALLÉGÉ', C: 'C · TÉLÉCOMMANDE' };
   // le démarrage attend la fin d'une mesure en cours (elle rend hors ligne, sans son)
   const attendre = () => MESURE || Promise.resolve();
   // [BUNDLE] dans une compilation à rôle figé, le rôle proposé est celui de la compilation.
-  const propose = () => {
-    const b = typeof globalThis !== 'undefined' ? globalThis.TAMBOUR_BUNDLE_ROLE : '';
-    if ((b === 'rythme' || b === 'synthe') && LIST.some((m) => m.id === b)) return b;
-    return PROPOSE[niveau()];
-  };
+  const propose = () => roleBuild() || PROPOSE[niveau()];
   return { LIST, ALL, PROPOSE, NOMS, get, roles, niveau, estime, choisi, setNiveau, pour, propose, mesure, mesurer, mesureAuto, setMesure, attendre };
 })();

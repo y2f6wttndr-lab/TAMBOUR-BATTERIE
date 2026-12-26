@@ -3,12 +3,12 @@
 #
 #   TAMBOUR_ROLE=rythme bash scripts/build-ipa.sh
 #   TAMBOUR_ROLE=synthe bash scripts/build-ipa.sh
-#   TAMBOUR_ROLE=complet bash scripts/build-ipa.sh   (version complète : aucun rôle figé)
+#   TAMBOUR_ROLE=fullbundle bash scripts/build-ipa.sh   (version complète : rôle unique FULL BUNDLE)
 #   BUILD_NUMBER=42 MARKETING_VERSION=1.2.0 TAMBOUR_ROLE=rythme bash scripts/build-ipa.sh
 #   REFAIRE_IOS=1 bash scripts/build-ipa.sh     (repart d'un projet ios/ neuf)
 #
 # Prérequis : macOS, Xcode 26+, Node 22+.
-# TAMBOUR_ROLE : rythme (défaut), synthe (bundle) ou complet (toutes les fonctions, aucun rôle figé).
+# TAMBOUR_ROLE : rythme (défaut), synthe (bundle) ou fullbundle (version complète, rôle FULL BUNDLE).
 # Sortie : out/TAMBOUR-RYTHME.ipa, out/TAMBOUR-SYNTHE.ipa ou out/TAMBOUR-BATTERIE.ipa,
 #          out/SHA256SUMS, out/version.txt
 # Licence : GPL-3.0 (voir CREDITS.md).
@@ -17,7 +17,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 ROLE="${TAMBOUR_ROLE:-rythme}"
-case "$ROLE" in rythme|synthe|complet) ;; *) echo "✗ TAMBOUR_ROLE inconnu : $ROLE (attendu : rythme, synthe ou complet)" >&2; exit 1 ;; esac
+case "$ROLE" in rythme|synthe|fullbundle) ;; *) echo "✗ TAMBOUR_ROLE inconnu : $ROLE (attendu : rythme, synthe ou fullbundle)" >&2; exit 1 ;; esac
 BUILD_NUMBER="${BUILD_NUMBER:-1}"
 MARKETING_VERSION="${MARKETING_VERSION:-1.0}"
 
@@ -32,18 +32,10 @@ NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
 APP_NAME="$(node -p "require('./scripts/bundle-roles.js').ROLES['$ROLE'].file")"
 APP_LABEL="$(node -p "require('./scripts/bundle-roles.js').ROLES['$ROLE'].appName")"
 BUNDLE_ID="$(node -p "require('./scripts/bundle-roles.js').ROLES['$ROLE'].bundleId")"
-ROLE_ICON="$(node -p "require('./scripts/bundle-roles.js').ROLES['$ROLE'].icon")"
-if [ "$ROLE" = "complet" ]; then
-  ROLE_ICON=""
-else
-  [ -f "$ROLE_ICON" ] || die "icône du rôle introuvable : $ROLE_ICON"
-fi
+ROLE_ICON="$(node -p "require('./scripts/bundle-roles.js').ROLES['$ROLE'].icon || ''")"
+[ -z "$ROLE_ICON" ] || [ -f "$ROLE_ICON" ] || die "icône du rôle introuvable : $ROLE_ICON"
 
-if [ "$ROLE" = "complet" ]; then
-  echo "── $APP_LABEL · version complète (aucun rôle figé) · version $MARKETING_VERSION ($BUILD_NUMBER)"
-else
-  echo "── $APP_LABEL · rôle $ROLE · version $MARKETING_VERSION ($BUILD_NUMBER)"
-fi
+echo "── $APP_LABEL · rôle $ROLE · version $MARKETING_VERSION ($BUILD_NUMBER)"
 xcodebuild -version | sed 's/^/   /'
 
 echo "── vérification des sources"
@@ -63,13 +55,9 @@ for f in web/index.html web/audiotester.html web/midi-ios.js \
   [ -f "$f" ] || die "$f manque dans web/"
 done
 
-if [ "$ROLE" = "complet" ]; then
-  echo "── version complète : web/interface/bundle-role.js reste vide (aucun rôle figé)"
-else
-  echo "── rôle figé dans web/ : $ROLE"
-  printf "window.TAMBOUR_BUNDLE_ROLE = '%s';\n" "$ROLE" > web/interface/bundle-role.js
-  ROLE_LABEL="$APP_LABEL" node -e 'const fs=require("fs");const p="web/index.html";let s=fs.readFileSync(p,"utf8");s=s.replace(/<title>[^<]*<\/title>/, "<title>"+process.env.ROLE_LABEL+"</title>");fs.writeFileSync(p,s);'
-fi
+echo "── rôle figé dans web/ : $ROLE"
+printf "window.TAMBOUR_BUNDLE_ROLE = '%s';\n" "$ROLE" > web/interface/bundle-role.js
+ROLE_LABEL="$APP_LABEL" node -e 'const fs=require("fs");const p="web/index.html";let s=fs.readFileSync(p,"utf8");s=s.replace(/<title>[^<]*<\/title>/, "<title>"+process.env.ROLE_LABEL+"</title>");fs.writeFileSync(p,s);'
 
 echo "── module natif (LinkKit, Mixfader)"
 [ -d LinkKit.xcframework ] || die "LinkKit.xcframework manquant à la racine du dépôt."
@@ -132,7 +120,7 @@ if [ -f "$PLIST" ]; then
   plutil -lint "$PLIST"
 fi
 
-if [ "$ROLE" != "complet" ]; then
+if [ -n "$ROLE_ICON" ]; then
   echo "── icône du rôle : $ROLE_ICON"
   ICON_DIR="ios/App/App/Assets.xcassets/AppIcon.appiconset"
   [ -d "$ICON_DIR" ] || die "dossier d'icône iOS introuvable : $ICON_DIR"
@@ -143,6 +131,8 @@ if [ "$ROLE" != "complet" ]; then
     ICON_N=$((ICON_N + 1))
   done
   [ "$ICON_N" -gt 0 ] || die "aucune icône à remplacer dans $ICON_DIR"
+else
+  echo "── icône : icône par défaut conservée"
 fi
 
 echo "── compilation Release (sans signature)"

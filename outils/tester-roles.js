@@ -64,6 +64,21 @@ for (const id of ['rythme', 'synthe']) {
 assert.deepStrictEqual(Array.from(role('rythme').sons), ['drum', 'acoustique']);
 assert.deepStrictEqual(Array.from(role('synthe').sons), ['acid', 'bassline', 'fm', 'nappe', 'acoustique']);
 
+/* 1 bis. FULL BUNDLE : rôle unique de la version complète, il ouvre tout et n'impose aucune liste blanche. */
+const fullBundle = role('fullbundle');
+assert.ok(fullBundle, 'rôle FULL BUNDLE absent');
+assert.strictEqual(fullBundle.n, 'FULL BUNDLE');
+assert.deepStrictEqual(Array.from(fullBundle.pages), ['mix', 'edit', 'clav', 'fx', 'morph', 'reg']);
+assert.deepStrictEqual(Array.from(fullBundle.keys), ['mem', 'dj', 'pads', 'perso']);
+for (const ecran of ['pistes', 'clavier', 'effets', 'reglages', 'dj', 'duo', 'pads', 'perso', 'sampler']) {
+  assert.ok(fullBundle.ecrans.includes(ecran), 'FULL BUNDLE : écran permis ' + ecran);
+}
+assert.strictEqual(fullBundle.sons, null, 'FULL BUNDLE : tous les sons');
+assert.strictEqual(fullBundle.kit, null, 'FULL BUNDLE : aucun kit imposé');
+assert.strictEqual(fullBundle.routage, null, 'FULL BUNDLE : routage historique (tout)');
+assert.strictEqual(fullBundle.start, 'mix');
+assert.strictEqual(fullBundle.eco, 0);
+
 (async () => {
   /* 2. RYTHME : les 8 pistes proposent BATTERIE + ACOUSTIQUE, jamais un son interdit ; rien n'est réservé à T1–T4. */
   TB.perimetre.set(role('rythme').sons, role('rythme').kit);
@@ -87,6 +102,12 @@ assert.deepStrictEqual(Array.from(role('synthe').sons), ['acid', 'bassline', 'fm
 
   /* 4. Aucun rôle historique (sans liste blanche) n'est modifié. */
   TB.perimetre.set(null);
+  assert.deepStrictEqual(types(0).slice(0, 4), ['drum', 'voix', 'fm', 'animal']);
+  assert.ok(types(7).includes('acoustique'));
+
+  /* 4 bis. FULL BUNDLE ne restreint rien : mêmes sons que le rôle historique, sans normalisation. */
+  TB.perimetre.set(fullBundle.sons, fullBundle.kit, fullBundle.routage);
+  assert.strictEqual(TB.perimetre.get(), null, 'FULL BUNDLE : périmètre sons nul (tous)');
   assert.deepStrictEqual(types(0).slice(0, 4), ['drum', 'voix', 'fm', 'animal']);
   assert.ok(types(7).includes('acoustique'));
 
@@ -172,7 +193,7 @@ assert.deepStrictEqual(Array.from(role('synthe').sons), ['acid', 'bassline', 'fm
   assert.ok(liens(TA.plan.standard()).has('t5.fx>bus.fx.entree'), 'plan historique inchangé');
   assert.ok(liens(TA.plan.standard()).has('t4.fx>bus.batterie.fx.entree'), 'plan historique : T4 batterie');
 
-  /* 9. Options de compilation : bundle RYTHME / SYNTHÉ et version COMPLÈTE (aucun rôle figé). */
+  /* 9. Options de compilation : bundle RYTHME / SYNTHÉ et version COMPLÈTE (rôle unique FULL BUNDLE). */
   const { ROLES } = require(path.join(ROOT, 'scripts', 'bundle-roles.js'));
   const rb = ROLES.rythme, sb = ROLES.synthe;
   for (const cle of ['appName', 'file', 'bundleId', 'icon']) assert.notStrictEqual(rb[cle], sb[cle], 'compilation : ' + cle + ' distinct');
@@ -192,15 +213,37 @@ assert.deepStrictEqual(Array.from(role('synthe').sons), ['acid', 'bassline', 'fm
   assert.ok(ws.includes('TAMBOUR_ROLE: synthe') && ws.includes('TAMBOUR-SYNTHE.ipa') && !ws.includes('TAMBOUR-RYTHME.ipa'), 'workflow SYNTHÉ séparé');
   assert.ok(!wr.includes('matrix:') && !ws.includes('matrix:'), 'un workflow par rôle, sans matrice partagée');
   assert.ok(wr.includes('group: ipa-rythme-') && ws.includes('group: ipa-synthe-'), 'files de concurrence distinctes');
-  const rc = ROLES.complet;
-  assert.ok(rc && rc.appName === 'TAMBOUR BATTERIE' && rc.file === 'TAMBOUR-BATTERIE' && rc.bundleId === 'com.symphonikla.tambourbatterie', 'métadonnées de la version complète');
-  assert.strictEqual(rc.icon, null, 'version complète : l’icône par défaut est laissée (pas de rôle)');
-  assert.strictEqual(new Set([rb.bundleId, sb.bundleId, rc.bundleId]).size, 3, 'trois identifiants distincts');
-  assert.ok(build.includes('rythme|synthe|complet') && build.includes('ROLE_ICON=""'), 'scripts/build-ipa.sh accepte le rôle complet');
+  const rf = ROLES.fullbundle;
+  assert.ok(rf && rf.role === 'fullbundle' && rf.appName === 'TAMBOUR BATTERIE' && rf.file === 'TAMBOUR-BATTERIE' && rf.bundleId === 'com.symphonikla.tambourbatterie', 'métadonnées de la version complète FULL BUNDLE');
+  assert.strictEqual(rf.icon, null, 'version complète : l’icône par défaut est laissée');
+  assert.ok(!ROLES.complet, 'l’ancien rôle « complet » sans nom est retiré');
+  assert.strictEqual(new Set([rb.bundleId, sb.bundleId, rf.bundleId]).size, 3, 'trois identifiants distincts');
+  assert.ok(build.includes('rythme|synthe|fullbundle'), 'scripts/build-ipa.sh accepte le rôle FULL BUNDLE');
+  assert.ok(!build.includes('aucun rôle figé') && !build.includes('reste vide'), 'la version complète fige son rôle');
+  assert.ok(build.includes('window.TAMBOUR_BUNDLE_ROLE = \'%s\''), 'le rôle de la version complète est injecté dans bundle-role.js');
   const wc = lire('.github/workflows/ipa-complet.yml');
-  assert.ok(wc.includes('TAMBOUR_ROLE: complet') && wc.includes('TAMBOUR-BATTERIE.ipa') && !wc.includes('TAMBOUR-RYTHME.ipa') && !wc.includes('TAMBOUR-SYNTHE.ipa'), 'workflow COMPLET séparé');
+  assert.ok(wc.includes('TAMBOUR_ROLE: fullbundle') && wc.includes('TAMBOUR-BATTERIE.ipa') && !wc.includes('TAMBOUR-RYTHME.ipa') && !wc.includes('TAMBOUR-SYNTHE.ipa'), 'workflow COMPLET séparé');
   assert.ok(!wc.includes('matrix:') && wc.includes('group: ipa-complet-'), 'workflow COMPLET sans matrice partagée');
+  assert.ok(wc.includes('SHA256SUMS-fullbundle') && wc.includes('version-fullbundle.txt') && wc.includes("grep -q '^role=fullbundle$'"), 'workflow COMPLET : fichiers du rôle FULL BUNDLE');
+  assert.ok(wc.includes('FULL BUNDLE') && !wc.includes('aucun rôle figé'), 'workflow COMPLET : rôle FULL BUNDLE affiché');
   assert.ok(wc.includes('BUILD_NUMBER: ${{ steps.build.outputs.numero }}') && wc.includes('GITHUB_RUN_NUMBER} + 1000'), 'version complète : build au-dessus de l’ancienne app (92) pour la mise à jour Sideloadly');
+
+  /* 9 bis. Version complète : UN SEUL rôle proposé, FULL BUNDLE, et il est verrouillé. */
+  const roleSrc = lire('interface/bundle-role.js');
+  assert.ok(/window\.TAMBOUR_BUNDLE_ROLE\s*=\s*'fullbundle'/.test(roleSrc), 'version complète : bundle-role.js livre FULL BUNDLE');
+  ctx.TAMBOUR_BUNDLE_ROLE = 'fullbundle';
+  vm.runInContext(lire('interface/ui-roles.js'), ctx, { filename: 'interface/ui-roles.js' });
+  const ROLE_UI = vm.runInContext('ROLE', ctx);
+  assert.strictEqual(ROLE_UI.buildRole, 'fullbundle');
+  assert.strictEqual(ROLE_UI.cur(), 'fullbundle');
+  assert.deepStrictEqual(Array.from(ROLE_UI.list(), (r) => r.id), ['fullbundle'], 'version complète : un seul rôle');
+  assert.deepStrictEqual(Array.from(ROLE_UI.list(), (r) => r.n), ['FULL BUNDLE']);
+  assert.strictEqual(MODULES.propose(), 'fullbundle', 'version complète : le rôle proposé est FULL BUNDLE');
+  assert.deepStrictEqual(Array.from(MODULES.pour('A'), (m) => m.id), ['fullbundle'], 'version complète : un seul rôle prévu au niveau A');
+  assert.deepStrictEqual(Array.from(MODULES.pour('B'), (m) => m.id), ['fullbundle'], 'version complète : un seul rôle prévu au niveau B');
+  for (const t of ['pistes', 'clavier', 'effets', 'reglages', 'dj', 'pads', 'perso', 'sampler']) assert.ok(ROLE_UI.ecransOK(t), 'FULL BUNDLE : écran permis ' + t);
+  ROLE_UI.apply('rythme');
+  assert.strictEqual(ROLE_UI.cur(), 'fullbundle', 'version complète : impossible de sortir de FULL BUNDLE');
 
   /* 10. Chaque rôle : projet sauvegardé puis rechargé à l'identique (sérialisation + stockage local). */
   for (const id of ['rythme', 'synthe']) {

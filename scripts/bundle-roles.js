@@ -19,10 +19,10 @@ const ROLES = {
     bundleId: 'com.symphonikla.tamboursynthe',
     icon: 'assets/bundle/icone-synthe.png'
   },
-  // [COMPLET] aucun rôle n'est figé dans le web embarqué : toutes les fonctions et tous les rôles
-  // de TAMBOUR BATTERIE restent disponibles. Identifiant et nom de l'application complète.
-  complet: {
-    role: 'complet',
+  // [FULL BUNDLE] version complète : un seul rôle, FULL BUNDLE (tout TAMBOUR BATTERIE : tous les
+  // sons, tous les écrans, toutes les fonctions). Identifiant et nom de l'application complète.
+  fullbundle: {
+    role: 'fullbundle',
     appName: 'TAMBOUR BATTERIE',
     file: 'TAMBOUR-BATTERIE',
     bundleId: 'com.symphonikla.tambourbatterie',
@@ -36,7 +36,7 @@ if (require.main === module) {
   const cle = process.argv[2] || 'rythme';
   const r = ROLES[cle];
   if (!r) {
-    console.error('Rôle inconnu : ' + cle + ' (attendu : rythme ou synthe)');
+    console.error('Rôle inconnu : ' + cle + ' (attendu : rythme, synthe ou fullbundle)');
     process.exit(2);
   }
   for (const [k, v] of Object.entries(r)) console.log(k + '=' + v);

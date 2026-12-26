@@ -1,14 +1,14 @@
-# TAMBOUR BATTERIE COMPLÈTE — fabrique l'IPA NON SIGNÉE de la version complète.
+# TAMBOUR BATTERIE COMPLÈTE — fabrique l'IPA NON SIGNÉE de la version complète (rôle unique FULL BUNDLE).
 #
 #   push sur main/master → vérification puis IPA TAMBOUR BATTERIE (artefact, 30 jours)
 #   tag v1.2.0          → en plus, release GitHub avec l'IPA complète attachée
-#   Actions → IPA — TAMBOUR BATTERIE COMPLÈTE → Run workflow → build à la demande
+#   Actions → IPA — TAMBOUR BATTERIE COMPLÈTE · FULL BUNDLE → Run workflow → build à la demande
 #
-# Version complète : aucun rôle n'est figé (web/interface/bundle-role.js reste vide), toutes les
-# fonctions et tous les rôles de TAMBOUR BATTERIE sont disponibles. Workflow distinct des deux
-# workflows du bundle RYTHME et SYNTHÉ.
+# Version complète : la compilation fige le rôle unique FULL BUNDLE (tout TAMBOUR BATTERIE : tous
+# les sons, tous les écrans, toutes les fonctions). Workflow distinct des deux workflows du bundle
+# RYTHME et SYNTHÉ.
 # L'IPA n'est pas signée : la resigner (Sideloadly, AltStore, TrollStore) avant de l'installer.
-name: IPA — TAMBOUR BATTERIE COMPLÈTE
+name: IPA — TAMBOUR BATTERIE COMPLÈTE · FULL BUNDLE
 
 on:
   push:
@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   verifier:
-    name: Vérifier les sources — COMPLET
+    name: Vérifier les sources — FULL BUNDLE
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -46,7 +46,7 @@ jobs:
         run: npx --yes eslint@9.39.5 .
 
   ipa:
-    name: Compiler l'IPA — TAMBOUR BATTERIE COMPLÈTE
+    name: Compiler l'IPA — TAMBOUR BATTERIE (FULL BUNDLE)
     needs: verifier
     runs-on: macos-26
     timeout-minutes: 45
@@ -80,7 +80,7 @@ jobs:
 
       - name: Compiler
         env:
-          TAMBOUR_ROLE: complet
+          TAMBOUR_ROLE: fullbundle
           BUILD_NUMBER: ${{ steps.build.outputs.numero }}
           MARKETING_VERSION: ${{ steps.version.outputs.valeur }}
         run: bash scripts/build-ipa.sh
@@ -93,24 +93,24 @@ jobs:
           unzip -l "$IPA" | head -20
           unzip -p "$IPA" Payload/App.app/Info.plist > /dev/null
           test -f out/SHA256SUMS
-          test -f out/SHA256SUMS-complet
+          test -f out/SHA256SUMS-fullbundle
           test -f out/version.txt
-          test -f out/version-complet.txt
-          grep -q '^role=complet$' out/version-complet.txt
+          test -f out/version-fullbundle.txt
+          grep -q '^role=fullbundle$' out/version-fullbundle.txt
           du -h "$IPA"
 
       - name: Résumé
         run: |
           COURT="$(printf '%s' "$GITHUB_SHA" | cut -c1-7)"
           {
-            echo "### TAMBOUR BATTERIE COMPLÈTE ${{ steps.version.outputs.valeur }}"
+            echo "### TAMBOUR BATTERIE COMPLÈTE · FULL BUNDLE ${{ steps.version.outputs.valeur }}"
             echo ""
             echo "| | |"
             echo "|---|---|"
             echo "| Version | ${{ steps.version.outputs.valeur }} |"
             echo "| Build | ${{ steps.build.outputs.numero }} |"
             echo "| Commit | \`$COURT\` |"
-            echo "| Rôle | \`complet\` (aucun rôle figé) |"
+            echo "| Rôle | \`FULL BUNDLE\` |"
             echo "| Identifiant | \`com.symphonikla.tambourbatterie\` |"
             echo ""
             echo "IPA **non signée** : la resigner avec Sideloadly, AltStore ou TrollStore avant installation."
@@ -124,8 +124,8 @@ jobs:
             out/TAMBOUR-BATTERIE.ipa
             out/SHA256SUMS
             out/version.txt
-            out/SHA256SUMS-complet
-            out/version-complet.txt
+            out/SHA256SUMS-fullbundle
+            out/version-fullbundle.txt
           if-no-files-found: error
           retention-days: 30
 
@@ -138,10 +138,10 @@ jobs:
           TAG="$GITHUB_REF_NAME"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "out/TAMBOUR-BATTERIE.ipa" out/SHA256SUMS out/version.txt \
-              out/SHA256SUMS-complet out/version-complet.txt --clobber
+              out/SHA256SUMS-fullbundle out/version-fullbundle.txt --clobber
           else
             gh release create "$TAG" "out/TAMBOUR-BATTERIE.ipa" out/SHA256SUMS out/version.txt \
-              out/SHA256SUMS-complet out/version-complet.txt \
+              out/SHA256SUMS-fullbundle out/version-fullbundle.txt \
               --title "TAMBOUR $TAG" \
               --notes "IPA **non signée**. La resigner avec Sideloadly, AltStore ou TrollStore avant de l'installer."
           fi

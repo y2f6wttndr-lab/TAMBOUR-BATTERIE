@@ -83,8 +83,8 @@ const REG = (() => {
       const list = h('div', { class: 'rl' }); ROLE.list().forEach((r) => list.append(btn(r.n + (r.remote ? ' · SANS SON' : ''), () => { ROLE.apply(r.id); open('role'); }, ROLE.cur() === r.id ? 'on' : '')));
       const Rcur = ROLE.get(ROLE.cur());
       out.push(line('RÔLE', list),
-        h('p', { class: 'rpara' }, Rcur.d + ' Ce choix est retenu par cet appareil et repris au démarrage. Appui long sur le BPM : changer de rôle de partout.'),
-        h('p', { class: 'rpara' }, 'LES RÔLES MARQUÉS « SANS SON » (TÉLÉCOMMANDE, TÉLÉCOMMANDE iPAD MINI) N’ONT AUCUN MOTEUR AUDIO : CET iPAD NE JOUE RIEN, IL PILOTE UN AUTRE TAMBOUR. POUR REJOUER ICI, PRENEZ BOÎTE À RYTHMES (OU 4 PISTES), PUIS RÉGLAGES › MIDI › PILOTER PAR = PERSONNE (JOUER ICI).'),
+        h('p', { class: 'rpara' }, Rcur.d + (ROLE.buildRole ? ' Rôle unique de cette version complète : ' + Rcur.n + '.' : ' Ce choix est retenu par cet appareil et repris au démarrage. Appui long sur le BPM : changer de rôle de partout.')),
+        ...(ROLE.buildRole ? [] : [h('p', { class: 'rpara' }, 'LES RÔLES MARQUÉS « SANS SON » (TÉLÉCOMMANDE, TÉLÉCOMMANDE iPAD MINI) N’ONT AUCUN MOTEUR AUDIO : CET iPAD NE JOUE RIEN, IL PILOTE UN AUTRE TAMBOUR. POUR REJOUER ICI, PRENEZ BOÎTE À RYTHMES (OU 4 PISTES), PUIS RÉGLAGES › MIDI › PILOTER PAR = PERSONNE (JOUER ICI).')]),
         ...(Rcur.remote ? [line('REVENIR', btn('REVENIR AU JEU LOCAL', () => {
           ST.netMode = false; ST.netOut = ''; NET.setTarget(''); NET.setMode(false); CTRL.saveSoon();
           const p = MODULES.propose(); ROLE.apply(p && p !== 'mini' ? p : 'rythme'); open('role');
@@ -102,6 +102,7 @@ const REG = (() => {
           else { toast('MESURE EN COURS · TROIS SECONDES DE MUSIQUE, SANS SON'); const r = await MODULES.mesurer(); toast(r ? 'NIVEAU ' + MODULES.NOMS[r.n] + ' · ×' + String(r.f.toFixed(1)).replace('.', ',') : 'MESURE IMPOSSIBLE ICI'); }
           open('role');
         }), h('span', { class: 'rnote' }, 'rendu silencieux de trois secondes ; sans choix, la mesure remplace l’estimation'))); }
+      if (ROLE.buildRole) return out;
       const nm = h('input', { class: 'mem-in', type: 'text', maxlength: '28', value: ROLE.get(ROLE.cur()).n + ' (COPIE)', 'aria-label': 'Nom du rôle copié' });
       nm.addEventListener('keydown', (e) => e.stopPropagation());
       out.push(line('COPIER', nm, btn('COPIER CE RÔLE', () => { const C = ROLE.copy(ROLE.cur(), nm.value); ROLE.apply(C.id); open('role'); })));

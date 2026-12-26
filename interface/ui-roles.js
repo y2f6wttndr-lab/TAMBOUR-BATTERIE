@@ -11,7 +11,7 @@ const ROLE = (() => {
   const ALL = MODULES.ALL;
   // start : une page (mix, edit…) ou un écran à part (dj, pads, perso, sampler)
   const BUILT = MODULES.roles();
-  // [BUNDLE] une compilation peut verrouiller son rôle (TAMBOUR_BUNDLE_ROLE = rythme | synthe).
+  // [BUNDLE] une compilation peut verrouiller son rôle (TAMBOUR_BUNDLE_ROLE = rythme | synthe | fullbundle).
   const ROLE_BUILD = (typeof globalThis !== 'undefined' && typeof globalThis.TAMBOUR_BUNDLE_ROLE === 'string'
     && BUILT.some((r) => r.id === globalThis.TAMBOUR_BUNDLE_ROLE)) ? globalThis.TAMBOUR_BUNDLE_ROLE : '';
   let mine = [], cur = ROLE_BUILD || 'rythme', ready = false;

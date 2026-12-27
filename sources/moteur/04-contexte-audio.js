@@ -107,6 +107,40 @@ async function sessionLecture(){
  })();
  try{return await sessionEnCours;}finally{sessionEnCours=null;}
 }
+/* ============================ [ARRIÈRE-PLAN] VEILLE MÉDIA ============================ */
+// [ARRIÈRE-PLAN · MÉDIA] Un graphe Web Audio relié directement à ctx.destination ne suffit pas à
+// WKWebView pour être traité comme un lecteur média : dès que la page passe en arrière-plan,
+// WebKit ralentit ses minuteurs (1 à 2 s) et peut mettre le processus en veille, même avec
+// UIBackgroundModes=audio et navigator.audioSession.type='playback'. Un HTMLAudioElement qui joue
+// réellement un WAV en boucle maintient la session et le processus actifs pendant la lecture.
+// Le WAV contient un bruit PCM de ±1 LSB (≈ −90 dBFS) : inaudible, mais non nul, pour ne pas
+// être écarté par WebKit comme un silence. Le chemin audio temps réel reste direct vers
+// ctx.destination (pas de MediaStreamDestination : aucune latence ajoutée au jeu).
+const VEILLE_AUDIO={el:null,url:null,refus:0,actif:false};
+function wavVeilleAudio(){const sr=8000,n=sr,b=new ArrayBuffer(44+n*2),v=new DataView(b),m=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
+ m(0,'RIFF');v.setUint32(4,36+n*2,true);m(8,'WAVE');m(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);m(36,'data');v.setUint32(40,n*2,true);
+ for(let i=0;i<n;i++){const x=((i*1103515245+12345)>>>16)%3-1;v.setInt16(44+i*2,x,true);}   // −1, 0 ou 1 LSB sur 16 bits
+ return URL.createObjectURL(new Blob([b],{type:'audio/wav'}));}
+function veilleAudio(){
+ if(typeof document==='undefined'||typeof Audio==='undefined'||O)return null;
+ try{
+  let a=VEILLE_AUDIO.el;
+  if(!a){a=document.createElement('audio');a.setAttribute('playsinline','');a.setAttribute('aria-hidden','true');a.preload='auto';a.loop=true;a.src=wavVeilleAudio();a.style.cssText='position:fixed;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none';VEILLE_AUDIO.url=a.src;VEILLE_AUDIO.el=a;(document.body||document.documentElement).appendChild(a);}
+  if(a.paused){const p=a.play();if(p&&p.then)p.then(()=>{if(!VEILLE_AUDIO.actif){VEILLE_AUDIO.actif=true;try{if(typeof DEV!=='undefined'&&DEV.note)DEV.note('son','veille média : WAV en boucle lancé');}catch(e){/* rien */}}}).catch(()=>{VEILLE_AUDIO.refus++;});}
+  return a;
+ }catch(e){return null;}
+}
+// [DIAGNOSTIC] instantané de l'étiquette du journal : permet de savoir si le journal vient bien d'une build
+// avec horloge AudioWorklet + veille média, et si l'élément média joue encore au moment du relevé.
+function etatArrierePlan(){
+ let h={actif:false,secours:false};
+ try{
+  if(typeof HORLOGE!=='undefined'&&HORLOGE&&HORLOGE.node)h={actif:true,secours:false,periodeMs:+(8*128000/ctx.sampleRate).toFixed(1)};
+  else if(typeof timer!=='undefined'&&timer!=null)h={actif:true,secours:true,periodeMs:25};
+ }catch(e){/* rien */}
+ const a=VEILLE_AUDIO.el;
+ return {version:1,horloge:h,veille:a?{paused:!!a.paused,currentTime:+a.currentTime.toFixed(2),loop:!!a.loop,actif:VEILLE_AUDIO.actif,refus:VEILLE_AUDIO.refus}:null,ctx:ctx?{etat:ctx.state,currentTime:+ctx.currentTime.toFixed(2)}:null};
+}
 async function init(){if(LIVE)return TB;
  // [QUALITÉ] la qualité se relit ICI (et plus seulement au chargement du moteur) : un choix enregistré juste avant le
  // démarrage s'applique à cette session, sans recharger la page. Les rendus hors ligne (render) n'appellent pas init() :
@@ -114,7 +148,7 @@ async function init(){if(LIVE)return TB;
  QUAL=qualPref();ECO=QUAL===0;MOY=QUAL===1;
  await sessionLecture();
  const AC=window.AudioContext||window.webkitAudioContext;let c;const lh=latPref();let tsr=0;try{const t=JSON.parse(STORE.lireTexte('tambour5.audio.test')||'{}');tsr=t.sr|0;}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }const co=ECO?{latencyHint:'playback',sampleRate:24000}:{latencyHint:LATH[lh]};if(tsr)co.sampleRate=tsr;try{c=new AC(co);}catch(e){try{const co2=Object.assign({},co);delete co2.sampleRate;c=new AC(co2);}catch(e2){c=new AC();}}
- loadRC(c);if(!GOV.t)GOV.t=setInterval(govTick,500);await loadWorklet(c);LIVE=buildGraph(c);use(LIVE);lfoSt.t=ctx.currentTime;syncKinds();for(let i=0;i<NV;i++)if(KIND[i]!='drum'&&!playerOf(i))mkNode(i);applyParams();actApply();
+ loadRC(c);if(!GOV.t)GOV.t=setInterval(govTick,500);await loadWorklet(c);LIVE=buildGraph(c);use(LIVE);brancherHorlogeAudio(c);lfoSt.t=ctx.currentTime;syncKinds();for(let i=0;i<NV;i++)if(KIND[i]!='drum'&&!playerOf(i))mkNode(i);applyParams();actApply();
  for(const id in MODS)if(MODS[id].player&&MODS[id].player.init)try{MODS[id].player.init(API);}catch(e){console.warn(e);}
  dmqDemarre();   // [DÉMASQUAGE] EQ entre les pistes (28-demasquage.js), si le kit l'a allumée
  // [CINÉMATIQUE] ne PAS attendre ici la reprise du contexte : sans geste, resume() reste en attente (règle des

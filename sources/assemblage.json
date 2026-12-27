@@ -98,6 +98,7 @@
         "sources/worklet/13b-restauration-vinyle.js",
         "sources/worklet/14-platine.js",
         "sources/worklet/15-enregistreur.js",
+        "sources/worklet/15a-horloge.js",
         "sources/worklet/16-sonde-fermeture.js"
       ]
     },

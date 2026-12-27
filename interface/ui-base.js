@@ -575,7 +575,7 @@ const UI = (() => {
     // d'E/S de WebKit et peut faire planter l'app (assertion WebKit), sans obtenir la taille demandée sur iPadOS récent.
     setTimeout(() => tampon(), 1500);
     TB.ctx.addEventListener('statechange', () => { if (TB.ctx.state === 'running' && !coupe('etatMoteur', 'réglages audio à la reprise du moteur')) { setTimeout(tampon, 400); try { if (TB.sessionLecture) TB.sessionLecture(); } catch (e) { /* rien */ } } });
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && !coupe('retourVisible', 'réglages audio au retour')) setTimeout(() => { try { if (TB.sessionLecture) TB.sessionLecture(); } catch (e) { /* rien */ } if (!TB.ctx || TB.ctx.state !== 'running') tampon(); sessFix(); }, 600); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && !coupe('retourVisible', 'réglages audio au retour')) setTimeout(() => { try { if (TB.veilleAudio) TB.veilleAudio(); } catch (e) { /* rien */ } try { if (TB.sessionLecture) TB.sessionLecture(); } catch (e) { /* rien */ } if (!TB.ctx || TB.ctx.state !== 'running') tampon(); sessFix(); }, 600); });
     // [MODULE DJ] filet : iOS peut rester en « enregistrement » alors qu'aucune entrée ne sert (haut-parleur muet,
     // son seulement au casque). On vérifie une fois le moteur lancé, puis à chaque retour dans l'app.
     setTimeout(sessFix, 1200);
@@ -618,6 +618,18 @@ const UI = (() => {
     try { c = typeof DEV !== 'undefined' && DEV.coupe(id) === true; } catch (e) { c = false; }
     if (c && quoi) { try { DEV.note('suspect', quoi + ' : ignoré (' + id + ')'); } catch (e) { /* rien */ } }
     return c;
+  }
+  // [ARRIÈRE-PLAN] Une production en cours (séquenceur, arpège tenu ou platine) doit continuer quand
+  // l'app passe en arrière-plan. Le relâchement de sécurité ne concerne que les notes live restées
+  // tenues alors que rien ne joue : sinon le blur/hidden couperait net les synthés au moment de quitter.
+  function productionAudioEnCours() {
+    try {
+      if (typeof TB === 'undefined' || !TB) return false;
+      if (TB.playing) return true;
+      if (TB.arp && typeof TB.arp.running === 'function') for (let i = 0; i < 8; i++) if (TB.arp.running(i)) return true;
+      if (TB.dj && TB.dj.on && typeof TB.dj.deck === 'function') for (let k = 0; k < 2; k++) { const D = TB.dj.deck(k); if (D && D.play) return true; }
+    } catch (e) { /* rien */ }
+    return false;
   }
   // [TAMPON] le tampon de sortie d'iOS suit RÉGLAGES › AUDIO › LATENCE. Le moteur web d'iOS 15 impose sinon 128 échantillons
   // (2,9 ms) : trop court pour un vieil iPad, le son décroche en rafale et sonne saturé. Le module natif DEMANDE la préférence
@@ -721,16 +733,22 @@ const UI = (() => {
       const NP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
       if (NP && NP.addListener) NP.addListener('audioRoute', () => { tampon(); });
     } catch (e) { /* module natif absent */ }
-    // [SÉCURITÉ] au blur / arrière-plan : relâchement court (15 ms) pour ne pas laisser de note bloquée sans clic ;
-    // la panique (MIDI.panic) reste le seul arrêt dur.
+    // [SÉCURITÉ] au blur / arrière-plan : relâchement court (15 ms) pour ne pas laisser de note bloquée sans clic
+    // quand AUCUNE production ne tourne. Une lecture en cours (séquenceur, arpège, platine) continue : la
+    // relâcher au moment de quitter couperait le son, même avec une horloge audio et une session correctes.
+    // La panique (MIDI.panic) reste le seul arrêt dur.
     try {
-      window.addEventListener('blur', () => { if (coupe('allOffBlur', 'relâchement des notes au blur')) return; try { if (typeof TB !== 'undefined' && TB.allOff) TB.allOff(); } catch (e) { /* rien */ } });
-      document.addEventListener('visibilitychange', () => { if (document.hidden) { if (coupe('allOffCache', 'relâchement des notes en arrière-plan')) return; try { if (typeof TB !== 'undefined' && TB.allOff) TB.allOff(); } catch (e) { /* rien */ } } });
+      window.addEventListener('blur', () => { if (coupe('allOffBlur', 'relâchement des notes au blur')) return; if (productionAudioEnCours()) return; try { if (typeof TB !== 'undefined' && TB.allOff) TB.allOff(); } catch (e) { /* rien */ } });
+      document.addEventListener('visibilitychange', () => { if (document.hidden) { if (coupe('allOffCache', 'relâchement des notes en arrière-plan')) return; if (productionAudioEnCours()) return; try { if (typeof TB !== 'undefined' && TB.allOff) TB.allOff(); } catch (e) { /* rien */ } } });
     } catch (e) { /* rien */ }
     ETAT.abonner((what) => { U.dirty = true; if (what === 'all') U.kitRev++; prechaufferBientot(); });
     // tout geste relance l'audio si le navigateur l'a mis en pause ; un tap hors d'une bulle la ferme
     U.app.addEventListener('pointerdown', (e) => {
-      if (TB.ctx && TB.ctx.state !== 'running' && !(typeof NET !== 'undefined' && NET.remote)) {
+      const remote = typeof NET !== 'undefined' && NET.remote;
+      // [ARRIÈRE-PLAN] Le <audio> de veille doit être lancé DANS le geste : c'est lui qui retient le
+      // processus WKWebView et sa session média pendant que le graphe Web Audio continue en arrière-plan.
+      if (!remote) { try { if (TB.veilleAudio) TB.veilleAudio(); } catch (e) { /* rien */ } }
+      if (TB.ctx && TB.ctx.state !== 'running' && !remote) {
         try { if (TB.sessionLecture && !coupe('sessionToucher')) TB.sessionLecture(); } catch (e) { /* rien */ }
         TB.ctx.resume().catch(() => {});
       }

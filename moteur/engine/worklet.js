@@ -2197,6 +2197,17 @@ registerProcessor('tb-rec',TBRec);
 // chaque bloc : écart court = même paquet, écart long = paquet suivant. Charge d'un paquet = temps passé à le calculer / durée
 // qu'il représente (au-delà de 100 %, le son arrive en retard : craquement probable). Écart entre deux paquets plus de deux fois
 // leur durée : le fil audio a été réveillé en retard. Bilan envoyé à la page une fois par seconde.
+// ============ [ARRIÈRE-PLAN] HORLOGE DE PROGRAMMATION ============
+// Un processeur qui ne traite aucun son : il poste un message au fil principal à chaque lot de
+// blocs de 128 échantillons. Le séquenceur s'en sert pour appeler sched() au lieu d'un
+// setInterval, que WebKit ralentit (1 à 2 s) dès que la page est cachée. Le process() étant
+// appelé par le fil de rendu audio, il continue tant que l'AudioContext tourne, même en
+// arrière-plan. La sortie reste à zéro : ce nœud ne colore jamais le mix.
+class TBHorloge extends AudioWorkletProcessor{
+ constructor(options){super();const o=(options&&options.processorOptions)||{};this.periode=Math.max(1,(o.blocs|0)||8);this.n=0;}
+ process(){if(++this.n>=this.periode){this.n=0;this.port.postMessage(0);}return true;}
+}
+registerProcessor('tb-horloge',TBHorloge);
 class TBSonde extends AudioWorkletProcessor{
  constructor(){super();const P=typeof performance!=='undefined'&&performance&&typeof performance.now==='function';this.hr=P?1:0;
   this.clk=P?()=>performance.now():()=>Date.now();this.prev=-1;this.b0=0;this.q=0;this.t1=0;this.z();}

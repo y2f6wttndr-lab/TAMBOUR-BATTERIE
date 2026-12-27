@@ -2,6 +2,29 @@
  * Morceau du moteur : assemblé avec les autres dans www/moteur/moteur.js par « node outils/assembler.js » (voir sources/moteur/LISEZMOI.md).
  */
 function nextBar(){const q=master.tick%16;return master.next+(q?16-q:0)*base16();}
+// [ARRIÈRE-PLAN · HORLOGE] Le séquenceur était réveillé par setInterval(25 ms). Une page cachée par
+// WebKit voit ses minuteurs JS ramenés à 1–2 s : l'horizon de 160–260 ms s'épuise, plus rien n'est
+// programmé, puis schedTo rattrape tout d'un coup au réveil. On fait désormais battre l'horloge dans
+// l'AudioWorklet tb-horloge (fil de rendu audio) : son port.postMessage réveille le fil principal
+// sans passer par les minuteurs. setInterval ne sert plus que de repli si le processeur n'existe pas.
+let HORLOGE=null;
+function brancherHorlogeAudio(c){
+ try{
+  if(!c||!c.audioWorklet)return false;
+  const n=new AudioWorkletNode(c,'tb-horloge',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1],processorOptions:{blocs:8}});
+  n.connect(c.destination);   // sa sortie est toujours à zéro (process n'écrit rien) ; connecté pour être rendu
+  n.port.onmessage=()=>{
+   if(O||ctx!==c||G!==LIVE)return;
+   if(playing){sched();return;}
+   if(typeof ARPS!=='undefined'&&ARPS.some(A=>A.run))arpSched(ctx.currentTime+.1);   // arpège tenu, transport à l'arrêt
+  };
+  HORLOGE={node:n};
+  try{if(typeof DEV!=='undefined'&&DEV.note)DEV.note('son','horloge audio : AudioWorklet tb-horloge (8 blocs, '+ (8*128000/c.sampleRate).toFixed(1) +' ms)');}catch(e){/* rien */}
+  return true;
+ }catch(e){HORLOGE=null;if(globalThis.journal&&globalThis.journal.grave)globalThis.journal.grave('moteur-11-transport',e);return false;}
+}
+function horlogeArmer(){if(HORLOGE&&HORLOGE.node)return true;if(timer==null)timer=setInterval(()=>sched(),25);return false;}
+function horlogeDesarmer(){if(timer!=null){clearInterval(timer);timer=null;}}
 // [LANCEMENT] quand le pattern demandé part : 0 LIBRE (au pas suivant, sans revenir au début), 1 au temps suivant (sans revenir au début),
 // 2 / 3 / 4 = à la prochaine mesure, 2 mesures, 4 mesures (le pattern repart du début), 5 = à la fin du pattern en cours
 const LAUNCH_N=['LIBRE','1 TEMPS','1 MESURE','2 MESURES','4 MESURES','FIN DU PATTERN'];
@@ -19,8 +42,8 @@ function schedTo(hz){
 function begin(t0){trk.forEach(r=>{r.tick=0;r.next=t0;r.lk=null;r.cp=0;r.cs=0;r.cyc=0;r.con=0});master.tick=0;master.c0=0;master.cyc=0;master.next=t0;
  lfoAdvance(ctx.currentTime);if(S.kit.lfo.sync)lfoSt.ph=-(t0-lfoSt.t)*lfoHz();}
 function prime(){for(let v=0;v<NV;v++){if(LAST.has(v)||S.kit.v[v].type!='drum')continue;const T=S.pat.t[v],st=T.s.slice(0,T.len).find(x=>x.on);if(!st)continue;const kv=S.kit.v[v],P={algo:kv.algo,mode:kv.mode,nt:(st.nt||0)+(st.tr||0),q:S.quant};for(const k of RK)P[k]=clamp(kv.p[k]);getBuf(v,P,false);}}
-async function play(){await init();await sessionLecture();if(playing)stop();prime();begin(ctx.currentTime+.08);playing=1;if(typeof djTam2Go==='function')djTam2Go(master.next);arpResync();timer=setInterval(()=>sched(),25);sched();postClk();}
-function stop(){playing=0;clearInterval(timer);timer=null;allOff();curLock.fill(null);if(pend>=0){const k=pend;pend=-1;swapPat(k);}postClk();arpEnsure();}
+async function play(){veilleAudio();await init();await sessionLecture();if(playing)stop();prime();begin(ctx.currentTime+.08);playing=1;if(typeof djTam2Go==='function')djTam2Go(master.next);arpResync();horlogeArmer();sched();postClk();}
+function stop(){playing=0;horlogeDesarmer();allOff();curLock.fill(null);if(pend>=0){const k=pend;pend=-1;swapPat(k);}postClk();arpEnsure();}
 // [interface] tempo et origine de la grille pour les effets calés sur le tempo (effets de jeu, LFO des inserts)
 const pfxCfg=()=>Object.assign(pfxpDef(),S.kit.pfxp||{},{shuf:S.pat.shuf||0});let pfxSig='';
 function postPfxCfg(){if(!G||!G.pfx)return;const c=pfxCfg(),s=JSON.stringify(c);if(G===LIVE&&s===pfxSig)return;if(G===LIVE)pfxSig=s;G.pfx.port.postMessage({y:'cfg',cf:c});if(G.djfx)G.djfx.port.postMessage({y:'cfg',cf:c});}
@@ -48,7 +71,7 @@ function extRun(tp){
  if(EXT.posSet){master.tick=EXT.pos|0;EXT.posSet=0;}
  playing=1;master.next=tp;EXT.p0=master.tick;
  S.pat.t.forEach((T,i)=>resyncTrack(i));arpResync();
- clearInterval(timer);timer=setInterval(()=>sched(),25);sched();postClk();
+ horlogeDesarmer();horlogeArmer();sched();postClk();
 }
 // t = DOMHighResTimeStamp du pilote MIDI (performance.now) ; sans t : heure d'arrivée (ctx.currentTime), comportement d'avant.
 function extPulse(t){

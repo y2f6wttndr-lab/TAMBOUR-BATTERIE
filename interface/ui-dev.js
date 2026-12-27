@@ -38,12 +38,15 @@ const DEV = (() => {
     J.push(e); if (J.length > MAXJ) J.splice(0, J.length - MAXJ);
     if (!jT) jT = setTimeout(() => { jT = 0; saveJ(); }, 1500);
   }
+  // [ARRIÈRE-PLAN] données jointes aux événements de cycle de vie : build avec horloge AudioWorklet + veille média,
+  // état de l'AudioContext, pause/avance de l'élément média. Absent = ancienne build.
+  function etatSecondPlan() { try { return typeof TB !== 'undefined' && TB.arrierePlan ? TB.arrierePlan() : null; } catch (e) { return null; } }
   window.addEventListener('error', (e) => note('erreur', (e.message || 'erreur') + (e.filename ? ' · ' + String(e.filename).split('/').pop() + ':' + e.lineno : '')));
   window.addEventListener('unhandledrejection', (e) => note('erreur', 'promesse : ' + ((e.reason && (e.reason.message || e.reason)) || '?')));
-  document.addEventListener('visibilitychange', () => note('app', document.hidden ? 'en arrière-plan' : 'au premier plan', { ms: Math.round(performance.now()) }));
+  document.addEventListener('visibilitychange', () => note('app', document.hidden ? 'en arrière-plan' : 'au premier plan', { ms: Math.round(performance.now()), arrierePlan: etatSecondPlan() }));
   // [SUSPECTS] chaque changement d'état de l'app est daté à la milliseconde (performance.now) : à comparer aux « retard »
   // de la sonde pour voir si un trou audio tombe juste après un blur, un passage en arrière-plan ou un retour.
-  for (const ev of ['blur', 'focus', 'pagehide', 'pageshow']) window.addEventListener(ev, () => note('app', 'fenêtre : ' + ev, { ms: Math.round(performance.now()) }));
+  for (const ev of ['blur', 'focus', 'pagehide', 'pageshow']) window.addEventListener(ev, () => note('app', 'fenêtre : ' + ev, { ms: Math.round(performance.now()), arrierePlan: etatSecondPlan() }));
   note('app', 'lancement');
 
   // ---------- SUSPECTS DES CRAQUEMENTS : interrupteurs ----------
@@ -52,8 +55,8 @@ const DEV = (() => {
   // écoute. Une seule neutralisation à la fois : si les craquements disparaissent, le coupable est trouvé.
   // « coupe(id) » est lu par ui-base.js au moment de l'événement ; le choix est gardé d'un lancement à l'autre et noté au rapport.
   const SUSPECTS = [
-    { id: 'allOffBlur', nom: 'NOTES RELÂCHÉES AU BLUR', aide: 'AU DÉBUT DU GESTE (L’APP DEVIENT INACTIVE), L’APP RELÂCHE TOUTES LES NOTES DES SYNTHÉS (FONDU COURT DE 15 ms). COUPÉ = LES NOTES CONTINUENT DE SONNER. SUSPECT N° 1.' },
-    { id: 'allOffCache', nom: 'NOTES RELÂCHÉES EN ARRIÈRE-PLAN', aide: 'MÊME RELÂCHEMENT COURT, CETTE FOIS QUAND LA PAGE EST VRAIMENT CACHÉE. À TESTER AVEC LE PRÉCÉDENT.' },
+    { id: 'allOffBlur', nom: 'NOTES RELÂCHÉES AU BLUR (HORS LECTURE)', aide: 'SEULES LES NOTES LIVE SANS PRODUCTION EN COURS SONT RELÂCHÉES AU BLUR (FONDU COURT DE 15 ms). UNE LECTURE, UN ARPÈGE TENU OU UNE PLATINE NE SONT PLUS COUPÉS. COUPÉ = MÊME CES NOTES LIVE RESTENT TENUES.' },
+    { id: 'allOffCache', nom: 'NOTES RELÂCHÉES EN ARRIÈRE-PLAN (HORS LECTURE)', aide: 'MÊME RELÂCHEMENT COURT, QUAND LA PAGE EST VRAIMENT CACHÉE, MAIS UNIQUEMENT SANS PRODUCTION EN COURS. À TESTER AVEC LE PRÉCÉDENT.' },
     { id: 'sauveCache', nom: 'SAUVEGARDE EN ARRIÈRE-PLAN', aide: 'LE PROJET EST SÉRIALISÉ ET ÉCRIT D’UN BLOC SUR LE FIL PRINCIPAL AU PASSAGE EN ARRIÈRE-PLAN (RIEN N’EST ÉCRIT S’IL N’A PAS CHANGÉ). SA DURÉE EST NOTÉE AU JOURNAL (TYPE APP). COUPÉ = RIEN N’EST SAUVÉ À CE MOMENT-LÀ.' },
     { id: 'sessionToucher', nom: 'SESSION AUDIO AU TOUCHER', aide: 'QUAND LE MOTEUR EST SUSPENDU, LE TOUCHER REDEMANDE À iOS DE RÉAFFIRMER LA SESSION AUDIO (PONT NATIF). COUPÉ = LE TOUCHER NE REDEMANDE PLUS LA SESSION.' },
     { id: 'retourVisible', nom: 'RÉGLAGES AUDIO AU RETOUR', aide: 'AU RETOUR AU PREMIER PLAN : SESSION, TAMPON (SI LE MOTEUR NE TOURNE PAS) ET FILET DJ SONT REDEMANDÉS APRÈS 0,6 s.' },
@@ -139,6 +142,7 @@ const DEV = (() => {
       surcouches: document.documentElement.classList.contains('sans-deco') ? 'non' : 'oui',
       petitsGraphs: petitsGraphs() ? 'oui' : 'non',
       suspectsNeutralises: coupes(),
+      arrierePlan: g(() => TB.arrierePlan ? TB.arrierePlan() : null),
       skin: (Array.from(document.documentElement.classList).filter((x) => /^sk-/.test(x)).join(',') || 'photo') };
   }
 

@@ -243,6 +243,40 @@ async function sessionLecture(){
  })();
  try{return await sessionEnCours;}finally{sessionEnCours=null;}
 }
+/* ============================ [ARRIÈRE-PLAN] VEILLE MÉDIA ============================ */
+// [ARRIÈRE-PLAN · MÉDIA] Un graphe Web Audio relié directement à ctx.destination ne suffit pas à
+// WKWebView pour être traité comme un lecteur média : dès que la page passe en arrière-plan,
+// WebKit ralentit ses minuteurs (1 à 2 s) et peut mettre le processus en veille, même avec
+// UIBackgroundModes=audio et navigator.audioSession.type='playback'. Un HTMLAudioElement qui joue
+// réellement un WAV en boucle maintient la session et le processus actifs pendant la lecture.
+// Le WAV contient un bruit PCM de ±1 LSB (≈ −90 dBFS) : inaudible, mais non nul, pour ne pas
+// être écarté par WebKit comme un silence. Le chemin audio temps réel reste direct vers
+// ctx.destination (pas de MediaStreamDestination : aucune latence ajoutée au jeu).
+const VEILLE_AUDIO={el:null,url:null,refus:0,actif:false};
+function wavVeilleAudio(){const sr=8000,n=sr,b=new ArrayBuffer(44+n*2),v=new DataView(b),m=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
+ m(0,'RIFF');v.setUint32(4,36+n*2,true);m(8,'WAVE');m(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);m(36,'data');v.setUint32(40,n*2,true);
+ for(let i=0;i<n;i++){const x=((i*1103515245+12345)>>>16)%3-1;v.setInt16(44+i*2,x,true);}   // −1, 0 ou 1 LSB sur 16 bits
+ return URL.createObjectURL(new Blob([b],{type:'audio/wav'}));}
+function veilleAudio(){
+ if(typeof document==='undefined'||typeof Audio==='undefined'||O)return null;
+ try{
+  let a=VEILLE_AUDIO.el;
+  if(!a){a=document.createElement('audio');a.setAttribute('playsinline','');a.setAttribute('aria-hidden','true');a.preload='auto';a.loop=true;a.src=wavVeilleAudio();a.style.cssText='position:fixed;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none';VEILLE_AUDIO.url=a.src;VEILLE_AUDIO.el=a;(document.body||document.documentElement).appendChild(a);}
+  if(a.paused){const p=a.play();if(p&&p.then)p.then(()=>{if(!VEILLE_AUDIO.actif){VEILLE_AUDIO.actif=true;try{if(typeof DEV!=='undefined'&&DEV.note)DEV.note('son','veille média : WAV en boucle lancé');}catch(e){/* rien */}}}).catch(()=>{VEILLE_AUDIO.refus++;});}
+  return a;
+ }catch(e){return null;}
+}
+// [DIAGNOSTIC] instantané de l'étiquette du journal : permet de savoir si le journal vient bien d'une build
+// avec horloge AudioWorklet + veille média, et si l'élément média joue encore au moment du relevé.
+function etatArrierePlan(){
+ let h={actif:false,secours:false};
+ try{
+  if(typeof HORLOGE!=='undefined'&&HORLOGE&&HORLOGE.node)h={actif:true,secours:false,periodeMs:+(8*128000/ctx.sampleRate).toFixed(1)};
+  else if(typeof timer!=='undefined'&&timer!=null)h={actif:true,secours:true,periodeMs:25};
+ }catch(e){/* rien */}
+ const a=VEILLE_AUDIO.el;
+ return {version:1,horloge:h,veille:a?{paused:!!a.paused,currentTime:+a.currentTime.toFixed(2),loop:!!a.loop,actif:VEILLE_AUDIO.actif,refus:VEILLE_AUDIO.refus}:null,ctx:ctx?{etat:ctx.state,currentTime:+ctx.currentTime.toFixed(2)}:null};
+}
 async function init(){if(LIVE)return TB;
  // [QUALITÉ] la qualité se relit ICI (et plus seulement au chargement du moteur) : un choix enregistré juste avant le
  // démarrage s'applique à cette session, sans recharger la page. Les rendus hors ligne (render) n'appellent pas init() :
@@ -250,7 +284,7 @@ async function init(){if(LIVE)return TB;
  QUAL=qualPref();ECO=QUAL===0;MOY=QUAL===1;
  await sessionLecture();
  const AC=window.AudioContext||window.webkitAudioContext;let c;const lh=latPref();let tsr=0;try{const t=JSON.parse(STORE.lireTexte('tambour5.audio.test')||'{}');tsr=t.sr|0;}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }const co=ECO?{latencyHint:'playback',sampleRate:24000}:{latencyHint:LATH[lh]};if(tsr)co.sampleRate=tsr;try{c=new AC(co);}catch(e){try{const co2=Object.assign({},co);delete co2.sampleRate;c=new AC(co2);}catch(e2){c=new AC();}}
- loadRC(c);if(!GOV.t)GOV.t=setInterval(govTick,500);await loadWorklet(c);LIVE=buildGraph(c);use(LIVE);lfoSt.t=ctx.currentTime;syncKinds();for(let i=0;i<NV;i++)if(KIND[i]!='drum'&&!playerOf(i))mkNode(i);applyParams();actApply();
+ loadRC(c);if(!GOV.t)GOV.t=setInterval(govTick,500);await loadWorklet(c);LIVE=buildGraph(c);use(LIVE);brancherHorlogeAudio(c);lfoSt.t=ctx.currentTime;syncKinds();for(let i=0;i<NV;i++)if(KIND[i]!='drum'&&!playerOf(i))mkNode(i);applyParams();actApply();
  for(const id in MODS)if(MODS[id].player&&MODS[id].player.init)try{MODS[id].player.init(API);}catch(e){console.warn(e);}
  dmqDemarre();   // [DÉMASQUAGE] EQ entre les pistes (28-demasquage.js), si le kit l'a allumée
  // [CINÉMATIQUE] ne PAS attendre ici la reprise du contexte : sans geste, resume() reste en attente (règle des
@@ -582,6 +616,29 @@ function loadSlot(k,go){bankFix();if(!(k>=0&&k<64))return;if(playing){pend=k;pri
  * Morceau du moteur : assemblé avec les autres dans www/moteur/moteur.js par « node outils/assembler.js » (voir sources/moteur/LISEZMOI.md).
  */
 function nextBar(){const q=master.tick%16;return master.next+(q?16-q:0)*base16();}
+// [ARRIÈRE-PLAN · HORLOGE] Le séquenceur était réveillé par setInterval(25 ms). Une page cachée par
+// WebKit voit ses minuteurs JS ramenés à 1–2 s : l'horizon de 160–260 ms s'épuise, plus rien n'est
+// programmé, puis schedTo rattrape tout d'un coup au réveil. On fait désormais battre l'horloge dans
+// l'AudioWorklet tb-horloge (fil de rendu audio) : son port.postMessage réveille le fil principal
+// sans passer par les minuteurs. setInterval ne sert plus que de repli si le processeur n'existe pas.
+let HORLOGE=null;
+function brancherHorlogeAudio(c){
+ try{
+  if(!c||!c.audioWorklet)return false;
+  const n=new AudioWorkletNode(c,'tb-horloge',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1],processorOptions:{blocs:8}});
+  n.connect(c.destination);   // sa sortie est toujours à zéro (process n'écrit rien) ; connecté pour être rendu
+  n.port.onmessage=()=>{
+   if(O||ctx!==c||G!==LIVE)return;
+   if(playing){sched();return;}
+   if(typeof ARPS!=='undefined'&&ARPS.some(A=>A.run))arpSched(ctx.currentTime+.1);   // arpège tenu, transport à l'arrêt
+  };
+  HORLOGE={node:n};
+  try{if(typeof DEV!=='undefined'&&DEV.note)DEV.note('son','horloge audio : AudioWorklet tb-horloge (8 blocs, '+ (8*128000/c.sampleRate).toFixed(1) +' ms)');}catch(e){/* rien */}
+  return true;
+ }catch(e){HORLOGE=null;if(globalThis.journal&&globalThis.journal.grave)globalThis.journal.grave('moteur-11-transport',e);return false;}
+}
+function horlogeArmer(){if(HORLOGE&&HORLOGE.node)return true;if(timer==null)timer=setInterval(()=>sched(),25);return false;}
+function horlogeDesarmer(){if(timer!=null){clearInterval(timer);timer=null;}}
 // [LANCEMENT] quand le pattern demandé part : 0 LIBRE (au pas suivant, sans revenir au début), 1 au temps suivant (sans revenir au début),
 // 2 / 3 / 4 = à la prochaine mesure, 2 mesures, 4 mesures (le pattern repart du début), 5 = à la fin du pattern en cours
 const LAUNCH_N=['LIBRE','1 TEMPS','1 MESURE','2 MESURES','4 MESURES','FIN DU PATTERN'];
@@ -599,8 +656,8 @@ function schedTo(hz){
 function begin(t0){trk.forEach(r=>{r.tick=0;r.next=t0;r.lk=null;r.cp=0;r.cs=0;r.cyc=0;r.con=0});master.tick=0;master.c0=0;master.cyc=0;master.next=t0;
  lfoAdvance(ctx.currentTime);if(S.kit.lfo.sync)lfoSt.ph=-(t0-lfoSt.t)*lfoHz();}
 function prime(){for(let v=0;v<NV;v++){if(LAST.has(v)||S.kit.v[v].type!='drum')continue;const T=S.pat.t[v],st=T.s.slice(0,T.len).find(x=>x.on);if(!st)continue;const kv=S.kit.v[v],P={algo:kv.algo,mode:kv.mode,nt:(st.nt||0)+(st.tr||0),q:S.quant};for(const k of RK)P[k]=clamp(kv.p[k]);getBuf(v,P,false);}}
-async function play(){await init();await sessionLecture();if(playing)stop();prime();begin(ctx.currentTime+.08);playing=1;if(typeof djTam2Go==='function')djTam2Go(master.next);arpResync();timer=setInterval(()=>sched(),25);sched();postClk();}
-function stop(){playing=0;clearInterval(timer);timer=null;allOff();curLock.fill(null);if(pend>=0){const k=pend;pend=-1;swapPat(k);}postClk();arpEnsure();}
+async function play(){veilleAudio();await init();await sessionLecture();if(playing)stop();prime();begin(ctx.currentTime+.08);playing=1;if(typeof djTam2Go==='function')djTam2Go(master.next);arpResync();horlogeArmer();sched();postClk();}
+function stop(){playing=0;horlogeDesarmer();allOff();curLock.fill(null);if(pend>=0){const k=pend;pend=-1;swapPat(k);}postClk();arpEnsure();}
 // [interface] tempo et origine de la grille pour les effets calés sur le tempo (effets de jeu, LFO des inserts)
 const pfxCfg=()=>Object.assign(pfxpDef(),S.kit.pfxp||{},{shuf:S.pat.shuf||0});let pfxSig='';
 function postPfxCfg(){if(!G||!G.pfx)return;const c=pfxCfg(),s=JSON.stringify(c);if(G===LIVE&&s===pfxSig)return;if(G===LIVE)pfxSig=s;G.pfx.port.postMessage({y:'cfg',cf:c});if(G.djfx)G.djfx.port.postMessage({y:'cfg',cf:c});}
@@ -628,7 +685,7 @@ function extRun(tp){
  if(EXT.posSet){master.tick=EXT.pos|0;EXT.posSet=0;}
  playing=1;master.next=tp;EXT.p0=master.tick;
  S.pat.t.forEach((T,i)=>resyncTrack(i));arpResync();
- clearInterval(timer);timer=setInterval(()=>sched(),25);sched();postClk();
+ horlogeDesarmer();horlogeArmer();sched();postClk();
 }
 // t = DOMHighResTimeStamp du pilote MIDI (performance.now) ; sans t : heure d'arrivée (ctx.currentTime), comportement d'avant.
 function extPulse(t){
@@ -2423,7 +2480,7 @@ function actSet(a){S.act=Array.isArray(a)&&a.length===NV&&!a.every(Boolean)?a.ma
 const API={get ctx(){return ctx},get G(){return G},get S(){return S},get O(){return !!O},emit,clamp,get playing(){return playing}};
 syncKinds();commit();
 return{get S(){return S},get ctx(){return ctx},get playing(){return playing},NAMES,KIND,ALGOS:ALG,FTYPES,GROUPS,AMODES,CHORDS_N:['Unisson','Octave','Quinte','Majeur','Mineur','Sus2','Sus4','7','Maj7','m7','9','m9','add9','Quartes','Quinte+oct'],
- init,sessionLecture,play,stop,setBpm,noteOn,noteOff,allOff,panicAll,hit:(i,vel=1,nt=0,t)=>{if(ctx)drumHit(i,t==null?ctx.currentTime:t,vel,null,nt);},
+ init,sessionLecture,veilleAudio,arrierePlan:etatArrierePlan,play,stop,setBpm,noteOn,noteOff,allOff,panicAll,hit:(i,vel=1,nt=0,t)=>{if(ctx)drumHit(i,t==null?ctx.currentTime:t,vel,null,nt);},
  setParam,getParam,setFx,labels,styles,on:f=>listeners.push(f),
  random:{seed:TB_RNG.graine,get etat(){return TB_RNG.etat;},clone:randClone,style:(i,s,c)=>act(()=>randStyleControle(i,s,c)),full:(i,s,c)=>act(()=>randFullControle(i,s,c)),essai:(i,s,c,plein,sansMemoire)=>plein?randFullControle(i,sansMemoire):randStyleControle(i,s,c,undefined,sansMemoire),kit:(g,s,c)=>act(()=>randKit(g,s,c)),pattern:(i)=>act(()=>genTrack(i)),all:(poly,g)=>act(()=>genAll(poly,g))},
  preset:{animal:(i,n)=>act(()=>presetAnimal(i,n)),voix:(i,n)=>act(()=>presetVoix(i,n)),module:(i,n)=>act(()=>presetModule(i,n)),list:presets},

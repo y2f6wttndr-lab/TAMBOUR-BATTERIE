@@ -29,6 +29,10 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "linkSetPlaying", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "linkSetEnabled", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "linkSetStartStop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "localLinkStart", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "localLinkStop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "localLinkSend", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "localLinkPoll", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "midiNetwork", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "midiNetworkList", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "midiNetworkConnect", returnType: CAPPluginReturnPromise),
@@ -62,6 +66,8 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     private var link: ABLLinkRef?
+    // Bonjour + UDP unicast : synchronisation TAMBOUR-sans-Ableton, sans droit multicast Apple.
+    private let localLink = TambourLinkLocal()
     private var quantum: Double = 4
     private var routePending = false
     // iOS a refusé « haut-parleur + entrée platine » (il a pris le micro) : la sortie reste sur la platine, jusqu'au prochain branchement
@@ -1138,6 +1144,26 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin {
             guard self.flipLinkSwitch(vc, "enableStartStopSync:", call.getBool("on") ?? true) else { call.reject("Interrupteur Link indisponible"); return }
             call.resolve(["startStop": ABLLinkIsStartStopSyncEnabled(l)])
         }
+    }
+
+    // [LINK TAMBOUR] transport local Bonjour/UDP (voir TambourLinkLocal.swift) : ne dépend ni de
+    // LinkKit, ni du multicast, ni du réglage MIDI de la page. Le protocole de session est en JS.
+    @objc func localLinkStart(_ call: CAPPluginCall) {
+        call.resolve(["id": localLink.start()])
+    }
+
+    @objc func localLinkStop(_ call: CAPPluginCall) {
+        localLink.stop()
+        call.resolve(["ok": true])
+    }
+
+    @objc func localLinkSend(_ call: CAPPluginCall) {
+        if let message = call.getString("m") { localLink.send(json: message) }
+        call.resolve()
+    }
+
+    @objc func localLinkPoll(_ call: CAPPluginCall) {
+        call.resolve(localLink.poll())
     }
 
     @objc func midiNetwork(_ call: CAPPluginCall) {

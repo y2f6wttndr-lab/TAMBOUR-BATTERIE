@@ -16,6 +16,7 @@ const suites = [
   ['socle', ['outils/tester-socle.js']],
   ['session audio iOS (sans coupure WebKit)', ['outils/tester-session-audio.js']],
   ['audio arrière-plan iOS (horloge worklet, veille média)', ['outils/tester-audio-arriere-plan.js']],
+  ['LINK TAMBOUR local (trois iPad, tempo, lecture/arrêt, phase)', ['outils/tester-link-tambour.js']],
   ['surveillance tactile', ['outils/tester-tactile.js']],
   ['voix et régulateur', ['outils/tester-voix.js']],
   ['mixeur console (EQ · filtre)', ['outils/tester-mixeur.js']],

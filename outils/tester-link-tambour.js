@@ -1,0 +1,186 @@
+#!/usr/bin/env node
+'use strict';
+/**
+ * TAMBOUR BATTERIE — LINK TAMBOUR : liaison locale entre iPad, sans entitlement multicast.
+ *
+ * On exécute la VRAIE interface/ui-link.js dans trois contextes VM (trois iPad) reliés par
+ * un faux transport Bonjour/UDP en mémoire : découverte des pairs, tempo bidirectionnel,
+ * SYNC START/STOP et calage de phase sont ainsi vérifiés sans matériel.
+ *
+ * Usage : node outils/tester-link-tambour.js
+ */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.resolve(__dirname, '..');
+const lire = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+const sourceLink = lire('interface/ui-link.js');
+const swift = lire('plugins/tambour-natif/ios/Sources/TambourNatifPlugin/TambourLinkLocal.swift');
+const plugin = lire('plugins/tambour-natif/ios/Sources/TambourNatifPlugin/TambourNatifPlugin.swift');
+const build = lire('scripts/build-ipa.sh');
+const reglages = lire('interface/ui-reglages.js');
+
+// ---- garde-fous de transport : Bonjour/UDP local, pas le multicast LinkKit ----
+assert.ok(sourceLink.includes('localLinkPoll') && sourceLink.includes('localLinkSend')
+  && !sourceLink.includes('linkSetEnabled') && !sourceLink.includes('linkEnable('),
+  'LINK TAMBOUR doit utiliser le transport local et ne plus appeler le multicatte LinkKit');
+assert.ok(swift.includes('static let serviceType = "_tambour-link._udp"')
+  && swift.includes('NWListener.Service') && swift.includes('NWBrowser(for: .bonjour'),
+  'le module natif doit publier et découvrir le service Bonjour local');
+assert.ok(plugin.includes('localLinkStart') && plugin.includes('localLinkStop')
+  && plugin.includes('localLinkSend') && plugin.includes('localLinkPoll'),
+  'les quatres méthodes du transport local doivent être exposées à Capacitor');
+assert.ok(build.includes('"_tambour-link._udp"') && build.includes('NSBonjourServices'),
+  'Info.plist doit déclarer le type Bonjour _tambour-link._udp');
+assert.ok(reglages.includes('LINK TAMBOUR') && !reglages.includes("line('ABLETON LINK'"),
+  'la page SYNCHRO doit annoncer LINK TAMBOUR (pas Ableton Link)');
+
+// ---- trois iPad simulés ----
+const clock = { now: 1000 };
+const devices = [];
+
+function creerIPad(id, { bpm = 120, playing = false, beat = 0 } = {}) {
+  const d = { id, on: false, inbox: new Map(), storage: new Map(), bpm, playing, beat,
+    nbPlay: 0, nbStop: 0, syncLink: false, depart: Date.now() };
+  const box = { bpm, playing, beat };
+  const store = {
+    lireTexte: (k) => (d.storage.has(k) ? d.storage.get(k) : null),
+    ecrireTexte: (k, v) => { d.storage.set(k, String(v)); },
+  };
+  const TB = {
+    S: box,
+    get playing() { return box.playing; },
+    setBpm(v) { box.bpm = Math.max(20, Math.min(420, +v || 0)); },
+    transport: {
+      beat: () => (box.playing ? box.beat : null),
+      shift: (dt) => { box.beat -= dt * box.bpm / 60; },
+    },
+    sync: { set: (nom, on) => { if (nom === 'link') d.syncLink = !!on; } },
+  };
+  const CTRL = {
+    fire(action) {
+      if (action === 'play') { d.nbPlay++; box.playing = true; box.beat = 0; }
+      else if (action === 'stop') { d.nbStop++; box.playing = false; }
+    },
+  };
+  const natif = {
+    localLinkStart: async () => { d.on = true; return { id }; },
+    localLinkStop: async () => {
+      d.on = false;
+      for (const other of devices) other.inbox.delete(id);
+      d.inbox.clear();
+      return { ok: true };
+    },
+    localLinkSend: async ({ m }) => {
+      if (!d.on) return;
+      const message = JSON.parse(m); message.id = id; message.v = 1;
+      for (const other of devices) if (other !== d && other.on) {
+        other.inbox.set(id, { message: JSON.parse(JSON.stringify(message)), at: clock.now });
+      }
+    },
+    localLinkPoll: async () => {
+      if (!d.on) return { id, running: false, error: '', peers: [] };
+      const peers = [];
+      for (const [pid, rec] of d.inbox) {
+        const age = clock.now - rec.at;
+        if (age > 2000) { d.inbox.delete(pid); continue; }
+        peers.push(Object.assign({}, rec.message, { _ageMs: age }));
+      }
+      return { id, running: true, error: '', peers };
+    },
+  };
+  const window = { Capacitor: { Plugins: { TambourNatif: natif } } };
+  const bac = { window, STORE: store, TB, CTRL, performance: { now: () => clock.now },
+    setTimeout: () => 1, clearTimeout: () => {}, console };
+  vm.createContext(bac);
+  vm.runInContext(`${sourceLink}\n;globalThis.LINK = LINK;`, bac, { filename: 'ui-link.js' });
+  Object.assign(d, { box, state: box, LINK: bac.LINK, TB, natif });
+  d.avancer = (ms) => { if (box.playing) box.beat += ms / 1000 * box.bpm / 60; };
+  devices.push(d);
+  return d;
+}
+
+async function tourner(ms = 33, n = 1) {
+  for (let i = 0; i < n; i++) {
+    clock.now += ms;
+    for (const d of devices) d.avancer(ms);
+    for (const d of devices) await d.LINK.tick();
+  }
+}
+const pairs = (d) => d.LINK.state ? d.LINK.state.peers : -1;
+const phase = (d) => ((d.box.beat % 4) + 4) % 4;
+
+(async () => {
+  // 1. Les trois iPad se découvrent ; le tempo de la dernière modification converge partout.
+  const A = creerIPad('11111111-aaaa-4000-8000-000000000001', { bpm: 120 });
+  const B = creerIPad('22222222-bbbb-4000-8000-000000000002', { bpm: 90 });
+  const C = creerIPad('33333333-cccc-4000-8000-000000000003', { bpm: 140 });
+  await Promise.all(devices.map((d) => d.LINK.activate()));
+  assert.strictEqual(A.LINK.available, true, 'le transport local doit être disponible');
+  assert.strictEqual(A.LINK.on, true, 'LINK TAMBOUR démarre allumé');
+  await tourner(33, 4);
+  for (const d of [A, B, C]) {
+    assert.strictEqual(pairs(d), 2, `${d.id.slice(0, 4)} doit voir les deux autres iPad`);
+    assert.strictEqual(d.LINK.state.enabled, true);
+    assert.strictEqual(d.syncLink, true, 'TB.sync doit basculer sur LINK dès qu’un pair répond');
+    assert.ok(Math.abs(d.box.bpm - 140) < 0.01, 'le tempo converge vers le dernier événement (140 BPM)');
+  }
+  assert.strictEqual(A.LINK.badge, 'LINK 2');
+
+  // Un changement de tempo sur un SUIVANT (pas le meneur de phase) part vers tous.
+  B.TB.setBpm(123);       // geste local simulé : TB.S.bpm change avant le tick
+  await tourner(33, 6);
+  for (const d of [A, B, C]) assert.ok(Math.abs(d.box.bpm - 123) < 0.01,
+    'le tempo changé sur n’importe quel iPad doit se propager');
+
+  // 2. SYNC START/STOP : ▶ sur B lance les trois, ■ sur A arrête les trois.
+  for (const d of [A, B, C]) await d.LINK.setStartStop(true);
+  assert.strictEqual(JSON.parse(A.storage.get('tambour5.link')).ss, true,
+    'le réglage START/STOP est enregistré dans STORE');
+  await tourner(33, 2);
+  B.box.playing = true; B.box.beat = 0;   // B appuie sur ▶
+  await tourner(33, 4);
+  for (const d of [A, B, C]) assert.strictEqual(d.box.playing, true, 'le ▶ d’un iPad doit lancer tous les autres');
+  assert.ok(C.nbPlay >= 1 && A.nbPlay >= 1, 'les suiveurs reçoivent l’ordre de lecture');
+  A.box.playing = false;                 // A appuie sur ■
+  await tourner(33, 5);
+  for (const d of [A, B, C]) assert.strictEqual(d.box.playing, false, 'le ■ d’un iPad doit arrêter les autres');
+  assert.ok(B.nbStop >= 1 && C.nbStop >= 1, 'les suiveurs reçoivent l’ordre d’arrêt');
+  await tourner(33, 2);
+  assert.ok(Math.abs(A.box.bpm - 123) < 0.01, 'la synchro lecture/arrêt ne touche pas au tempo');
+
+  // 3. Phase : trois iPad qui jouent déjà, désalignés, doivent se caler sur la même grille.
+  for (const d of [A, B, C]) await d.LINK.setEnabled(false);
+  assert.strictEqual(A.LINK.state.enabled, false);
+  assert.strictEqual(A.syncLink, false, 'LINK éteint rend la main à TAMBOUR');
+  for (const d of [A, B, C]) d.inbox.clear();
+  const D1 = creerIPad('aaaaaaaa-1111-4000-8000-000000000001', { bpm: 120, playing: true, beat: 0 });
+  const D2 = creerIPad('bbbbbbbb-2222-4000-8000-000000000002', { bpm: 120, playing: true, beat: 3.7 });
+  const D3 = creerIPad('cccccccc-3333-4000-8000-000000000003', { bpm: 120, playing: true, beat: 10.2 });
+  await Promise.all([D1.LINK.activate(), D2.LINK.activate(), D3.LINK.activate()]);
+  await tourner(33, 5);
+  const depart = [phase(D1), phase(D2), phase(D3)];
+  assert.ok(Math.abs(depart[0] - depart[1]) > 0.2 || Math.abs(depart[1] - depart[2]) > 0.2,
+    'le scénario de phase part bien de positions différentes');
+  await tourner(33, 1400);
+  const arrivee = [phase(D1), phase(D2), phase(D3)];
+  const ecart = Math.max(Math.abs(((arrivee[0] - arrivee[1] + 6) % 4) - 2),
+    Math.abs(((arrivee[0] - arrivee[2] + 6) % 4) - 2));
+  assert.ok(ecart < 0.06, `les phases doivent se rejoindre (écart final ${ecart.toFixed(3)} temps)`);
+  for (const d of [D1, D2, D3]) assert.ok(Math.abs(d.box.bpm - 120) < 0.01, 'le tempo reste stable pendant le calage');
+
+  // 4. Éteindre un iPad retire ses pairs ; les deux autres continuent de se voir.
+  await D1.LINK.setEnabled(false);
+  await tourner(33, 4);
+  assert.strictEqual(D1.LINK.state.enabled, false);
+  assert.strictEqual(pairs(D1), 0);
+  assert.strictEqual(pairs(D2), 1, 'D2 ne voit plus que D3');
+  assert.strictEqual(pairs(D3), 1, 'D3 ne voit plus que D2');
+  await D3.LINK.setEnabled(false);
+  await tourner(33, 2);
+  assert.strictEqual(pairs(D2), 0, 'sans aucun pair, le tempo redevient local');
+
+  console.log('✓ LINK TAMBOUR : découverte Bonjour simulée, tempo, lecture/arrêt et phase sur trois iPad');
+})().catch((e) => { console.error(e && e.stack || e); process.exit(1); });

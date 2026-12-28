@@ -110,7 +110,8 @@ if [ -f "$PLIST" ]; then
   setplist UIBackgroundModes -json '["audio"]'
   setplist NSBluetoothAlwaysUsageDescription -string 'TAMBOUR utilise le Bluetooth pour les contrôleurs MIDI et le Mixfader.'
   setplist NSLocalNetworkUsageDescription -string 'TAMBOUR se synchronise avec les autres appareils du Wi-Fi (Ableton Link, MIDI réseau).'
-  setplist NSBonjourServices -json '["_apple-midi._udp","_ableton-link._udp"]'
+  # _tambour-link._udp : transport de secours TAMBOUR (Bonjour + UDP unicast, sans multicast Apple).
+  setplist NSBonjourServices -json '["_apple-midi._udp","_tambour-link._udp","_ableton-link._udp"]'
   setplist CFBundleDisplayName -string "$APP_LABEL"
   setplist CFBundleName -string "$APP_NAME"
   setplist ABLLinkPeerName -string 'TAMBOUR'

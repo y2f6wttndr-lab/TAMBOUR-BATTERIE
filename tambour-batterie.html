@@ -7657,6 +7657,17 @@ registerProcessor('tb-rec',TBRec);
 // chaque bloc : écart court = même paquet, écart long = paquet suivant. Charge d'un paquet = temps passé à le calculer / durée
 // qu'il représente (au-delà de 100 %, le son arrive en retard : craquement probable). Écart entre deux paquets plus de deux fois
 // leur durée : le fil audio a été réveillé en retard. Bilan envoyé à la page une fois par seconde.
+// ============ [ARRIÈRE-PLAN] HORLOGE DE PROGRAMMATION ============
+// Un processeur qui ne traite aucun son : il poste un message au fil principal à chaque lot de
+// blocs de 128 échantillons. Le séquenceur s'en sert pour appeler sched() au lieu d'un
+// setInterval, que WebKit ralentit (1 à 2 s) dès que la page est cachée. Le process() étant
+// appelé par le fil de rendu audio, il continue tant que l'AudioContext tourne, même en
+// arrière-plan. La sortie reste à zéro : ce nœud ne colore jamais le mix.
+class TBHorloge extends AudioWorkletProcessor{
+ constructor(options){super();const o=(options&&options.processorOptions)||{};this.periode=Math.max(1,(o.blocs|0)||8);this.n=0;}
+ process(){if(++this.n>=this.periode){this.n=0;this.port.postMessage(0);}return true;}
+}
+registerProcessor('tb-horloge',TBHorloge);
 class TBSonde extends AudioWorkletProcessor{
  constructor(){super();const P=typeof performance!=='undefined'&&performance&&typeof performance.now==='function';this.hr=P?1:0;
   this.clk=P?()=>performance.now():()=>Date.now();this.prev=-1;this.b0=0;this.q=0;this.t1=0;this.z();}
@@ -14507,6 +14518,40 @@ async function sessionLecture(){
  })();
  try{return await sessionEnCours;}finally{sessionEnCours=null;}
 }
+/* ============================ [ARRIÈRE-PLAN] VEILLE MÉDIA ============================ */
+// [ARRIÈRE-PLAN · MÉDIA] Un graphe Web Audio relié directement à ctx.destination ne suffit pas à
+// WKWebView pour être traité comme un lecteur média : dès que la page passe en arrière-plan,
+// WebKit ralentit ses minuteurs (1 à 2 s) et peut mettre le processus en veille, même avec
+// UIBackgroundModes=audio et navigator.audioSession.type='playback'. Un HTMLAudioElement qui joue
+// réellement un WAV en boucle maintient la session et le processus actifs pendant la lecture.
+// Le WAV contient un bruit PCM de ±1 LSB (≈ −90 dBFS) : inaudible, mais non nul, pour ne pas
+// être écarté par WebKit comme un silence. Le chemin audio temps réel reste direct vers
+// ctx.destination (pas de MediaStreamDestination : aucune latence ajoutée au jeu).
+const VEILLE_AUDIO={el:null,url:null,refus:0,actif:false};
+function wavVeilleAudio(){const sr=8000,n=sr,b=new ArrayBuffer(44+n*2),v=new DataView(b),m=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
+ m(0,'RIFF');v.setUint32(4,36+n*2,true);m(8,'WAVE');m(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);m(36,'data');v.setUint32(40,n*2,true);
+ for(let i=0;i<n;i++){const x=((i*1103515245+12345)>>>16)%3-1;v.setInt16(44+i*2,x,true);}   // −1, 0 ou 1 LSB sur 16 bits
+ return URL.createObjectURL(new Blob([b],{type:'audio/wav'}));}
+function veilleAudio(){
+ if(typeof document==='undefined'||typeof Audio==='undefined'||O)return null;
+ try{
+  let a=VEILLE_AUDIO.el;
+  if(!a){a=document.createElement('audio');a.setAttribute('playsinline','');a.setAttribute('aria-hidden','true');a.preload='auto';a.loop=true;a.src=wavVeilleAudio();a.style.cssText='position:fixed;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none';VEILLE_AUDIO.url=a.src;VEILLE_AUDIO.el=a;(document.body||document.documentElement).appendChild(a);}
+  if(a.paused){const p=a.play();if(p&&p.then)p.then(()=>{if(!VEILLE_AUDIO.actif){VEILLE_AUDIO.actif=true;try{if(typeof DEV!=='undefined'&&DEV.note)DEV.note('son','veille média : WAV en boucle lancé');}catch(e){/* rien */}}}).catch(()=>{VEILLE_AUDIO.refus++;});}
+  return a;
+ }catch(e){return null;}
+}
+// [DIAGNOSTIC] instantané de l'étiquette du journal : permet de savoir si le journal vient bien d'une build
+// avec horloge AudioWorklet + veille média, et si l'élément média joue encore au moment du relevé.
+function etatArrierePlan(){
+ let h={actif:false,secours:false};
+ try{
+  if(typeof HORLOGE!=='undefined'&&HORLOGE&&HORLOGE.node)h={actif:true,secours:false,periodeMs:+(8*128000/ctx.sampleRate).toFixed(1)};
+  else if(typeof timer!=='undefined'&&timer!=null)h={actif:true,secours:true,periodeMs:25};
+ }catch(e){/* rien */}
+ const a=VEILLE_AUDIO.el;
+ return {version:1,horloge:h,veille:a?{paused:!!a.paused,currentTime:+a.currentTime.toFixed(2),loop:!!a.loop,actif:VEILLE_AUDIO.actif,refus:VEILLE_AUDIO.refus}:null,ctx:ctx?{etat:ctx.state,currentTime:+ctx.currentTime.toFixed(2)}:null};
+}
 async function init(){if(LIVE)return TB;
  // [QUALITÉ] la qualité se relit ICI (et plus seulement au chargement du moteur) : un choix enregistré juste avant le
  // démarrage s'applique à cette session, sans recharger la page. Les rendus hors ligne (render) n'appellent pas init() :
@@ -14514,7 +14559,7 @@ async function init(){if(LIVE)return TB;
  QUAL=qualPref();ECO=QUAL===0;MOY=QUAL===1;
  await sessionLecture();
  const AC=window.AudioContext||window.webkitAudioContext;let c;const lh=latPref();let tsr=0;try{const t=JSON.parse(STORE.lireTexte('tambour5.audio.test')||'{}');tsr=t.sr|0;}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }const co=ECO?{latencyHint:'playback',sampleRate:24000}:{latencyHint:LATH[lh]};if(tsr)co.sampleRate=tsr;try{c=new AC(co);}catch(e){try{const co2=Object.assign({},co);delete co2.sampleRate;c=new AC(co2);}catch(e2){c=new AC();}}
- loadRC(c);if(!GOV.t)GOV.t=setInterval(govTick,500);await loadWorklet(c);LIVE=buildGraph(c);use(LIVE);lfoSt.t=ctx.currentTime;syncKinds();for(let i=0;i<NV;i++)if(KIND[i]!='drum'&&!playerOf(i))mkNode(i);applyParams();actApply();
+ loadRC(c);if(!GOV.t)GOV.t=setInterval(govTick,500);await loadWorklet(c);LIVE=buildGraph(c);use(LIVE);brancherHorlogeAudio(c);lfoSt.t=ctx.currentTime;syncKinds();for(let i=0;i<NV;i++)if(KIND[i]!='drum'&&!playerOf(i))mkNode(i);applyParams();actApply();
  for(const id in MODS)if(MODS[id].player&&MODS[id].player.init)try{MODS[id].player.init(API);}catch(e){console.warn(e);}
  dmqDemarre();   // [DÉMASQUAGE] EQ entre les pistes (28-demasquage.js), si le kit l'a allumée
  // [CINÉMATIQUE] ne PAS attendre ici la reprise du contexte : sans geste, resume() reste en attente (règle des
@@ -14846,6 +14891,29 @@ function loadSlot(k,go){bankFix();if(!(k>=0&&k<64))return;if(playing){pend=k;pri
  * Morceau du moteur : assemblé avec les autres dans www/moteur/moteur.js par « node outils/assembler.js » (voir sources/moteur/LISEZMOI.md).
  */
 function nextBar(){const q=master.tick%16;return master.next+(q?16-q:0)*base16();}
+// [ARRIÈRE-PLAN · HORLOGE] Le séquenceur était réveillé par setInterval(25 ms). Une page cachée par
+// WebKit voit ses minuteurs JS ramenés à 1–2 s : l'horizon de 160–260 ms s'épuise, plus rien n'est
+// programmé, puis schedTo rattrape tout d'un coup au réveil. On fait désormais battre l'horloge dans
+// l'AudioWorklet tb-horloge (fil de rendu audio) : son port.postMessage réveille le fil principal
+// sans passer par les minuteurs. setInterval ne sert plus que de repli si le processeur n'existe pas.
+let HORLOGE=null;
+function brancherHorlogeAudio(c){
+ try{
+  if(!c||!c.audioWorklet)return false;
+  const n=new AudioWorkletNode(c,'tb-horloge',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1],processorOptions:{blocs:8}});
+  n.connect(c.destination);   // sa sortie est toujours à zéro (process n'écrit rien) ; connecté pour être rendu
+  n.port.onmessage=()=>{
+   if(O||ctx!==c||G!==LIVE)return;
+   if(playing){sched();return;}
+   if(typeof ARPS!=='undefined'&&ARPS.some(A=>A.run))arpSched(ctx.currentTime+.1);   // arpège tenu, transport à l'arrêt
+  };
+  HORLOGE={node:n};
+  try{if(typeof DEV!=='undefined'&&DEV.note)DEV.note('son','horloge audio : AudioWorklet tb-horloge (8 blocs, '+ (8*128000/c.sampleRate).toFixed(1) +' ms)');}catch(e){/* rien */}
+  return true;
+ }catch(e){HORLOGE=null;if(globalThis.journal&&globalThis.journal.grave)globalThis.journal.grave('moteur-11-transport',e);return false;}
+}
+function horlogeArmer(){if(HORLOGE&&HORLOGE.node)return true;if(timer==null)timer=setInterval(()=>sched(),25);return false;}
+function horlogeDesarmer(){if(timer!=null){clearInterval(timer);timer=null;}}
 // [LANCEMENT] quand le pattern demandé part : 0 LIBRE (au pas suivant, sans revenir au début), 1 au temps suivant (sans revenir au début),
 // 2 / 3 / 4 = à la prochaine mesure, 2 mesures, 4 mesures (le pattern repart du début), 5 = à la fin du pattern en cours
 const LAUNCH_N=['LIBRE','1 TEMPS','1 MESURE','2 MESURES','4 MESURES','FIN DU PATTERN'];
@@ -14863,8 +14931,8 @@ function schedTo(hz){
 function begin(t0){trk.forEach(r=>{r.tick=0;r.next=t0;r.lk=null;r.cp=0;r.cs=0;r.cyc=0;r.con=0});master.tick=0;master.c0=0;master.cyc=0;master.next=t0;
  lfoAdvance(ctx.currentTime);if(S.kit.lfo.sync)lfoSt.ph=-(t0-lfoSt.t)*lfoHz();}
 function prime(){for(let v=0;v<NV;v++){if(LAST.has(v)||S.kit.v[v].type!='drum')continue;const T=S.pat.t[v],st=T.s.slice(0,T.len).find(x=>x.on);if(!st)continue;const kv=S.kit.v[v],P={algo:kv.algo,mode:kv.mode,nt:(st.nt||0)+(st.tr||0),q:S.quant};for(const k of RK)P[k]=clamp(kv.p[k]);getBuf(v,P,false);}}
-async function play(){await init();await sessionLecture();if(playing)stop();prime();begin(ctx.currentTime+.08);playing=1;if(typeof djTam2Go==='function')djTam2Go(master.next);arpResync();timer=setInterval(()=>sched(),25);sched();postClk();}
-function stop(){playing=0;clearInterval(timer);timer=null;allOff();curLock.fill(null);if(pend>=0){const k=pend;pend=-1;swapPat(k);}postClk();arpEnsure();}
+async function play(){veilleAudio();await init();await sessionLecture();if(playing)stop();prime();begin(ctx.currentTime+.08);playing=1;if(typeof djTam2Go==='function')djTam2Go(master.next);arpResync();horlogeArmer();sched();postClk();}
+function stop(){playing=0;horlogeDesarmer();allOff();curLock.fill(null);if(pend>=0){const k=pend;pend=-1;swapPat(k);}postClk();arpEnsure();}
 // [interface] tempo et origine de la grille pour les effets calés sur le tempo (effets de jeu, LFO des inserts)
 const pfxCfg=()=>Object.assign(pfxpDef(),S.kit.pfxp||{},{shuf:S.pat.shuf||0});let pfxSig='';
 function postPfxCfg(){if(!G||!G.pfx)return;const c=pfxCfg(),s=JSON.stringify(c);if(G===LIVE&&s===pfxSig)return;if(G===LIVE)pfxSig=s;G.pfx.port.postMessage({y:'cfg',cf:c});if(G.djfx)G.djfx.port.postMessage({y:'cfg',cf:c});}
@@ -14892,7 +14960,7 @@ function extRun(tp){
  if(EXT.posSet){master.tick=EXT.pos|0;EXT.posSet=0;}
  playing=1;master.next=tp;EXT.p0=master.tick;
  S.pat.t.forEach((T,i)=>resyncTrack(i));arpResync();
- clearInterval(timer);timer=setInterval(()=>sched(),25);sched();postClk();
+ horlogeDesarmer();horlogeArmer();sched();postClk();
 }
 // t = DOMHighResTimeStamp du pilote MIDI (performance.now) ; sans t : heure d'arrivée (ctx.currentTime), comportement d'avant.
 function extPulse(t){
@@ -16687,7 +16755,7 @@ function actSet(a){S.act=Array.isArray(a)&&a.length===NV&&!a.every(Boolean)?a.ma
 const API={get ctx(){return ctx},get G(){return G},get S(){return S},get O(){return !!O},emit,clamp,get playing(){return playing}};
 syncKinds();commit();
 return{get S(){return S},get ctx(){return ctx},get playing(){return playing},NAMES,KIND,ALGOS:ALG,FTYPES,GROUPS,AMODES,CHORDS_N:['Unisson','Octave','Quinte','Majeur','Mineur','Sus2','Sus4','7','Maj7','m7','9','m9','add9','Quartes','Quinte+oct'],
- init,sessionLecture,play,stop,setBpm,noteOn,noteOff,allOff,panicAll,hit:(i,vel=1,nt=0,t)=>{if(ctx)drumHit(i,t==null?ctx.currentTime:t,vel,null,nt);},
+ init,sessionLecture,veilleAudio,arrierePlan:etatArrierePlan,play,stop,setBpm,noteOn,noteOff,allOff,panicAll,hit:(i,vel=1,nt=0,t)=>{if(ctx)drumHit(i,t==null?ctx.currentTime:t,vel,null,nt);},
  setParam,getParam,setFx,labels,styles,on:f=>listeners.push(f),
  random:{seed:TB_RNG.graine,get etat(){return TB_RNG.etat;},clone:randClone,style:(i,s,c)=>act(()=>randStyleControle(i,s,c)),full:(i,s,c)=>act(()=>randFullControle(i,s,c)),essai:(i,s,c,plein,sansMemoire)=>plein?randFullControle(i,sansMemoire):randStyleControle(i,s,c,undefined,sansMemoire),kit:(g,s,c)=>act(()=>randKit(g,s,c)),pattern:(i)=>act(()=>genTrack(i)),all:(poly,g)=>act(()=>genAll(poly,g))},
  preset:{animal:(i,n)=>act(()=>presetAnimal(i,n)),voix:(i,n)=>act(()=>presetVoix(i,n)),module:(i,n)=>act(()=>presetModule(i,n)),list:presets},
@@ -22154,7 +22222,7 @@ const UI = (() => {
     // d'E/S de WebKit et peut faire planter l'app (assertion WebKit), sans obtenir la taille demandée sur iPadOS récent.
     setTimeout(() => tampon(), 1500);
     TB.ctx.addEventListener('statechange', () => { if (TB.ctx.state === 'running' && !coupe('etatMoteur', 'réglages audio à la reprise du moteur')) { setTimeout(tampon, 400); try { if (TB.sessionLecture) TB.sessionLecture(); } catch (e) { /* rien */ } } });
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && !coupe('retourVisible', 'réglages audio au retour')) setTimeout(() => { try { if (TB.sessionLecture) TB.sessionLecture(); } catch (e) { /* rien */ } if (!TB.ctx || TB.ctx.state !== 'running') tampon(); sessFix(); }, 600); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && !coupe('retourVisible', 'réglages audio au retour')) setTimeout(() => { try { if (TB.veilleAudio) TB.veilleAudio(); } catch (e) { /* rien */ } try { if (TB.sessionLecture) TB.sessionLecture(); } catch (e) { /* rien */ } if (!TB.ctx || TB.ctx.state !== 'running') tampon(); sessFix(); }, 600); });
     // [MODULE DJ] filet : iOS peut rester en « enregistrement » alors qu'aucune entrée ne sert (haut-parleur muet,
     // son seulement au casque). On vérifie une fois le moteur lancé, puis à chaque retour dans l'app.
     setTimeout(sessFix, 1200);
@@ -22197,6 +22265,18 @@ const UI = (() => {
     try { c = typeof DEV !== 'undefined' && DEV.coupe(id) === true; } catch (e) { c = false; }
     if (c && quoi) { try { DEV.note('suspect', quoi + ' : ignoré (' + id + ')'); } catch (e) { /* rien */ } }
     return c;
+  }
+  // [ARRIÈRE-PLAN] Une production en cours (séquenceur, arpège tenu ou platine) doit continuer quand
+  // l'app passe en arrière-plan. Le relâchement de sécurité ne concerne que les notes live restées
+  // tenues alors que rien ne joue : sinon le blur/hidden couperait net les synthés au moment de quitter.
+  function productionAudioEnCours() {
+    try {
+      if (typeof TB === 'undefined' || !TB) return false;
+      if (TB.playing) return true;
+      if (TB.arp && typeof TB.arp.running === 'function') for (let i = 0; i < 8; i++) if (TB.arp.running(i)) return true;
+      if (TB.dj && TB.dj.on && typeof TB.dj.deck === 'function') for (let k = 0; k < 2; k++) { const D = TB.dj.deck(k); if (D && D.play) return true; }
+    } catch (e) { /* rien */ }
+    return false;
   }
   // [TAMPON] le tampon de sortie d'iOS suit RÉGLAGES › AUDIO › LATENCE. Le moteur web d'iOS 15 impose sinon 128 échantillons
   // (2,9 ms) : trop court pour un vieil iPad, le son décroche en rafale et sonne saturé. Le module natif DEMANDE la préférence
@@ -22300,16 +22380,22 @@ const UI = (() => {
       const NP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
       if (NP && NP.addListener) NP.addListener('audioRoute', () => { tampon(); });
     } catch (e) { /* module natif absent */ }
-    // [SÉCURITÉ] au blur / arrière-plan : relâchement court (15 ms) pour ne pas laisser de note bloquée sans clic ;
-    // la panique (MIDI.panic) reste le seul arrêt dur.
+    // [SÉCURITÉ] au blur / arrière-plan : relâchement court (15 ms) pour ne pas laisser de note bloquée sans clic
+    // quand AUCUNE production ne tourne. Une lecture en cours (séquenceur, arpège, platine) continue : la
+    // relâcher au moment de quitter couperait le son, même avec une horloge audio et une session correctes.
+    // La panique (MIDI.panic) reste le seul arrêt dur.
     try {
-      window.addEventListener('blur', () => { if (coupe('allOffBlur', 'relâchement des notes au blur')) return; try { if (typeof TB !== 'undefined' && TB.allOff) TB.allOff(); } catch (e) { /* rien */ } });
-      document.addEventListener('visibilitychange', () => { if (document.hidden) { if (coupe('allOffCache', 'relâchement des notes en arrière-plan')) return; try { if (typeof TB !== 'undefined' && TB.allOff) TB.allOff(); } catch (e) { /* rien */ } } });
+      window.addEventListener('blur', () => { if (coupe('allOffBlur', 'relâchement des notes au blur')) return; if (productionAudioEnCours()) return; try { if (typeof TB !== 'undefined' && TB.allOff) TB.allOff(); } catch (e) { /* rien */ } });
+      document.addEventListener('visibilitychange', () => { if (document.hidden) { if (coupe('allOffCache', 'relâchement des notes en arrière-plan')) return; if (productionAudioEnCours()) return; try { if (typeof TB !== 'undefined' && TB.allOff) TB.allOff(); } catch (e) { /* rien */ } } });
     } catch (e) { /* rien */ }
     ETAT.abonner((what) => { U.dirty = true; if (what === 'all') U.kitRev++; prechaufferBientot(); });
     // tout geste relance l'audio si le navigateur l'a mis en pause ; un tap hors d'une bulle la ferme
     U.app.addEventListener('pointerdown', (e) => {
-      if (TB.ctx && TB.ctx.state !== 'running' && !(typeof NET !== 'undefined' && NET.remote)) {
+      const remote = typeof NET !== 'undefined' && NET.remote;
+      // [ARRIÈRE-PLAN] Le <audio> de veille doit être lancé DANS le geste : c'est lui qui retient le
+      // processus WKWebView et sa session média pendant que le graphe Web Audio continue en arrière-plan.
+      if (!remote) { try { if (TB.veilleAudio) TB.veilleAudio(); } catch (e) { /* rien */ } }
+      if (TB.ctx && TB.ctx.state !== 'running' && !remote) {
         try { if (TB.sessionLecture && !coupe('sessionToucher')) TB.sessionLecture(); } catch (e) { /* rien */ }
         TB.ctx.resume().catch(() => {});
       }
@@ -29215,7 +29301,7 @@ const REG = (() => {
       if (typeof COLORS !== 'undefined') out.push(...COLORS.panel({ line }));
       return out;
     },
-    // [SYNCHRO] Ableton Link (interrupteur + SYNC START/STOP + appareils) et horloge MIDI SEND / RECEIVE.
+    // [SYNCHRO] LINK TAMBOUR (interrupteur + SYNC START/STOP + appareils) et horloge MIDI SEND / RECEIVE.
     // LINK.setEnabled / setStartStop sont l'API actuelle (ui-link.js) : plus de page de réglages Link séparée.
     sync() {
       const st = h('span', { class: 'rtxt' }), ap = h('span', { class: 'rtxt' }), clk = h('span', { class: 'rtxt' });
@@ -29234,6 +29320,7 @@ const REG = (() => {
       live.push(() => {
         const s = LINK.state, n = s ? (s.peers | 0) : 0;
         st.textContent = !LINK.available ? 'INDISPONIBLE ICI (APP iPAD SEULEMENT)' : !s ? 'DÉMARRAGE…' : !s.enabled ? 'ÉTEINT' : 'ALLUMÉ';
+        if (s && s.enabled && s.error) st.textContent += ' · ' + String(s.error).toUpperCase();
         ap.textContent = !LINK.available ? 'APP iPAD SEULEMENT' : !s ? '—' : n === 0 ? 'AUCUN APPAREIL' : n === 1 ? '1 APPAREIL' : n + ' APPAREILS';
         if (s && s.enabled && n) ap.textContent += ' · ' + (s.tempo ? s.tempo.toFixed(2) : '—') + ' BPM · TEMPS ' + (s.phase != null ? (s.phase + 1).toFixed(1) : '—') + ' / ' + LINK.quantum + (s.startStop ? ' · LECTURE PARTAGÉE' : '');
         if (!lBusy) setSel(lienSeg, LINK.on ? 1 : 0);
@@ -29247,13 +29334,14 @@ const REG = (() => {
         if (clk.textContent !== t) clk.textContent = t;
       });
       return [
-        line('ABLETON LINK', lienSeg, st),
-        line('SYNC START/STOP', syncSeg, h('span', { class: 'rnote' }, 'lecture et arrêt partagés avec les autres appareils Link')),
+        line('LINK TAMBOUR', lienSeg, st),
+        line('SYNC START/STOP', syncSeg, h('span', { class: 'rnote' }, 'lecture et arrêt partagés avec les autres iPad TAMBOUR')),
         line('APPAREILS CONNECTÉS', ap),
         line('HORLOGE SEND', seg(['NON', 'OUI'], ST.clockOut ? 1 : 0, (v) => { ST.clockOut = !!v; CTRL.saveSoon(); if (MIDI.clockOutRefresh) MIDI.clockOutRefresh(); }),
           h('span', { class: 'rnote' }, 'TAMBOUR émet départ, impulsions et arrêt ; jamais vers le SMC')),
         line('HORLOGE RECEIVE', seg(['NON', 'OUI'], ST.clockIn ? 1 : 0, (v) => { ST.clockIn = v ? 2 : 0; CTRL.saveSoon(); }), clk),
-        h('p', { class: 'rpara' }, 'Ableton Link (Wi-Fi local) partage le tempo, les temps et la mesure entre TAMBOUR, les autres iPad, Ableton Live, djay… La source qui commande le tempo reste automatique : Link dès qu’un appareil rejoint la session, sinon TAMBOUR.'),
+        h('p', { class: 'rpara' }, 'LINK TAMBOUR (Wi-Fi local) relie directement les iPad TAMBOUR : tempo, temps et mesure sont partagés, sans réglage MIDI ni autorisation spéciale. La source qui commande le tempo reste automatique : LINK dès qu’un iPad le rejoint, sinon TAMBOUR.'),
+        h('p', { class: 'rpara' }, 'LINK TAMBOUR fonctionne uniquement entre applications TAMBOUR. Le mode Ableton Link vers Ableton Live ou djay demande une autorisation multicast d’Apple qui n’est pas accordée à cette signature.'),
         h('p', { class: 'rpara' }, 'HORLOGE SEND : TAMBOUR envoie l’horloge MIDI (départ, impulsions, arrêt) aux appareils branchés. HORLOGE RECEIVE : il suit l’horloge MIDI reçue.')
       ];
     },
@@ -31188,102 +31276,250 @@ if (typeof CTRL !== 'undefined') {
 </script>
 <script>
 /* interface/ui-link.js */
-/* TAMBOUR·5 — interface : ABLETON LINK (v4, UNE page, TROIS réglages). Dans l'app iPad seulement (module natif TambourNatif, LinkKit).
- * La page montre exactement trois choses : LINK (ON/OFF), SYNC START/STOP (lecture / arrêt partagés), APPAREILS CONNECTÉS.
- * LinkKit n'expose pas ces interrupteurs en C : le module natif actionne les méthodes de SA vue de réglages
- * (enableLink:, enableStartStopSync:). On lit ensuite SON état (enabled, startStop, peers) : un seul état, donc
- * jamais « ALLUMÉ » ici et « ÉTEINT » ailleurs, et aucune seconde page de réglages à ouvrir.
- * Une trentaine de fois par seconde : le tempo suit la session Link (et un changement de tempo ici part vers les autres),
- * le séquenceur se cale sur les temps et la mesure (quantum 4, 8 ou 16 temps), et, si SYNC START/STOP est activé,
- * ▶ et ■ sont partagés. Un décalage (ms) compense la latence de chaque iPad.
- * Sur PC (Chrome), le module natif n'existe pas : LINK reste « indisponible ici », tout le reste marche.
+/* TAMBOUR·5 — interface : LINK TAMBOUR (v5, liaison directe entre iPad TAMBOUR).
+ *
+ * Pourquoi pas Ableton Link ici : LinkKit ne parle qu'en IP multicast (224.76.78.75:20808),
+ * qui exige depuis iPadOS 14 l'entitlement Apple com.apple.developer.networking.multicast.
+ * Une IPA re-signée avec un Apple ID ordinaire ne l'obtient pas : LinkKit reste muet.
+ * TAMBOUR utilise donc son propre transport de session : Bonjour + UDP unicast
+ * (TambourLinkLocal.swift), qui ne demande que l'autorisation « Réseau local ».
+ *
+ * La page montre toujours trois choses : LINK TAMBOUR (ON/OFF), SYNC START/STOP, APPAREILS
+ * CONNECTÉS. Le protocole partage le tempo (dernière modification gagnante), une grille de
+ * temps libre à 16 temps (le plus petit identifiant mène, les autres se calent dessus avec
+ * une correction de phase bornée) et, si SYNC START/STOP est activé, ▶ et ■.
+ * Le décalage (ms) compense la latence de chaque iPad.
+ * Sur PC (Chrome), le module natif n'existe pas : LINK reste « indisponible ici ».
  * Réglages : RÉGLAGES › SYNCHRO. Le voyant de l'afficheur BPM montre LINK et le nombre d'appareils.
  * Licence : GPL-3.0 (voir CREDITS.md).
  */
 const LINK = (() => {
   'use strict';
   const P = () => (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif) || window.TAMBOUR_LINK_ESSAI || null;
-  const L = { on: false, st: null, sent: 0, wasPlaying: false, linkPlaying: false, quantum: 4, offset: 0, err: '', busy: false };
-  // [LINK · RÉGLAGE] LinkKit naît avec SON interrupteur « Link » désactivé (ABLLinkEnabledKey = NON par défaut) :
-  // tant qu'il n'est pas activé, ABLLinkSetActive(true) n'annonce rien et aucun appareil n'est reconnu.
-  // On garde donc le choix de l'utilisateur : ALLUMÉ par défaut (l'app active le réglage LinkKit au démarrage),
-  // ÉTEINT seulement s'il a explicitement coupé Link ici. L'état réel reste toujours LINK.state (module natif).
-  let lienVoulu = true;
+  const GRID = 16;   // cycle commun aux quanta 4, 8 et 16 temps
+  const L = { on: false, st: null, quantum: 4, offset: 0, err: '', busy: false };
+  let lienVoulu = true, startStopVoulu = false;
   try {
     const o = JSON.parse(STORE.lireTexte('tambour5.link') || '{}');
     L.quantum = o.quantum || 4; L.offset = o.offset || 0;
     if (o.on === false) lienVoulu = false;
+    if (o.ss === true) startStopVoulu = true;
   } catch (e) { /* rien */ }
-  const keep = () => { try { STORE.ecrireTexte('tambour5.link', JSON.stringify({ quantum: L.quantum, offset: L.offset, on: lienVoulu })); } catch (e) { /* rien */ } };
+  const keep = () => { try { STORE.ecrireTexte('tambour5.link', JSON.stringify({ quantum: L.quantum, offset: L.offset, on: lienVoulu, ss: startStopVoulu })); } catch (e) { /* rien */ } };
   const wrap = (x, q) => { x = ((x % q) + q) % q; return x > q / 2 ? x - q : x; };
-  let boucle = 0;
+  const phase16 = (x) => { x = ((x % GRID) + GRID) % GRID; return x; };
+  const newer = (n, by, nRef, byRef) => n > nRef || (n === nRef && String(by) > String(byRef));
+  const errText = (e) => String((e && e.message) || e || 'ERREUR INCONNUE');
 
-  // ---- lecture de l'état natif : la SEULE source de vérité ----
+  // ---- état de session (le transport natif ne fait que convoyer les messages) ----
+  const R = {
+    id: '', running: false, error: '', peers: [], leader: '',
+    // grille libre en temps, de 0 à 15 (toujours vivante, même transport arrêté)
+    grid: 0, gridBpm: 0, lastTick: 0, lastPlaying: false,
+    // événements horodatés par un compteur de Lamport : (n, by) départage les égalités
+    tempo: { n: 0, by: '', bpm: 120 },
+    play: { n: 0, by: '', playing: false },
+    startStop: startStopVoulu, appliedTo: null, appliedAt: 0,
+  };
+  let boucle = 0, generation = 0;
+
+  function resetSession(id) {
+    R.id = id || R.id;
+    R.tempo = { n: 0, by: R.id, bpm: TB.S.bpm };
+    R.play = { n: 0, by: R.id, playing: !!TB.playing };
+    R.gridBpm = TB.S.bpm;
+    const b = TB.transport.beat();
+    R.grid = phase16(b == null ? 0 : b);
+    R.lastTick = performance.now();
+    R.lastPlaying = !!TB.playing;
+    R.appliedTo = null; R.peers = []; R.leader = R.id;
+    R.startStop = startStopVoulu; R.running = true; R.error = '';
+  }
+  function etatEteint() {
+    return { active: true, enabled: false, connected: false, peers: 0, tempo: TB.S.bpm, phase: R.grid % L.quantum,
+      playing: !!TB.playing, startStop: R.startStop, quantum: L.quantum, hostMs: performance.now() };
+  }
+  function validPeer(p) {
+    return !!p && typeof p.id === 'string' && p.id.length > 0 && p.id !== R.id
+      && Number.isFinite(p.tn) && typeof p.tb === 'string' && Number.isFinite(p.tv) && p.tv >= 20 && p.tv <= 420
+      && Number.isFinite(p.gp) && Number.isFinite(p.pn) && typeof p.pb === 'string' && (p.pv === 0 || p.pv === 1)
+      && (p.ss === 0 || p.ss === 1) && Number.isFinite(p._ageMs);
+  }
+
   async function tick() {
-    if (L.busy) return;   // une seule lecture de l'état natif à la fois (pas d'appels en rafale)
-    const p = P(); if (!p) { TB.sync.set('link', false); return; }
+    if (L.busy) return;
+    const p = P();
+    if (!p || !p.localLinkPoll || !p.localLinkSend) { TB.sync.set('link', false); return; }
     L.busy = true;
+    const g = generation;
     try {
-      let s; try { s = await p.linkState({ quantum: L.quantum }); } catch (e) { return; }
-      L.st = s; L.on = !!(s && s.enabled);
-      const peers = s ? (s.peers | 0) : 0;
-      // [SYNCHRO] priorité déterministe : Link prend la main dès qu'un appareil rejoint la session (et que Link est activé).
-      // En solo, TAMBOUR reste maître. Aucun réglage à choisir, donc aucune contradiction possible.
-      TB.sync.set('link', L.on && !!(s && s.active) && peers > 0);
-      if (!s || !s.active || !s.enabled) return;
-      // ---- tempo : BIDIRECTIONNEL — un changement fait ici part vers les autres, celui des autres est suivi ----
-      const bpm = TB.S.bpm;
-      if (Math.abs(bpm - L.sent) > 0.004) { L.sent = bpm; p.linkSetTempo({ bpm }); }
-      else if (peers > 0 && s.tempo && Math.abs(s.tempo - bpm) > 0.004) { TB.setBpm(s.tempo); L.sent = s.tempo; }
-      // ---- lecture / arrêt partagés (SYNC START/STOP) ----
-      if (s.startStop) {
-        if (s.playing !== L.linkPlaying) { L.linkPlaying = s.playing; if (s.playing && !TB.playing) CTRL.fire('play'); else if (!s.playing && TB.playing) CTRL.fire('stop'); }
-        else if (TB.playing !== L.wasPlaying) p.linkSetPlaying({ playing: TB.playing });
+      if (!L.on) { L.st = etatEteint(); TB.sync.set('link', false); R.lastPlaying = !!TB.playing; return; }
+      let polled;
+      try { polled = await p.localLinkPoll(); } catch (e) { if (g === generation) L.err = errText(e); return; }
+      if (g !== generation || !L.on || !polled) return;
+      if (R.id && polled.id && R.id !== polled.id) return;   // ancien transport : on attend le nouveau
+      if (!R.id && typeof polled.id === 'string') {
+        R.id = polled.id; R.tempo.by = R.tempo.by || R.id; R.play.by = R.play.by || R.id; R.leader = R.leader || R.id;
       }
-      L.wasPlaying = TB.playing; if (!s.startStop) L.linkPlaying = s.playing;
-      // ---- temps et mesure : correction de phase BORNÉE (zone morte 0,012 temps, gain 0,5, ±2,5 ms par tick de 33 ms) ----
+      R.running = !!polled.running;
+      R.error = typeof polled.error === 'string' ? polled.error : '';
+      const peers = [];
+      if (Array.isArray(polled.peers)) for (const raw of polled.peers) {
+        if (validPeer(raw)) { raw.gp = phase16(raw.gp); peers.push(raw); }
+      }
+      R.peers = peers;
+      const now = performance.now();
+
+      // ---- 1. grille libre : intègre le temps écoulé (pas de dérive due aux timers) ----
+      let dt = (now - R.lastTick) / 1000; if (!(dt > 0)) dt = 0;
+      R.grid = phase16(R.grid + dt * R.gridBpm / 60);
+      R.lastTick = now;
+
+      // ---- 2. tempo : la modification la plus récente (Lamport) gagne, chacun la relaie ----
+      let maxTN = R.tempo.n, bestT = { n: R.tempo.n, by: R.tempo.by, bpm: R.tempo.bpm };
+      for (const q of peers) {
+        if (q.tn > maxTN) maxTN = q.tn;
+        if (newer(q.tn, q.tb, bestT.n, bestT.by)) bestT = { n: q.tn, by: q.tb, bpm: q.tv };
+      }
+      const bpmHere = +TB.S.bpm;
+      if (Math.abs(bpmHere - R.tempo.bpm) > 0.004) {
+        // changement fait ici (molette, tap, MIDI…) : nouveau numéro, prioritaire sur ce qu'on connaît
+        R.tempo = { n: maxTN + 1, by: R.id, bpm: bpmHere };
+      } else if (newer(bestT.n, bestT.by, R.tempo.n, R.tempo.by)) {
+        R.tempo = bestT;
+      }
+      if (Math.abs(+TB.S.bpm - R.tempo.bpm) > 0.004) {
+        try { TB.setBpm(R.tempo.bpm); } catch (e) { L.err = errText(e); }
+      }
+      R.gridBpm = R.tempo.bpm;
+
+      // ---- 3. lecture / arrêt partagés, seulement si SYNC START/STOP est activé ----
+      const playingNow = !!TB.playing;
+      if (playingNow !== R.lastPlaying) {
+        R.lastPlaying = playingNow;
+        if (R.startStop) {
+          if (R.appliedTo !== null && playingNow === R.appliedTo) {
+            R.appliedTo = null;   // c'est la fin de l'ordre reçu : surtout ne pas le réémettre
+          } else {
+            let maxPN = R.play.n;
+            for (const q of peers) if (q.ss && q.pn > maxPN) maxPN = q.pn;
+            R.play = { n: maxPN + 1, by: R.id, playing: playingNow };
+            R.appliedTo = null;
+          }
+        }
+      }
+      if (R.startStop) {
+        let bestP = { n: R.play.n, by: R.play.by, playing: !!R.play.playing };
+        for (const q of peers) {
+          if (q.ss && newer(q.pn, q.pb, bestP.n, bestP.by)) bestP = { n: q.pn, by: q.pb, playing: !!q.pv };
+        }
+        R.play = bestP;
+        if (bestP.playing !== !!TB.playing) {
+          const t = performance.now();
+          if (R.appliedTo !== bestP.playing || t - R.appliedAt > 2000) {
+            R.appliedTo = bestP.playing; R.appliedAt = t;
+            try { CTRL.fire(bestP.playing ? 'play' : 'stop'); } catch (e) { L.err = errText(e); }
+          }
+        } else { R.appliedTo = null; R.lastPlaying = !!TB.playing; }
+      } else { R.appliedTo = null; R.lastPlaying = !!TB.playing; }
+
+      // ---- 4. publier notre dernier état (le receveur remplace par le plus récent) ----
+      const message = {
+        tn: R.tempo.n, tb: R.tempo.by, tv: R.tempo.bpm,
+        gp: R.grid, q: L.quantum, ss: R.startStop ? 1 : 0,
+        pn: R.startStop ? R.play.n : 0, pb: R.startStop ? R.play.by : '', pv: R.startStop && R.play.playing ? 1 : 0,
+      };
+      try { await p.localLinkSend({ m: JSON.stringify(message) }); } catch (e) { L.err = errText(e); }
+      if (g !== generation || !L.on) return;
+
+      // ---- 5. grille maître = iPad dont l'identifiant est le plus petit ; correction bornée ----
+      let leader = R.id;
+      for (const q of peers) if (q.id < leader) leader = q.id;
+      R.leader = leader;
+      let targetGrid = R.grid;
+      if (leader !== R.id) {
+        let src = null;
+        for (const q of peers) if (q.id === leader) src = q;
+        if (src) {
+          const ageSec = Math.max(0, Number(src._ageMs) || 0) / 1000;
+          targetGrid = phase16(src.gp + ageSec * src.tv / 60);
+        }
+      }
       const b = TB.transport.beat();
-      if (b == null || !TB.playing || !peers) return;
-      const q = L.quantum, beatSec = 60 / TB.S.bpm, lp = s.phase + L.offset / 1000 / beatSec, diff = wrap(lp - (b % q), q);
-      if (Math.abs(diff) < 0.012) return;
-      TB.transport.shift(Math.max(-0.0025, Math.min(0.0025, -diff * beatSec * 0.5)));
+      if (peers.length > 0 && TB.playing && b != null) {
+        const q = L.quantum || 4, beatSec = 60 / R.gridBpm;
+        const diff = wrap(targetGrid + L.offset / 1000 / beatSec - (b % q), q);
+        if (Math.abs(diff) >= 0.012) {
+          TB.transport.shift(Math.max(-0.0025, Math.min(0.0025, -diff * beatSec * 0.5)));
+        }
+      }
+
+      // ---- 6. état affiché (même forme que l'ancien état LinkKit) ----
+      L.st = { active: true, enabled: true, connected: peers.length > 0, peers: peers.length,
+        tempo: R.tempo.bpm, phase: R.grid % q0(L.quantum), playing: R.startStop ? R.play.playing : !!TB.playing,
+        startStop: R.startStop, quantum: L.quantum, hostMs: now, leader, running: R.running, error: R.error, local: true };
+      L.err = R.error || '';
+      TB.sync.set('link', peers.length > 0);
+    } catch (e) {
+      L.err = errText(e);
+      TB.sync.set('link', false);
     } finally { L.busy = false; }
   }
-  // 33 ms quand Link est activé (calage fin), 0,7 s sinon (seulement surveiller l'interrupteur)
+  function q0(q) { return q || 4; }
+
+  // 33 ms quand LINK TAMBOUR est allumé (calage fin), 0,7 s éteint (seulement l'interrupteur)
   function start() {
     if (boucle) return;
-    const pas = async () => { await tick(); boucle = setTimeout(pas, (L.st && L.st.enabled) ? 33 : 700); };
+    const pas = async () => { await tick(); boucle = setTimeout(pas, (L.on && R.running) ? 33 : 700); };
     boucle = setTimeout(pas, 0);
   }
-  // au démarrage : créer l'instance Link (active), PUIS appliquer le réglage « Link » de LinkKit (OFF par défaut) dès
-  // le premier lancement, pour qu'un appareil fraîchement installé soit reconnu sans avoir à toucher un second réglage.
+
   async function activate() {
-    const p = P(); if (!p) return false;
-    try { await p.linkEnable({ on: true, quantum: L.quantum }); } catch (e) { L.err = String(e.message || e); return false; }
-    if (lienVoulu && p.linkSetEnabled) {
-      try {
-        const r = await p.linkSetEnabled({ on: true });
-        L.on = !!(r && r.enabled);
-        if (L.st) L.st = Object.assign({}, L.st, { enabled: L.on });
-      } catch (e) { L.err = String(e.message || e); }
-    }
-    start(); return true;
+    const p = P(); if (!p || !p.localLinkStart) { if (!L.st) L.st = null; return false; }
+    if (L.on || R.running) { start(); return true; }
+    if (!lienVoulu) { L.on = false; L.st = etatEteint(); TB.sync.set('link', false); start(); return true; }
+    return setEnabled(true);
   }
-  // [LINK] ON/OFF : la méthode enableLink: de LinkKit (elle écrit SON réglage et met la session en marche ou l'arrête)
+
+  // [LINK] ON/OFF : démarre ou arrête le transport Bonjour/UDP local.
   async function setEnabled(on) {
-    const p = P(); if (!p) { L.err = 'Link n’existe que dans l’app iPad'; return false; }
-    try { const r = await p.linkSetEnabled({ on: !!on }); L.on = !!(r && r.enabled); } catch (e) { L.err = String(e.message || e); return false; }
-    L.err = '';
-    if (L.st) L.st = Object.assign({}, L.st, { enabled: L.on });
-    if (L.on === !!on) { lienVoulu = !!on; keep(); }
-    await tick(); return true;
+    on = !!on;
+    const p = P(); if (!p || !p.localLinkStart || !p.localLinkStop) { L.err = 'LINK TAMBOUR N’EXISTE QUE DANS L’APP iPAD'; return false; }
+    if (on === L.on && on === R.running) return true;
+    const g = ++generation;
+    L.err = ''; L.on = false; R.running = false;
+    TB.sync.set('link', false);
+    try {
+      if (on) {
+        const r = await p.localLinkStart();
+        if (g !== generation) return false;
+        L.on = true; lienVoulu = true; resetSession(r && typeof r.id === 'string' ? r.id : R.id);
+      } else {
+        R.peers = []; R.leader = R.id; R.appliedTo = null; R.error = '';
+        await p.localLinkStop();
+        if (g !== generation) return false;
+        lienVoulu = false; L.st = etatEteint();
+      }
+      keep(); start(); return true;
+    } catch (e) {
+      if (g === generation) { L.err = errText(e); TB.sync.set('link', false); }
+      return false;
+    }
   }
-  // [LINK] SYNC START/STOP : la méthode enableStartStopSync: de LinkKit (réglage officiel, partagé avec les autres)
+
+  // [LINK] SYNC START/STOP : lecture et arrêt partagés avec les autres iPad qui l'ont aussi activé.
   async function setStartStop(on) {
-    const p = P(); if (!p) { L.err = 'Link n’existe que dans l’app iPad'; return false; }
-    try { await p.linkSetStartStop({ on: !!on }); } catch (e) { L.err = String(e.message || e); return false; }
-    if (L.st) L.st = Object.assign({}, L.st, { startStop: !!on });
-    await tick(); return true;
+    on = !!on;
+    if (R.startStop === on) return true;
+    startStopVoulu = on; R.startStop = on; R.appliedTo = null;
+    if (on) {
+      let maxPN = R.play.n;
+      for (const q of R.peers) if (q.ss && q.pn > maxPN) maxPN = q.pn;
+      R.play = { n: maxPN + 1, by: R.id, playing: !!TB.playing };
+      R.lastPlaying = !!TB.playing;
+    }
+    keep(); L.err = '';
+    return true;
   }
   function setQuantum(q) { L.quantum = q; keep(); tick(); }
   function setOffset(ms) { L.offset = Math.max(-200, Math.min(200, ms | 0)); keep(); }
@@ -31293,12 +31529,13 @@ const LINK = (() => {
   async function netList(restart) { const p = P(); if (!p || !p.midiNetworkList) return null; try { return await p.midiNetworkList({ restart: !!restart }); } catch (e) { return null; } }
   async function netConnect(s) { const p = P(); if (!p || !p.midiNetworkConnect) return null; try { return await p.midiNetworkConnect({ name: s.name, host: s.host, port: s.port }); } catch (e) { return null; } }
   async function netDisconnect(s) { const p = P(); if (!p || !p.midiNetworkDisconnect) return null; try { return await p.midiNetworkDisconnect({ name: s.name, host: s.host, port: s.port }); } catch (e) { return null; } }
-  // reprise au démarrage : l'instance Link existe tout de suite, l'état est ensuite lu en continu
+  // reprise au démarrage : le transport local démarre seul, l'utilisateur n'a rien à toucher
   setTimeout(() => { if (P()) activate(); }, 1500);
   return {
     activate, setEnabled, setStartStop, setQuantum, setOffset, midiNet, netList, netConnect, netDisconnect, tick,
-    get available() { return !!P(); }, get on() { return L.on; }, get state() { return L.st; },
-    get startStop() { return !!(L.st && L.st.startStop); },
+    get available() { const p = P(); return !!(p && p.localLinkStart && p.localLinkPoll); },
+    get on() { return L.on; }, get state() { return L.st; },
+    get startStop() { return R.startStop; },
     get quantum() { return L.quantum; }, get offset() { return L.offset; }, get err() { return L.err; },
     // texte court pour le voyant de l'afficheur BPM
     get badge() { const s = L.st; if (!L.on || !s || !s.enabled) return ''; return 'LINK ' + (s.peers | 0); }
@@ -31761,12 +31998,15 @@ const DEV = (() => {
     J.push(e); if (J.length > MAXJ) J.splice(0, J.length - MAXJ);
     if (!jT) jT = setTimeout(() => { jT = 0; saveJ(); }, 1500);
   }
+  // [ARRIÈRE-PLAN] données jointes aux événements de cycle de vie : build avec horloge AudioWorklet + veille média,
+  // état de l'AudioContext, pause/avance de l'élément média. Absent = ancienne build.
+  function etatSecondPlan() { try { return typeof TB !== 'undefined' && TB.arrierePlan ? TB.arrierePlan() : null; } catch (e) { return null; } }
   window.addEventListener('error', (e) => note('erreur', (e.message || 'erreur') + (e.filename ? ' · ' + String(e.filename).split('/').pop() + ':' + e.lineno : '')));
   window.addEventListener('unhandledrejection', (e) => note('erreur', 'promesse : ' + ((e.reason && (e.reason.message || e.reason)) || '?')));
-  document.addEventListener('visibilitychange', () => note('app', document.hidden ? 'en arrière-plan' : 'au premier plan', { ms: Math.round(performance.now()) }));
+  document.addEventListener('visibilitychange', () => note('app', document.hidden ? 'en arrière-plan' : 'au premier plan', { ms: Math.round(performance.now()), arrierePlan: etatSecondPlan() }));
   // [SUSPECTS] chaque changement d'état de l'app est daté à la milliseconde (performance.now) : à comparer aux « retard »
   // de la sonde pour voir si un trou audio tombe juste après un blur, un passage en arrière-plan ou un retour.
-  for (const ev of ['blur', 'focus', 'pagehide', 'pageshow']) window.addEventListener(ev, () => note('app', 'fenêtre : ' + ev, { ms: Math.round(performance.now()) }));
+  for (const ev of ['blur', 'focus', 'pagehide', 'pageshow']) window.addEventListener(ev, () => note('app', 'fenêtre : ' + ev, { ms: Math.round(performance.now()), arrierePlan: etatSecondPlan() }));
   note('app', 'lancement');
 
   // ---------- SUSPECTS DES CRAQUEMENTS : interrupteurs ----------
@@ -31775,8 +32015,8 @@ const DEV = (() => {
   // écoute. Une seule neutralisation à la fois : si les craquements disparaissent, le coupable est trouvé.
   // « coupe(id) » est lu par ui-base.js au moment de l'événement ; le choix est gardé d'un lancement à l'autre et noté au rapport.
   const SUSPECTS = [
-    { id: 'allOffBlur', nom: 'NOTES RELÂCHÉES AU BLUR', aide: 'AU DÉBUT DU GESTE (L’APP DEVIENT INACTIVE), L’APP RELÂCHE TOUTES LES NOTES DES SYNTHÉS (FONDU COURT DE 15 ms). COUPÉ = LES NOTES CONTINUENT DE SONNER. SUSPECT N° 1.' },
-    { id: 'allOffCache', nom: 'NOTES RELÂCHÉES EN ARRIÈRE-PLAN', aide: 'MÊME RELÂCHEMENT COURT, CETTE FOIS QUAND LA PAGE EST VRAIMENT CACHÉE. À TESTER AVEC LE PRÉCÉDENT.' },
+    { id: 'allOffBlur', nom: 'NOTES RELÂCHÉES AU BLUR (HORS LECTURE)', aide: 'SEULES LES NOTES LIVE SANS PRODUCTION EN COURS SONT RELÂCHÉES AU BLUR (FONDU COURT DE 15 ms). UNE LECTURE, UN ARPÈGE TENU OU UNE PLATINE NE SONT PLUS COUPÉS. COUPÉ = MÊME CES NOTES LIVE RESTENT TENUES.' },
+    { id: 'allOffCache', nom: 'NOTES RELÂCHÉES EN ARRIÈRE-PLAN (HORS LECTURE)', aide: 'MÊME RELÂCHEMENT COURT, QUAND LA PAGE EST VRAIMENT CACHÉE, MAIS UNIQUEMENT SANS PRODUCTION EN COURS. À TESTER AVEC LE PRÉCÉDENT.' },
     { id: 'sauveCache', nom: 'SAUVEGARDE EN ARRIÈRE-PLAN', aide: 'LE PROJET EST SÉRIALISÉ ET ÉCRIT D’UN BLOC SUR LE FIL PRINCIPAL AU PASSAGE EN ARRIÈRE-PLAN (RIEN N’EST ÉCRIT S’IL N’A PAS CHANGÉ). SA DURÉE EST NOTÉE AU JOURNAL (TYPE APP). COUPÉ = RIEN N’EST SAUVÉ À CE MOMENT-LÀ.' },
     { id: 'sessionToucher', nom: 'SESSION AUDIO AU TOUCHER', aide: 'QUAND LE MOTEUR EST SUSPENDU, LE TOUCHER REDEMANDE À iOS DE RÉAFFIRMER LA SESSION AUDIO (PONT NATIF). COUPÉ = LE TOUCHER NE REDEMANDE PLUS LA SESSION.' },
     { id: 'retourVisible', nom: 'RÉGLAGES AUDIO AU RETOUR', aide: 'AU RETOUR AU PREMIER PLAN : SESSION, TAMPON (SI LE MOTEUR NE TOURNE PAS) ET FILET DJ SONT REDEMANDÉS APRÈS 0,6 s.' },
@@ -31862,6 +32102,7 @@ const DEV = (() => {
       surcouches: document.documentElement.classList.contains('sans-deco') ? 'non' : 'oui',
       petitsGraphs: petitsGraphs() ? 'oui' : 'non',
       suspectsNeutralises: coupes(),
+      arrierePlan: g(() => TB.arrierePlan ? TB.arrierePlan() : null),
       skin: (Array.from(document.documentElement.classList).filter((x) => /^sk-/.test(x)).join(',') || 'photo') };
   }
 

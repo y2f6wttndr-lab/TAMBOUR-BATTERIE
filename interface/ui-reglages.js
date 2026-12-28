@@ -160,7 +160,7 @@ const REG = (() => {
       if (typeof COLORS !== 'undefined') out.push(...COLORS.panel({ line }));
       return out;
     },
-    // [SYNCHRO] Ableton Link (interrupteur + SYNC START/STOP + appareils) et horloge MIDI SEND / RECEIVE.
+    // [SYNCHRO] LINK TAMBOUR (interrupteur + SYNC START/STOP + appareils) et horloge MIDI SEND / RECEIVE.
     // LINK.setEnabled / setStartStop sont l'API actuelle (ui-link.js) : plus de page de réglages Link séparée.
     sync() {
       const st = h('span', { class: 'rtxt' }), ap = h('span', { class: 'rtxt' }), clk = h('span', { class: 'rtxt' });
@@ -179,6 +179,7 @@ const REG = (() => {
       live.push(() => {
         const s = LINK.state, n = s ? (s.peers | 0) : 0;
         st.textContent = !LINK.available ? 'INDISPONIBLE ICI (APP iPAD SEULEMENT)' : !s ? 'DÉMARRAGE…' : !s.enabled ? 'ÉTEINT' : 'ALLUMÉ';
+        if (s && s.enabled && s.error) st.textContent += ' · ' + String(s.error).toUpperCase();
         ap.textContent = !LINK.available ? 'APP iPAD SEULEMENT' : !s ? '—' : n === 0 ? 'AUCUN APPAREIL' : n === 1 ? '1 APPAREIL' : n + ' APPAREILS';
         if (s && s.enabled && n) ap.textContent += ' · ' + (s.tempo ? s.tempo.toFixed(2) : '—') + ' BPM · TEMPS ' + (s.phase != null ? (s.phase + 1).toFixed(1) : '—') + ' / ' + LINK.quantum + (s.startStop ? ' · LECTURE PARTAGÉE' : '');
         if (!lBusy) setSel(lienSeg, LINK.on ? 1 : 0);
@@ -192,13 +193,14 @@ const REG = (() => {
         if (clk.textContent !== t) clk.textContent = t;
       });
       return [
-        line('ABLETON LINK', lienSeg, st),
-        line('SYNC START/STOP', syncSeg, h('span', { class: 'rnote' }, 'lecture et arrêt partagés avec les autres appareils Link')),
+        line('LINK TAMBOUR', lienSeg, st),
+        line('SYNC START/STOP', syncSeg, h('span', { class: 'rnote' }, 'lecture et arrêt partagés avec les autres iPad TAMBOUR')),
         line('APPAREILS CONNECTÉS', ap),
         line('HORLOGE SEND', seg(['NON', 'OUI'], ST.clockOut ? 1 : 0, (v) => { ST.clockOut = !!v; CTRL.saveSoon(); if (MIDI.clockOutRefresh) MIDI.clockOutRefresh(); }),
           h('span', { class: 'rnote' }, 'TAMBOUR émet départ, impulsions et arrêt ; jamais vers le SMC')),
         line('HORLOGE RECEIVE', seg(['NON', 'OUI'], ST.clockIn ? 1 : 0, (v) => { ST.clockIn = v ? 2 : 0; CTRL.saveSoon(); }), clk),
-        h('p', { class: 'rpara' }, 'Ableton Link (Wi-Fi local) partage le tempo, les temps et la mesure entre TAMBOUR, les autres iPad, Ableton Live, djay… La source qui commande le tempo reste automatique : Link dès qu’un appareil rejoint la session, sinon TAMBOUR.'),
+        h('p', { class: 'rpara' }, 'LINK TAMBOUR (Wi-Fi local) relie directement les iPad TAMBOUR : tempo, temps et mesure sont partagés, sans réglage MIDI ni autorisation spéciale. La source qui commande le tempo reste automatique : LINK dès qu’un iPad le rejoint, sinon TAMBOUR.'),
+        h('p', { class: 'rpara' }, 'LINK TAMBOUR fonctionne uniquement entre applications TAMBOUR. Le mode Ableton Link vers Ableton Live ou djay demande une autorisation multicast d’Apple qui n’est pas accordée à cette signature.'),
         h('p', { class: 'rpara' }, 'HORLOGE SEND : TAMBOUR envoie l’horloge MIDI (départ, impulsions, arrêt) aux appareils branchés. HORLOGE RECEIVE : il suit l’horloge MIDI reçue.')
       ];
     },

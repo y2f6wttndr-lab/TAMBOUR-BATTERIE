@@ -31367,6 +31367,7 @@ const LINK = (() => {
       if (Array.isArray(polled.peers)) for (const raw of polled.peers) {
         if (validPeer(raw)) { raw.gp = phase16(raw.gp); peers.push(raw); }
       }
+      const avaitDesPairs = R.peers.length > 0;
       R.peers = peers;
       const now = performance.now();
 
@@ -31433,8 +31434,13 @@ const LINK = (() => {
       if (g !== generation || !L.on) return;
 
       // ---- 5. grille maître = iPad dont l'identifiant est le plus petit ; correction bornée ----
+      const b = TB.transport.beat();
       let leader = R.id;
       for (const q of peers) if (q.id < leader) leader = q.id;
+      // Le meneur vient de changer (départ de l'ancien, ou premiers pairs) : sa grille se recale
+      // sur SA position réelle, pour que les autres n'aient pas à rattraper une phase arbitraire.
+      if (leader === R.id && leader !== R.leader && TB.playing && b != null) R.grid = phase16(b);
+      else if (leader === R.id && !avaitDesPairs && peers.length > 0 && TB.playing && b != null) R.grid = phase16(b);
       R.leader = leader;
       let targetGrid = R.grid;
       if (leader !== R.id) {
@@ -31445,7 +31451,6 @@ const LINK = (() => {
           targetGrid = phase16(src.gp + ageSec * src.tv / 60);
         }
       }
-      const b = TB.transport.beat();
       if (peers.length > 0 && TB.playing && b != null) {
         const q = L.quantum || 4, beatSec = 60 / R.gridBpm;
         const diff = wrap(targetGrid + L.offset / 1000 / beatSec - (b % q), q);

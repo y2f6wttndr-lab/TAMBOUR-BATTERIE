@@ -173,11 +173,13 @@ const phase = (d) => ((d.box.beat % 4) + 4) % 4;
 
   // 4. Éteindre un iPad retire ses pairs ; les deux autres continuent de se voir.
   await D1.LINK.setEnabled(false);
-  await tourner(33, 4);
+  await tourner(33, 60);
   assert.strictEqual(D1.LINK.state.enabled, false);
   assert.strictEqual(pairs(D1), 0);
   assert.strictEqual(pairs(D2), 1, 'D2 ne voit plus que D3');
   assert.strictEqual(pairs(D3), 1, 'D3 ne voit plus que D2');
+  const apresDepart = Math.abs(phase(D2) - phase(D3));
+  assert.ok(apresDepart < 0.06, 'quand le meneur part, les deux suivants restent calés sans saut');
   await D3.LINK.setEnabled(false);
   await tourner(33, 2);
   assert.strictEqual(pairs(D2), 0, 'sans aucun pair, le tempo redevient local');

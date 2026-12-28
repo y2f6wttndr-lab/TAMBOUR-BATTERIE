@@ -17,10 +17,10 @@ const MODULES = (() => {
   const ALL = ['mix', 'edit', 'clav', 'fx', 'morph', 'reg'];
   // ecrans : écrans que le module utilise (U.screens) ; pages : pages du SMC montrées ; touches : mem, dj, pads, perso
   const LIST = [
-    // [FULL BUNDLE] rôle unique de la version complète : tout TAMBOUR BATTERIE, sans aucune liste blanche.
+    // [FULL BUNDLE] rôle unique de la version complète : tout TAMBOUR BATTERIE sauf les touches PADS, DUO et PERSO.
     //   sons absent = tous les sons ; routage absent = plan historique (T1–T4 batterie, T5–T8 synthé).
-    { id: 'fullbundle', n: 'FULL BUNDLE', d: 'Version complète : les 8 pistes, tous les sons, tous les écrans et tous les modules de TAMBOUR BATTERIE, sans restriction.', niveaux: ['A', 'B'], moteur: 1,
-      ecrans: ['pistes', 'clavier', 'effets', 'reglages', 'dj', 'duo', 'pads', 'perso', 'sampler'], pages: ALL, touches: ['mem', 'dj', 'pads', 'perso'], depart: 'mix', eco: 0 },
+    { id: 'fullbundle', n: 'FULL BUNDLE', d: 'Version complète : les 8 pistes, tous les sons, le DJ, le clavier et les réglages de TAMBOUR BATTERIE.', niveaux: ['A', 'B'], moteur: 1,
+      ecrans: ['pistes', 'clavier', 'effets', 'reglages', 'dj'], pages: ALL, touches: ['mem', 'dj'], depart: 'mix', eco: 0, sansDuo: true, ecransStricts: true },
     // [BUNDLE] les deux rôles livrés : mêmes pages, même clavier, même aléatoire ; seuls les sons permis changent.
     //   RYTHME : les 8 pistes batterie (2 blocs de 4) et l'acoustique.
     //   SYNTHÉ : 303, bassline, FM, nappes et acoustique.
@@ -56,7 +56,7 @@ const MODULES = (() => {
   const PROPOSE = { A: 'rythme', B: 'quatre', C: 'mini' };
   const get = (id) => LIST.find((m) => m.id === id) || null;
   // rôle (format de ui-roles.js) tiré d'un module
-  const role = (m) => ({ id: m.id, n: m.n, d: m.d, pages: m.pages.slice(), keys: m.touches.slice(), ecrans: m.ecrans.slice(), start: m.depart, eco: m.eco, remote: m.remote || 0, ecranSeul: m.ecranSeul || 0, niveaux: m.niveaux.slice(), quatre: m.quatre ? m.quatre.slice() : null, sons: m.sons ? m.sons.slice() : null, kit: m.kit ? m.kit.slice() : null, routage: m.routage || null });
+  const role = (m) => ({ id: m.id, n: m.n, d: m.d, pages: m.pages.slice(), keys: m.touches.slice(), ecrans: m.ecrans.slice(), start: m.depart, eco: m.eco, remote: m.remote || 0, ecranSeul: m.ecranSeul || 0, niveaux: m.niveaux.slice(), quatre: m.quatre ? m.quatre.slice() : null, sons: m.sons ? m.sons.slice() : null, kit: m.kit ? m.kit.slice() : null, routage: m.routage || null, sansDuo: !!m.sansDuo, ecransStricts: !!m.ecransStricts });
   const roles = () => LIST.map(role);
 
   // ---- niveau de l'iPad ----

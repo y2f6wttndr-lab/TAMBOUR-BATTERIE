@@ -64,14 +64,19 @@ for (const id of ['rythme', 'synthe']) {
 assert.deepStrictEqual(Array.from(role('rythme').sons), ['drum', 'acoustique']);
 assert.deepStrictEqual(Array.from(role('synthe').sons), ['acid', 'bassline', 'fm', 'nappe', 'acoustique']);
 
-/* 1 bis. FULL BUNDLE : rôle unique de la version complète, il ouvre tout et n'impose aucune liste blanche. */
+/* 1 bis. FULL BUNDLE : rôle unique de la version complète ; PADS, DUO et PERSO retirés, tout le reste reste permis. */
 const fullBundle = role('fullbundle');
 assert.ok(fullBundle, 'rôle FULL BUNDLE absent');
 assert.strictEqual(fullBundle.n, 'FULL BUNDLE');
 assert.deepStrictEqual(Array.from(fullBundle.pages), ['mix', 'edit', 'clav', 'fx', 'morph', 'reg']);
-assert.deepStrictEqual(Array.from(fullBundle.keys), ['mem', 'dj', 'pads', 'perso']);
-for (const ecran of ['pistes', 'clavier', 'effets', 'reglages', 'dj', 'duo', 'pads', 'perso', 'sampler']) {
+assert.deepStrictEqual(Array.from(fullBundle.keys), ['mem', 'dj']);
+assert.strictEqual(fullBundle.sansDuo, true, 'FULL BUNDLE : bouton DUO retiré');
+assert.strictEqual(fullBundle.ecransStricts, true, 'FULL BUNDLE : sa liste d’écrans est appliquée');
+for (const ecran of ['pistes', 'clavier', 'effets', 'reglages', 'dj']) {
   assert.ok(fullBundle.ecrans.includes(ecran), 'FULL BUNDLE : écran permis ' + ecran);
+}
+for (const ecran of ['duo', 'pads', 'perso', 'sampler']) {
+  assert.ok(!fullBundle.ecrans.includes(ecran), 'FULL BUNDLE : écran retiré ' + ecran);
 }
 assert.strictEqual(fullBundle.sons, null, 'FULL BUNDLE : tous les sons');
 assert.strictEqual(fullBundle.kit, null, 'FULL BUNDLE : aucun kit imposé');
@@ -241,7 +246,8 @@ assert.strictEqual(fullBundle.eco, 0);
   assert.strictEqual(MODULES.propose(), 'fullbundle', 'version complète : le rôle proposé est FULL BUNDLE');
   assert.deepStrictEqual(Array.from(MODULES.pour('A'), (m) => m.id), ['fullbundle'], 'version complète : un seul rôle prévu au niveau A');
   assert.deepStrictEqual(Array.from(MODULES.pour('B'), (m) => m.id), ['fullbundle'], 'version complète : un seul rôle prévu au niveau B');
-  for (const t of ['pistes', 'clavier', 'effets', 'reglages', 'dj', 'pads', 'perso', 'sampler']) assert.ok(ROLE_UI.ecransOK(t), 'FULL BUNDLE : écran permis ' + t);
+  for (const t of ['pistes', 'clavier', 'effets', 'reglages', 'dj']) assert.ok(ROLE_UI.ecransOK(t), 'FULL BUNDLE : écran permis ' + t);
+  for (const t of ['duo', 'pads', 'perso', 'sampler']) assert.ok(!ROLE_UI.ecransOK(t), 'FULL BUNDLE : écran retiré ' + t);
   ROLE_UI.apply('rythme');
   assert.strictEqual(ROLE_UI.cur(), 'fullbundle', 'version complète : impossible de sortir de FULL BUNDLE');
 

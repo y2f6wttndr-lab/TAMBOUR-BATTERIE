@@ -61,7 +61,7 @@ function creerIPad(id, { bpm = 120, playing = false, beat = 0 } = {}) {
   };
   const CTRL = {
     fire(action) {
-      if (action === 'play') { d.nbPlay++; box.playing = true; box.beat = 0; }
+      if (action === 'play') { d.nbPlay++; d.pressPlay(); }
       else if (action === 'stop') { d.nbStop++; box.playing = false; }
     },
   };
@@ -92,11 +92,14 @@ function creerIPad(id, { bpm = 120, playing = false, beat = 0 } = {}) {
     },
   };
   const window = { Capacitor: { Plugins: { TambourNatif: natif } } };
-  const bac = { window, STORE: store, TB, CTRL, performance: { now: () => clock.now },
+  const bac = { window, STORE: store, TB, CTRL, performance: { timeOrigin: 1700000000000 - 1000, now: () => clock.now },
     setTimeout: () => 1, clearTimeout: () => {}, console };
   vm.createContext(bac);
   vm.runInContext(`${sourceLink}\n;globalThis.LINK = LINK;`, bac, { filename: 'ui-link.js' });
   Object.assign(d, { box, state: box, LINK: bac.LINK, TB, natif });
+  // TB.play() arme le transport pour ctx.currentTime + 0,08 s : avant le premier son,
+  // le temps de transport est négatif (pré-lecture). Le simulateur reproduit ce pré-roll.
+  d.pressPlay = () => { box.playing = true; box.beat = -0.08 * box.bpm / 60; };
   d.avancer = (ms) => { if (box.playing) box.beat += ms / 1000 * box.bpm / 60; };
   devices.push(d);
   return d;
@@ -140,10 +143,16 @@ const phase = (d) => ((d.box.beat % 4) + 4) % 4;
   assert.strictEqual(JSON.parse(A.storage.get('tambour5.link')).ss, true,
     'le réglage START/STOP est enregistré dans STORE');
   await tourner(33, 2);
-  B.box.playing = true; B.box.beat = 0;   // B appuie sur ▶
+  B.pressPlay();                          // B appuie sur ▶
   await tourner(33, 4);
   for (const d of [A, B, C]) assert.strictEqual(d.box.playing, true, 'le ▶ d’un iPad doit lancer tous les autres');
   assert.ok(C.nbPlay >= 1 && A.nbPlay >= 1, 'les suiveurs reçoivent l’ordre de lecture');
+  // À la fin de la pré-lecture (80 ms), les trois transports doivent déjà être sur le même temps.
+  for (const d of [A, C]) {
+    const ecart = Math.abs((((phase(d) - phase(B) + 6) % 4) - 2));
+    assert.ok(ecart < 0.01, `départ calé immédiatement (écart ${ecart.toFixed(3)} temps)`);
+  }
+  for (const d of [A, B, C]) assert.ok(Math.abs(d.box.bpm - 123) < 0.01, 'le tempo reste 123 BPM au départ');
   A.box.playing = false;                 // A appuie sur ■
   await tourner(33, 5);
   for (const d of [A, B, C]) assert.strictEqual(d.box.playing, false, 'le ■ d’un iPad doit arrêter les autres');

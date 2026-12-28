@@ -1,4 +1,4 @@
-/* TAMBOUR·5 — interface : LINK TAMBOUR (v5, liaison directe entre iPad TAMBOUR).
+/* TAMBOUR·5 — interface : LINK TAMBOUR (v6, liaison directe entre iPad TAMBOUR).
  *
  * Pourquoi pas Ableton Link ici : LinkKit ne parle qu'en IP multicast (224.76.78.75:20808),
  * qui exige depuis iPadOS 14 l'entitlement Apple com.apple.developer.networking.multicast.
@@ -8,9 +8,17 @@
  *
  * La page montre toujours trois choses : LINK TAMBOUR (ON/OFF), SYNC START/STOP, APPAREILS
  * CONNECTÉS. Le protocole partage le tempo (dernière modification gagnante), une grille de
- * temps libre à 16 temps (le plus petit identifiant mène, les autres se calent dessus avec
- * une correction de phase bornée) et, si SYNC START/STOP est activé, ▶ et ■.
- * Le décalage (ms) compense la latence de chaque iPad.
+ * temps à 16 temps et, si SYNC START/STOP est activé, ▶ et ■.
+ *
+ * [VERROU RAPIDE] La grille suit le iPad en lecture qui a lancé la session (référence
+ * annoncée dans chaque message, la plus petite en cas de démarrages simultanés). Quand CE
+ * iPad devient la référence, sa grille est recalée sur son transport : plus de poursuite
+ * d'une phase arbitraire au départ. Pendant la pré-lecture (les 80 ms avant le premier son),
+ * un écart de phase connu est rattrapé par un seul décalage, sans altérer le tempo audible.
+ * Ensuite la correction reste fine et bornée. La phase de la référence est datée en heure
+ * epoch (performance.timeOrigin + performance.now()) : les iPad sont à l'heure réseau,
+ * donc le temps réellement écoulé depuis l'envoi — latence comprise — est connu.
+ * Le décalage (ms) règle en plus la latence propre à chaque iPad.
  * Sur PC (Chrome), le module natif n'existe pas : LINK reste « indisponible ici ».
  * Réglages : RÉGLAGES › SYNCHRO. Le voyant de l'afficheur BPM montre LINK et le nombre d'appareils.
  * Licence : GPL-3.0 (voir CREDITS.md).
@@ -32,11 +40,15 @@ const LINK = (() => {
   const phase16 = (x) => { x = ((x % GRID) + GRID) % GRID; return x; };
   const newer = (n, by, nRef, byRef) => n > nRef || (n === nRef && String(by) > String(byRef));
   const errText = (e) => String((e && e.message) || e || 'ERREUR INCONNUE');
+  // heure « murale » haute résolution : performance.timeOrigin + performance.now() est
+  // l'heure epoch sur iPad (les horloges sont synchronisées par le réseau Apple).
+  const horlogeMurale = (tPerf) => (Number.isFinite(performance.timeOrigin) && performance.timeOrigin > 0
+    ? performance.timeOrigin + tPerf : Date.now());
 
   // ---- état de session (le transport natif ne fait que convoyer les messages) ----
   const R = {
     id: '', running: false, error: '', peers: [], leader: '',
-    // grille libre en temps, de 0 à 15 (toujours vivante, même transport arrêté)
+    // grille de la référence (0 à 15 temps) et horloge locale de cette grille
     grid: 0, gridBpm: 0, lastTick: 0, lastPlaying: false,
     // événements horodatés par un compteur de Lamport : (n, by) départage les égalités
     tempo: { n: 0, by: '', bpm: 120 },
@@ -54,7 +66,7 @@ const LINK = (() => {
     R.grid = phase16(b == null ? 0 : b);
     R.lastTick = performance.now();
     R.lastPlaying = !!TB.playing;
-    R.appliedTo = null; R.peers = []; R.leader = R.id;
+    R.appliedTo = null; R.peers = []; R.leader = '';
     R.startStop = startStopVoulu; R.running = true; R.error = '';
   }
   function etatEteint() {
@@ -65,7 +77,8 @@ const LINK = (() => {
     return !!p && typeof p.id === 'string' && p.id.length > 0 && p.id !== R.id
       && Number.isFinite(p.tn) && typeof p.tb === 'string' && Number.isFinite(p.tv) && p.tv >= 20 && p.tv <= 420
       && Number.isFinite(p.gp) && Number.isFinite(p.pn) && typeof p.pb === 'string' && (p.pv === 0 || p.pv === 1)
-      && (p.ss === 0 || p.ss === 1) && Number.isFinite(p._ageMs);
+      && (p.ss === 0 || p.ss === 1) && Number.isFinite(p._ageMs)
+      && Number.isFinite(p.tw) && (p.pl === 0 || p.pl === 1) && typeof p.rf === 'string';
   }
 
   async function tick() {
@@ -81,7 +94,7 @@ const LINK = (() => {
       if (g !== generation || !L.on || !polled) return;
       if (R.id && polled.id && R.id !== polled.id) return;   // ancien transport : on attend le nouveau
       if (!R.id && typeof polled.id === 'string') {
-        R.id = polled.id; R.tempo.by = R.tempo.by || R.id; R.play.by = R.play.by || R.id; R.leader = R.leader || R.id;
+        R.id = polled.id; R.tempo.by = R.tempo.by || R.id; R.play.by = R.play.by || R.id;
       }
       R.running = !!polled.running;
       R.error = typeof polled.error === 'string' ? polled.error : '';
@@ -89,11 +102,10 @@ const LINK = (() => {
       if (Array.isArray(polled.peers)) for (const raw of polled.peers) {
         if (validPeer(raw)) { raw.gp = phase16(raw.gp); peers.push(raw); }
       }
-      const avaitDesPairs = R.peers.length > 0;
       R.peers = peers;
       const now = performance.now();
 
-      // ---- 1. grille libre : intègre le temps écoulé (pas de dérive due aux timers) ----
+      // ---- 1. grille : intègre le temps écoulé (pas de dérive due aux timers) ----
       let dt = (now - R.lastTick) / 1000; if (!(dt > 0)) dt = 0;
       R.grid = phase16(R.grid + dt * R.gridBpm / 60);
       R.lastTick = now;
@@ -118,6 +130,7 @@ const LINK = (() => {
 
       // ---- 3. lecture / arrêt partagés, seulement si SYNC START/STOP est activé ----
       const playingNow = !!TB.playing;
+      const aDemarre = playingNow && !R.lastPlaying;
       if (playingNow !== R.lastPlaying) {
         R.lastPlaying = playingNow;
         if (R.startStop) {
@@ -146,45 +159,77 @@ const LINK = (() => {
         } else { R.appliedTo = null; R.lastPlaying = !!TB.playing; }
       } else { R.appliedTo = null; R.lastPlaying = !!TB.playing; }
 
-      // ---- 4. publier notre dernier état (le receveur remplace par le plus récent) ----
+      // ---- 4. référence de phase : le iPad qui a lancé la lecture, pas une grille au hasard.
+      // Chaque appareil en lecture annonce sa référence (rf). On prend la plus petite annoncée
+      // parmi ceux qui jouent : un nouvel arrivant suit celle du groupe, un démarrage
+      // simultané converge vers la même, et si la référence s'arrête le groupe se réorganise.
+      const joue = !!TB.playing;
+      const joueurs = new Set();
+      if (joue) joueurs.add(R.id);
+      for (const q of peers) if (q.pl === 1) joueurs.add(q.id);
+      const claims = [];
+      if (joue && joueurs.has(R.leader)) claims.push(R.leader);
+      for (const q of peers) if (q.pl === 1 && typeof q.rf === 'string' && joueurs.has(q.rf)) claims.push(q.rf);
+      let ref = '';
+      if (claims.length) { claims.sort(); ref = claims[0]; }
+      else if (joue) ref = R.id;
+      const ancienRef = R.leader, refChange = ref !== ancienRef;
+      R.leader = ref;
+      const bAuDepart = TB.transport.beat();
+      // La référence devient ce iPad : sa grille est SA position réelle (début de lecture :
+      // la grille repart donc de zéro avec le transport, au lieu de poursuivre une horloge libre).
+      if (ref === R.id && joue && bAuDepart != null && (refChange || aDemarre)) R.grid = phase16(bAuDepart);
+
+      let src = null;
+      if (ref && ref !== R.id) for (const q of peers) if (q.id === ref) src = q;
+
+      // ---- 5. publier notre dernier état (le receveur remplace par le plus récent) ----
       const message = {
+        tw: horlogeMurale(now), pl: joue ? 1 : 0, rf: ref,
         tn: R.tempo.n, tb: R.tempo.by, tv: R.tempo.bpm,
         gp: R.grid, q: L.quantum, ss: R.startStop ? 1 : 0,
         pn: R.startStop ? R.play.n : 0, pb: R.startStop ? R.play.by : '', pv: R.startStop && R.play.playing ? 1 : 0,
       };
       try { await p.localLinkSend({ m: JSON.stringify(message) }); } catch (e) { L.err = errText(e); }
       if (g !== generation || !L.on) return;
+      const tNow = performance.now();
+      const dt2 = (tNow - now) / 1000;
+      if (dt2 > 0) { R.grid = phase16(R.grid + dt2 * R.gridBpm / 60); R.lastTick = tNow; }
 
-      // ---- 5. grille maître = iPad dont l'identifiant est le plus petit ; correction bornée ----
-      const b = TB.transport.beat();
-      let leader = R.id;
-      for (const q of peers) if (q.id < leader) leader = q.id;
-      // Le meneur vient de changer (départ de l'ancien, ou premiers pairs) : sa grille se recale
-      // sur SA position réelle, pour que les autres n'aient pas à rattraper une phase arbitraire.
-      if (leader === R.id && leader !== R.leader && TB.playing && b != null) R.grid = phase16(b);
-      else if (leader === R.id && !avaitDesPairs && peers.length > 0 && TB.playing && b != null) R.grid = phase16(b);
-      R.leader = leader;
+      // ---- 6. grille de la référence, horodatée : on évalue sa phase MAINTENANT, sans
+      // supposer que le réseau est instantané. L'heure epoch (synchro réseau des iPad) donne
+      // le temps réellement écoulé depuis l'envoi, réseau et attente de tick compris.
       let targetGrid = R.grid;
-      if (leader !== R.id) {
-        let src = null;
-        for (const q of peers) if (q.id === leader) src = q;
-        if (src) {
-          const ageSec = Math.max(0, Number(src._ageMs) || 0) / 1000;
-          targetGrid = phase16(src.gp + ageSec * src.tv / 60);
-        }
+      if (ref && ref !== R.id && src) {
+        const ecouleMs = Math.max(-250, Math.min(1500, horlogeMurale(tNow) - src.tw));
+        targetGrid = phase16(src.gp + ecouleMs * R.gridBpm / 60000);
       }
-      if (peers.length > 0 && TB.playing && b != null) {
+
+      // ---- 7. verrou de phase : pendant la pré-lecture on rattrape d'un coup (aucun son
+      // encore émis) ; une fois audible, seules de petites corrections bornées sont permises.
+      const b = TB.transport.beat();
+      if (ref && TB.playing && b != null) {
         const q = L.quantum || 4, beatSec = 60 / R.gridBpm;
         const diff = wrap(targetGrid + L.offset / 1000 / beatSec - (b % q), q);
-        if (Math.abs(diff) >= 0.012) {
-          TB.transport.shift(Math.max(-0.0025, Math.min(0.0025, -diff * beatSec * 0.5)));
+        if (Math.abs(diff) >= 0.002) {
+          if (b < 0) {
+            let ds = -diff * beatSec;   // secondes : positif = retarder le départ
+            const avanceMax = Math.max(0, -b * beatSec);
+            if (ds < 0) ds = -Math.min(-ds, avanceMax);
+            ds = Math.max(-avanceMax, Math.min(0.12, ds));
+            if (Math.abs(ds) > 0.0003) TB.transport.shift(ds);
+          } else {
+            const shift = Math.max(-0.0035, Math.min(0.0035, -diff * beatSec * 0.5));
+            TB.transport.shift(shift);
+          }
         }
       }
 
-      // ---- 6. état affiché (même forme que l'ancien état LinkKit) ----
+      // ---- 8. état affiché (même forme que l'ancien état LinkKit) ----
       L.st = { active: true, enabled: true, connected: peers.length > 0, peers: peers.length,
-        tempo: R.tempo.bpm, phase: R.grid % q0(L.quantum), playing: R.startStop ? R.play.playing : !!TB.playing,
-        startStop: R.startStop, quantum: L.quantum, hostMs: now, leader, running: R.running, error: R.error, local: true };
+        tempo: R.tempo.bpm, phase: R.grid % q0(L.quantum), playing: R.startStop ? R.play.playing : !!(b != null && TB.playing),
+        startStop: R.startStop, quantum: L.quantum, hostMs: now, leader: ref, running: R.running,
+        error: R.error, local: true };
       L.err = R.error || '';
       TB.sync.set('link', peers.length > 0);
     } catch (e) {
@@ -222,7 +267,7 @@ const LINK = (() => {
         if (g !== generation) return false;
         L.on = true; lienVoulu = true; resetSession(r && typeof r.id === 'string' ? r.id : R.id);
       } else {
-        R.peers = []; R.leader = R.id; R.appliedTo = null; R.error = '';
+        R.peers = []; R.leader = ''; R.appliedTo = null; R.error = '';
         await p.localLinkStop();
         if (g !== generation) return false;
         lienVoulu = false; L.st = etatEteint();

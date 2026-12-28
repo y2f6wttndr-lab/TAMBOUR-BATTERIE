@@ -20,8 +20,8 @@ const ROLE = (() => {
   const get = (id) => all().find((r) => r.id === id) || BUILT[0];
   const curId = () => cur;
   const isMine = (id) => mine.some((r) => r.id === id);
-  // [BUNDLE] un rôle à liste blanche ne laisse pas ouvrir un écran hors de sa liste (DJ, sampler, PADS, perso…).
-  const ecransOK = (tab) => { const R = get(cur); return !R.sons || !Array.isArray(R.ecrans) || R.ecrans.indexOf(tab) >= 0; };
+  // [BUNDLE] un rôle à liste blanche (sons, ou écransStricts pour FULL BUNDLE) ne laisse pas ouvrir un écran hors liste.
+  const ecransOK = (tab) => { const R = get(cur); return (!R.sons && !R.ecransStricts) || !Array.isArray(R.ecrans) || R.ecrans.indexOf(tab) >= 0; };
   // [BUNDLE] le moteur ne propose et n'accepte que les sons du rôle (null = rôle historique : tous les sons).
   const perimetre = (R) => {
     if (typeof TB === 'undefined' || !TB.perimetre) return;
@@ -55,7 +55,9 @@ const ROLE = (() => {
     const tabs = document.querySelectorAll('.pgk');
     tabs.forEach((b, k) => { b.style.display = R.pages.includes(ALL[k]) ? '' : 'none'; });
     const show = (sel, on) => { const e = document.querySelector(sel); if (e) e.style.display = on ? '' : 'none'; };
-    show('.memk', R.keys.includes('mem')); show('.djk:not(.padk):not(.persok)', R.keys.includes('dj') && TB.dj.on); show('.padk', R.keys.includes('pads')); show('.persok', R.keys.includes('perso'));
+    show('.memk', R.keys.includes('mem')); show('.djk:not(.padk):not(.persok):not(.duok)', R.keys.includes('dj') && TB.dj.on);
+    show('.duok', !R.sansDuo && R.keys.includes('dj') && TB.dj.on);
+    show('.padk', R.keys.includes('pads')); show('.persok', R.keys.includes('perso'));
     // ÉCO : se règle au démarrage du son (il faut relancer)
     if (!!R.eco !== !!TB.eco.on) {
       TB.eco.set(!!R.eco);

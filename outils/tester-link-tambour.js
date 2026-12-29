@@ -41,7 +41,7 @@ assert.ok(reglages.includes('LINK TAMBOUR') && !reglages.includes("line('ABLETON
 const clock = { now: 1000 };
 const devices = [];
 
-function creerIPad(id, { bpm = 120, playing = false, beat = 0 } = {}) {
+function creerIPad(id, { bpm = 120, playing = false, beat = 0, horloge = 0 } = {}) {
   const d = { id, on: false, inbox: new Map(), storage: new Map(), bpm, playing, beat,
     nbPlay: 0, nbStop: 0, syncLink: false, depart: Date.now() };
   const box = { bpm, playing, beat };
@@ -92,7 +92,8 @@ function creerIPad(id, { bpm = 120, playing = false, beat = 0 } = {}) {
     },
   };
   const window = { Capacitor: { Plugins: { TambourNatif: natif } } };
-  const bac = { window, STORE: store, TB, CTRL, performance: { timeOrigin: 1700000000000 - 1000, now: () => clock.now },
+  // horloge : décalage de l'heure murale de cet iPad (timeOrigin), en ms.
+  const bac = { window, STORE: store, TB, CTRL, performance: { timeOrigin: 1700000000000 - 1000 + horloge, now: () => clock.now },
     setTimeout: () => 1, clearTimeout: () => {}, console };
   vm.createContext(bac);
   vm.runInContext(`${sourceLink}\n;globalThis.LINK = LINK;`, bac, { filename: 'ui-link.js' });
@@ -193,5 +194,29 @@ const phase = (d) => ((d.box.beat % 4) + 4) % 4;
   await tourner(33, 2);
   assert.strictEqual(pairs(D2), 0, 'sans aucun pair, le tempo redevient local');
 
-  console.log('✓ LINK TAMBOUR : découverte Bonjour simulée, tempo, lecture/arrêt et phase sur trois iPad');
+  // 5. Horloges murales désynchronisées (mesuré ~55 ms entre deux iPad réels) : la phase
+  // ne doit plus dépendre de performance.timeOrigin. L'âge _ageMs est une horloge locale.
+  await D2.LINK.setEnabled(false);
+  devices.length = 0; clock.now = 1000;
+  const E1 = creerIPad('dddddddd-1111-4000-8000-000000000001', { bpm: 142, horloge: 0 });
+  const E2 = creerIPad('eeeeeeee-2222-4000-8000-000000000002', { bpm: 142, horloge: 25 });
+  const E3 = creerIPad('ffffffff-3333-4000-8000-000000000003', { bpm: 142, horloge: -30 });
+  await Promise.all(devices.map((d) => d.LINK.activate()));
+  await tourner(33, 4);
+  await Promise.all(devices.map((d) => d.LINK.setStartStop(true)));
+  await tourner(33, 2);
+  E1.pressPlay();
+  await tourner(33, 4);
+  await tourner(33, 150);
+  const ecartMs = (x, y) => {
+    let d = (phase(x) - phase(y)) % 4; if (d > 2) d -= 4; if (d < -2) d += 4;
+    return Math.abs(d) * 60000 / 142;
+  };
+  const derive = ecartMs(E2, E1), derive2 = ecartMs(E3, E1);
+  assert.ok(derive < 10 && derive2 < 10,
+    `horloges murales décalées : la phase doit rester calée (écarts ${derive.toFixed(1)} / ${derive2.toFixed(1)} ms)`);
+  assert.strictEqual(E2.LINK.state.leader, E1.id, 'la référence reste l’initiateur malgré les horloges');
+  await Promise.all(devices.map((d) => d.LINK.setEnabled(false)));
+
+  console.log('✓ LINK TAMBOUR : découverte Bonjour simulée, tempo, lecture/arrêt, phase sur trois iPad et horloges décalées');
 })().catch((e) => { console.error(e && e.stack || e); process.exit(1); });

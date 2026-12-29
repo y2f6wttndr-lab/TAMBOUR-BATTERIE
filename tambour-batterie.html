@@ -31278,7 +31278,7 @@ if (typeof CTRL !== 'undefined') {
 </script>
 <script>
 /* interface/ui-link.js */
-/* TAMBOUR·5 — interface : LINK TAMBOUR (v6, liaison directe entre iPad TAMBOUR).
+/* TAMBOUR·5 — interface : LINK TAMBOUR (v7, liaison directe entre iPad TAMBOUR).
  *
  * Pourquoi pas Ableton Link ici : LinkKit ne parle qu'en IP multicast (224.76.78.75:20808),
  * qui exige depuis iPadOS 14 l'entitlement Apple com.apple.developer.networking.multicast.
@@ -31295,9 +31295,10 @@ if (typeof CTRL !== 'undefined') {
  * iPad devient la référence, sa grille est recalée sur son transport : plus de poursuite
  * d'une phase arbitraire au départ. Pendant la pré-lecture (les 80 ms avant le premier son),
  * un écart de phase connu est rattrapé par un seul décalage, sans altérer le tempo audible.
- * Ensuite la correction reste fine et bornée. La phase de la référence est datée en heure
- * epoch (performance.timeOrigin + performance.now()) : les iPad sont à l'heure réseau,
- * donc le temps réellement écoulé depuis l'envoi — latence comprise — est connu.
+ * Ensuite la correction reste fine et bornée. La phase de la référence est rapportée au
+ * présent avec l'âge monotone `_ageMs` mesuré par le transport natif (même horloge locale
+ * que la réception, donc insensible aux écarts d'heure murale entre iPad) + la latence
+ * typique du Wi-Fi local. Les iPad n'ont pas besoin d'avoir le même timeOrigin.
  * Le décalage (ms) règle en plus la latence propre à chaque iPad.
  * Sur PC (Chrome), le module natif n'existe pas : LINK reste « indisponible ici ».
  * Réglages : RÉGLAGES › SYNCHRO. Le voyant de l'afficheur BPM montre LINK et le nombre d'appareils.
@@ -31307,6 +31308,9 @@ const LINK = (() => {
   'use strict';
   const P = () => (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif) || window.TAMBOUR_LINK_ESSAI || null;
   const GRID = 16;   // cycle commun aux quanta 4, 8 et 16 temps
+  // Délai typique d'un petit datagramme LINK entre deux iPad du même Wi-Fi (quelques ms,
+  // gigue ~1–5 ms). Ajouté à l'âge de réception pour viser la phase de la source MAINTENANT.
+  const LATENCE_LINK_MS = 3;
   const L = { on: false, st: null, quantum: 4, offset: 0, err: '', busy: false };
   let lienVoulu = true, startStopVoulu = false;
   try {
@@ -31320,8 +31324,9 @@ const LINK = (() => {
   const phase16 = (x) => { x = ((x % GRID) + GRID) % GRID; return x; };
   const newer = (n, by, nRef, byRef) => n > nRef || (n === nRef && String(by) > String(byRef));
   const errText = (e) => String((e && e.message) || e || 'ERREUR INCONNUE');
-  // heure « murale » haute résolution : performance.timeOrigin + performance.now() est
-  // l'heure epoch sur iPad (les horloges sont synchronisées par le réseau Apple).
+  // Heure murale haute résolution, uniquement pour le champ `tw` du protocole (compatibilité
+  // avec les anciens pairs). Elle n'est plus utilisée pour comparer la phase entre iPad :
+  // d'un iPad à l'autre, performance.timeOrigin peut être décalé de plusieurs dizaines de ms.
   const horlogeMurale = (tPerf) => (Number.isFinite(performance.timeOrigin) && performance.timeOrigin > 0
     ? performance.timeOrigin + tPerf : Date.now());
 
@@ -31476,12 +31481,13 @@ const LINK = (() => {
       const dt2 = (tNow - now) / 1000;
       if (dt2 > 0) { R.grid = phase16(R.grid + dt2 * R.gridBpm / 60); R.lastTick = tNow; }
 
-      // ---- 6. grille de la référence, horodatée : on évalue sa phase MAINTENANT, sans
-      // supposer que le réseau est instantané. L'heure epoch (synchro réseau des iPad) donne
-      // le temps réellement écoulé depuis l'envoi, réseau et attente de tick compris.
+      // ---- 6. grille de la référence, ramenée à MAINTENANT par l'âge local du message.
+      // `_ageMs` est mesuré par le natif sur l'horloge monotone qui a reçu le paquet : il
+      // inclut le transport et le temps écoulé jusqu'à ce tick, sans comparer les heures
+      // murales des iPad (leurs performance.timeOrigin peuvent différer de ~60 ms).
       let targetGrid = R.grid;
       if (ref && ref !== R.id && src) {
-        const ecouleMs = Math.max(-250, Math.min(1500, horlogeMurale(tNow) - src.tw));
+        const ecouleMs = Math.max(0, Math.min(1500, Number(src._ageMs) + LATENCE_LINK_MS));
         targetGrid = phase16(src.gp + ecouleMs * R.gridBpm / 60000);
       }
 

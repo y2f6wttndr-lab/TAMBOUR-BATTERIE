@@ -176,6 +176,12 @@ const REG = (() => {
         if (!(await LINK.setStartStop(!!v))) toast((LINK.err || 'LINK INDISPONIBLE').toUpperCase());
         sBusy = false; open('sync');
       });
+      // [LINK] décalage manuel : la latence réseau est mesurée automatiquement (v8), mais
+      // la sortie audio propre à un iPad (haut-parleur, casque, Bluetooth) reste hors de
+      // portée de Web Audio. Ce curseur permet de la compenser pour cet iPad seulement.
+      const dec = h('input', { type: 'range', min: -200, max: 200, step: 1, value: LINK.offset, class: 'pd-rg', 'aria-label': 'Décalage Link' });
+      const decV = h('span', { class: 'rtxt' }, LINK.offset + ' ms');
+      dec.addEventListener('input', () => { LINK.setOffset(+dec.value); decV.textContent = LINK.offset + ' ms'; });
       live.push(() => {
         const s = LINK.state, n = s ? (s.peers | 0) : 0;
         st.textContent = !LINK.available ? 'INDISPONIBLE ICI (APP iPAD SEULEMENT)' : !s ? 'DÉMARRAGE…' : !s.enabled ? 'ÉTEINT' : 'ALLUMÉ';
@@ -196,6 +202,7 @@ const REG = (() => {
         line('LINK TAMBOUR', lienSeg, st),
         line('SYNC START/STOP', syncSeg, h('span', { class: 'rnote' }, 'lecture et arrêt partagés avec les autres iPad TAMBOUR')),
         line('APPAREILS CONNECTÉS', ap),
+        line('DÉCALAGE', dec, decV, h('span', { class: 'rnote' }, 'pour cet iPad seulement, si sa sortie audio est plus lente que la référence')),
         line('HORLOGE SEND', seg(['NON', 'OUI'], ST.clockOut ? 1 : 0, (v) => { ST.clockOut = !!v; CTRL.saveSoon(); if (MIDI.clockOutRefresh) MIDI.clockOutRefresh(); }),
           h('span', { class: 'rnote' }, 'TAMBOUR émet départ, impulsions et arrêt ; jamais vers le SMC')),
         line('HORLOGE RECEIVE', seg(['NON', 'OUI'], ST.clockIn ? 1 : 0, (v) => { ST.clockIn = v ? 2 : 0; CTRL.saveSoon(); }), clk),

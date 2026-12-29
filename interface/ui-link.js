@@ -1,4 +1,4 @@
-/* TAMBOUR·5 — interface : LINK TAMBOUR (v7, liaison directe entre iPad TAMBOUR).
+/* TAMBOUR·5 — interface : LINK TAMBOUR (v8, liaison directe entre iPad TAMBOUR).
  *
  * Pourquoi pas Ableton Link ici : LinkKit ne parle qu'en IP multicast (224.76.78.75:20808),
  * qui exige depuis iPadOS 14 l'entitlement Apple com.apple.developer.networking.multicast.
@@ -16,9 +16,11 @@
  * d'une phase arbitraire au départ. Pendant la pré-lecture (les 80 ms avant le premier son),
  * un écart de phase connu est rattrapé par un seul décalage, sans altérer le tempo audible.
  * Ensuite la correction reste fine et bornée. La phase de la référence est rapportée au
- * présent avec l'âge monotone `_ageMs` mesuré par le transport natif (même horloge locale
- * que la réception, donc insensible aux écarts d'heure murale entre iPad) + la latence
- * typique du Wi-Fi local. Les iPad n'ont pas besoin d'avoir le même timeOrigin.
+ * présent par un échange de dates à quatre temps (comme NTP) entre les deux iPad : le
+ * délai réseau est MESURÉ (RTT) et le décalage entre leurs deux horloges performance.now()
+ * est estimé, sans comparer des heures murales qui ne sont pas sur la même base. Les dates
+ * sont prises au moment où la phase est comparée, après les appels au pont Capacitor.
+ * Les iPad n'ont pas besoin d'avoir le même timeOrigin ni la même latence Wi-Fi.
  * Le décalage (ms) règle en plus la latence propre à chaque iPad.
  * Sur PC (Chrome), le module natif n'existe pas : LINK reste « indisponible ici ».
  * Réglages : RÉGLAGES › SYNCHRO. Le voyant de l'afficheur BPM montre LINK et le nombre d'appareils.
@@ -28,9 +30,11 @@ const LINK = (() => {
   'use strict';
   const P = () => (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif) || window.TAMBOUR_LINK_ESSAI || null;
   const GRID = 16;   // cycle commun aux quanta 4, 8 et 16 temps
-  // Délai typique d'un petit datagramme LINK entre deux iPad du même Wi-Fi (quelques ms,
-  // gigue ~1–5 ms). Ajouté à l'âge de réception pour viser la phase de la source MAINTENANT.
+  // Ancien modèle (v7) : latence supposée constante. Il ne sert plus qu'avec un pair d'une
+  // version antérieure qui n'envoie pas ses dates `ts` / `ack`. Avec les pairs v8, la
+  // latence et le décalage d'horloge sont mesurés par l'échange RTT ci-dessous.
   const LATENCE_LINK_MS = 3;
+  const HORLOGE_ECHANTILLONS = 48;   // ~1,6 s à 30 Hz : amortit la gigue, suit une dérive lente
   const L = { on: false, st: null, quantum: 4, offset: 0, err: '', busy: false };
   let lienVoulu = true, startStopVoulu = false;
   try {
@@ -44,6 +48,28 @@ const LINK = (() => {
   const phase16 = (x) => { x = ((x % GRID) + GRID) % GRID; return x; };
   const newer = (n, by, nRef, byRef) => n > nRef || (n === nRef && String(by) > String(byRef));
   const errText = (e) => String((e && e.message) || e || 'ERREUR INCONNUE');
+  // Une mesure RTT à quatre dates : t1 = notre envoi, t2 = réception chez le pair,
+  // t3 = envoi de sa réponse (le champ `ts` de son message), t4 = notre réception.
+  //   décalage (horloge du pair − la nôtre) = ((t2 − t1) + (t3 − t4)) / 2
+  //   RTT = (t4 − t1) − (t3 − t2)
+  // Le RTT sert de contrôle (une mesure aberrante est rejetée) ; le décalage est la
+  // moyenne élaguée des derniers échantillons, voir plus bas.
+  function majHorloge(id, offset, rtt) {
+    if (!Number.isFinite(offset) || !Number.isFinite(rtt) || rtt < 0 || rtt > 5000) return;
+    let h = R.horloges[id];
+    if (!h) h = R.horloges[id] = { echantillons: [], offset: 0, rtt: 0 };
+    if (h.echantillons.length && Math.abs(offset - h.offset) > 100) h.echantillons = [];
+    h.echantillons.push({ o: offset, rtt });
+    if (h.echantillons.length > HORLOGE_ECHANTILLONS) h.echantillons.shift();
+    // Moyenne élaguée de TOUS les échantillons : son erreur décroît avec le nombre de
+    // mesures. Un tri par RTT favoriserait une asymétrie temporaire ; on coupe seulement
+    // les quarts extrêmes pour écarter une mesure aberrante.
+    const os = h.echantillons.map((x) => x.o).sort((a, b) => a - b);
+    const coupe = Math.floor(os.length / 4);
+    const garde = os.slice(coupe, os.length - coupe);
+    h.offset = garde.reduce((s, v) => s + v, 0) / garde.length;
+    h.rtt = h.echantillons.reduce((m, x) => Math.min(m, x.rtt), Infinity);
+  }
   // Heure murale haute résolution, uniquement pour le champ `tw` du protocole (compatibilité
   // avec les anciens pairs). Elle n'est plus utilisée pour comparer la phase entre iPad :
   // d'un iPad à l'autre, performance.timeOrigin peut être décalé de plusieurs dizaines de ms.
@@ -59,6 +85,11 @@ const LINK = (() => {
     tempo: { n: 0, by: '', bpm: 120 },
     play: { n: 0, by: '', playing: false },
     startStop: startStopVoulu, appliedTo: null, appliedAt: 0,
+    // horloges : par pair, échantillons { o: horloge du pair − horloge locale (ms), rtt }
+    // recus : dernière date d'envoi reçue de chaque pair, avec son instant de réception
+    // local (ms, performance.now) ; envois : dates des messages qu'on a émis (pour ne
+    // répondre qu'à une date réellement envoyée par nous).
+    horloges: Object.create(null), recus: Object.create(null), envois: [],
   };
   let boucle = 0, generation = 0;
 
@@ -72,6 +103,7 @@ const LINK = (() => {
     R.lastTick = performance.now();
     R.lastPlaying = !!TB.playing;
     R.appliedTo = null; R.peers = []; R.leader = '';
+    R.horloges = Object.create(null); R.recus = Object.create(null); R.envois = [];
     R.startStop = startStopVoulu; R.running = true; R.error = '';
   }
   function etatEteint() {
@@ -95,8 +127,10 @@ const LINK = (() => {
     try {
       if (!L.on) { L.st = etatEteint(); TB.sync.set('link', false); R.lastPlaying = !!TB.playing; return; }
       let polled;
+      const avantPoll = performance.now();
       try { polled = await p.localLinkPoll(); } catch (e) { if (g === generation) L.err = errText(e); return; }
       if (g !== generation || !L.on || !polled) return;
+      const apresPoll = performance.now();
       if (R.id && polled.id && R.id !== polled.id) return;   // ancien transport : on attend le nouveau
       if (!R.id && typeof polled.id === 'string') {
         R.id = polled.id; R.tempo.by = R.tempo.by || R.id; R.play.by = R.play.by || R.id;
@@ -104,11 +138,35 @@ const LINK = (() => {
       R.running = !!polled.running;
       R.error = typeof polled.error === 'string' ? polled.error : '';
       const peers = [];
+      const recus = Object.create(null), vus = new Set();
+      // Le snapshot natif de `_ageMs` est pris pendant l'await. La moitié du trajet
+      // JS → natif → JS est le meilleur estimateur du temps écoulé après ce snapshot.
+      const demiPont = Math.max(0, Math.min(50, apresPoll - avantPoll)) / 2;
       if (Array.isArray(polled.peers)) for (const raw of polled.peers) {
-        if (validPeer(raw)) { raw.gp = phase16(raw.gp); peers.push(raw); }
+        if (!validPeer(raw)) continue;
+        raw.gp = phase16(raw.gp); peers.push(raw); vus.add(raw.id);
+        // Date locale de réception de ce message, ramenée sur performance.now().
+        // Le pair la renverra dans son champ `ack` pour notre échange à quatre dates.
+        // t4 est l'instant où CE message est réellement arrivé (le snapshot `_ageMs`
+        // date la réception ; le moment du poll, plus tard, ne doit pas entrer dans le RTT).
+        const t4 = Number.isFinite(raw.ts) ? apresPoll - demiPont - Math.max(0, Number(raw._ageMs)) : NaN;
+        if (Number.isFinite(t4)) recus[raw.id] = { s: raw.ts, t: t4 };
+        // `ack` d'un pair : il contient la date t1 d'un de nos envois et la date t2 à
+        // laquelle lui l'a reçu. `raw.ts` est sa date d'envoi t3, t4 notre réception.
+        if (Array.isArray(raw.ack) && Number.isFinite(raw.ts)) {
+          for (const a of raw.ack) {
+            if (!a || a.i !== R.id || !Number.isFinite(a.s) || !Number.isFinite(a.r)) continue;
+            if (!R.envois.some((x) => x === a.s)) continue;   // date que nous avons vraiment émise
+            const rtt = (t4 - a.s) - (raw.ts - a.r);
+            majHorloge(raw.id, ((a.r - a.s) + (raw.ts - t4)) / 2, rtt);
+          }
+        }
       }
+      for (const id of Object.keys(R.horloges)) if (!vus.has(id)) delete R.horloges[id];
+      R.recus = recus;
+      R.envois = R.envois.filter((t) => apresPoll - t < 5000);
       R.peers = peers;
-      const now = performance.now();
+      const now = apresPoll;
 
       // ---- 1. grille : intègre le temps écoulé (pas de dérive due aux timers) ----
       let dt = (now - R.lastTick) / 1000; if (!(dt > 0)) dt = 0;
@@ -116,6 +174,7 @@ const LINK = (() => {
       R.lastTick = now;
 
       // ---- 2. tempo : la modification la plus récente (Lamport) gagne, chacun la relaie ----
+      const ancienBpm = R.gridBpm;
       let maxTN = R.tempo.n, bestT = { n: R.tempo.n, by: R.tempo.by, bpm: R.tempo.bpm };
       for (const q of peers) {
         if (q.tn > maxTN) maxTN = q.tn;
@@ -132,6 +191,11 @@ const LINK = (() => {
         try { TB.setBpm(R.tempo.bpm); } catch (e) { L.err = errText(e); }
       }
       R.gridBpm = R.tempo.bpm;
+      // Un changement de tempo déplace la formule du beat() du transport (l'ancre est
+      // recalculée avec la nouvelle durée du pas). La référence ne doit pas « corriger »
+      // ce saut en décalant tout le monde pendant une demi-seconde : sa grille épouse
+      // simplement la nouvelle phase réelle du transport, que tous les suiveurs visent.
+      const changeTempo = Math.abs(R.tempo.bpm - ancienBpm) > 0.004;
 
       // ---- 3. lecture / arrêt partagés, seulement si SYNC START/STOP est activé ----
       const playingNow = !!TB.playing;
@@ -183,31 +247,50 @@ const LINK = (() => {
       const bAuDepart = TB.transport.beat();
       // La référence devient ce iPad : sa grille est SA position réelle (début de lecture :
       // la grille repart donc de zéro avec le transport, au lieu de poursuivre une horloge libre).
-      if (ref === R.id && joue && bAuDepart != null && (refChange || aDemarre)) R.grid = phase16(bAuDepart);
+      if (ref === R.id && joue && bAuDepart != null && (refChange || aDemarre || changeTempo)) R.grid = phase16(bAuDepart);
 
       let src = null;
       if (ref && ref !== R.id) for (const q of peers) if (q.id === ref) src = q;
 
       // ---- 5. publier notre dernier état (le receveur remplace par le plus récent) ----
+      // `ts` date CET état sur notre horloge performance.now(). `ack` renvoie à chaque pair
+      // la date de son dernier message et l'instant où nous l'avons reçu : deux messages
+      // suffisent ainsi à mesurer RTT et décalage d'horloge dans les deux sens.
+      const ack = [];
+      for (const id of Object.keys(R.recus)) ack.push({ i: id, s: R.recus[id].s, r: R.recus[id].t });
+      if (ack.length > 32) ack.length = 32;
       const message = {
-        tw: horlogeMurale(now), pl: joue ? 1 : 0, rf: ref,
+        tw: horlogeMurale(now), ts: now, ack, pl: joue ? 1 : 0, rf: ref,
         tn: R.tempo.n, tb: R.tempo.by, tv: R.tempo.bpm,
         gp: R.grid, q: L.quantum, ss: R.startStop ? 1 : 0,
         pn: R.startStop ? R.play.n : 0, pb: R.startStop ? R.play.by : '', pv: R.startStop && R.play.playing ? 1 : 0,
       };
+      R.envois.push(now);
+      if (R.envois.length > 240) R.envois.shift();
       try { await p.localLinkSend({ m: JSON.stringify(message) }); } catch (e) { L.err = errText(e); }
       if (g !== generation || !L.on) return;
       const tNow = performance.now();
       const dt2 = (tNow - now) / 1000;
       if (dt2 > 0) { R.grid = phase16(R.grid + dt2 * R.gridBpm / 60); R.lastTick = tNow; }
 
-      // ---- 6. grille de la référence, ramenée à MAINTENANT par l'âge local du message.
-      // `_ageMs` est mesuré par le natif sur l'horloge monotone qui a reçu le paquet : il
-      // inclut le transport et le temps écoulé jusqu'à ce tick, sans comparer les heures
-      // murales des iPad (leurs performance.timeOrigin peuvent différer de ~60 ms).
-      let targetGrid = R.grid;
+      // ---- 6. grille de la référence à l'instant EXACT de la comparaison ci-dessous.
+      // tNow est pris APRÈS l'await de localLinkSend : l'ancien code comparait une cible
+      // datée d'avant l'appel au pont (plusieurs ms) à un beat mesuré après. Avec les
+      // pairs v8, (tNow + décalage d'horloge − src.ts) donne le temps réel écoulé depuis
+      // la date du message de référence, RTT et latence de réception comprises.
+      let targetGrid = R.grid, rttRef = null, clockRef = null;
       if (ref && ref !== R.id && src) {
-        const ecouleMs = Math.max(0, Math.min(1500, Number(src._ageMs) + LATENCE_LINK_MS));
+        const h = R.horloges[ref];
+        let ecouleMs;
+        if (h && Number.isFinite(h.offset) && Number.isFinite(Number(src.ts))) {
+          ecouleMs = (tNow + h.offset) - Number(src.ts);
+          rttRef = h.rtt; clockRef = h.offset;
+        } else {
+          // Pair d'une version antérieure (pas de ts/ack) : ancien modèle, amélioré du
+          // trajet JS/natif mesuré pendant ce tick.
+          ecouleMs = Number(src._ageMs) + demiPont + (tNow - now) + LATENCE_LINK_MS;
+        }
+        ecouleMs = Math.max(0, Math.min(1500, ecouleMs));
         targetGrid = phase16(src.gp + ecouleMs * R.gridBpm / 60000);
       }
 
@@ -235,7 +318,7 @@ const LINK = (() => {
       L.st = { active: true, enabled: true, connected: peers.length > 0, peers: peers.length,
         tempo: R.tempo.bpm, phase: R.grid % q0(L.quantum), playing: R.startStop ? R.play.playing : !!(b != null && TB.playing),
         startStop: R.startStop, quantum: L.quantum, hostMs: now, leader: ref, running: R.running,
-        error: R.error, local: true };
+        error: R.error, local: true, rttMs: rttRef, clockMs: clockRef };
       L.err = R.error || '';
       TB.sync.set('link', peers.length > 0);
     } catch (e) {
@@ -274,6 +357,7 @@ const LINK = (() => {
         L.on = true; lienVoulu = true; resetSession(r && typeof r.id === 'string' ? r.id : R.id);
       } else {
         R.peers = []; R.leader = ''; R.appliedTo = null; R.error = '';
+        R.horloges = Object.create(null); R.recus = Object.create(null); R.envois = [];
         await p.localLinkStop();
         if (g !== generation) return false;
         lienVoulu = false; L.st = etatEteint();

@@ -40,9 +40,20 @@ assert.ok(reglages.includes('LINK TAMBOUR') && !reglages.includes("line('ABLETON
 // ---- trois iPad simulés ----
 const clock = { now: 1000 };
 const devices = [];
+let LATENCE = 0;   // latence réseau aller simple, en ms
+let GIGUE = 0;     // gigue réseau maximale (± ms)
+let PONT = 0;      // aller-retour d'un appel JS ↔ natif Capacitor, en ms
+let graine = 0x5eed1234;
+const alea = () => { graine = (graine * 1664525 + 1013904223) >>> 0; return graine / 4294967296; };
+// Le temps avance pour TOUS les appareils, y compris pendant les await du pont.
+function avancerTout(ms) {
+  if (!(ms > 0)) return;
+  clock.now += ms;
+  for (const d of devices) if (d.box.playing) d.box.beat += ms / 1000 * d.box.bpm / 60;
+}
 
 function creerIPad(id, { bpm = 120, playing = false, beat = 0, horloge = 0 } = {}) {
-  const d = { id, on: false, inbox: new Map(), storage: new Map(), bpm, playing, beat,
+  const d = { id, on: false, inbox: new Map(), pending: [], storage: new Map(), bpm, playing, beat,
     nbPlay: 0, nbStop: 0, syncLink: false, depart: Date.now() };
   const box = { bpm, playing, beat };
   const store = {
@@ -69,25 +80,44 @@ function creerIPad(id, { bpm = 120, playing = false, beat = 0, horloge = 0 } = {
     localLinkStart: async () => { d.on = true; return { id }; },
     localLinkStop: async () => {
       d.on = false;
-      for (const other of devices) other.inbox.delete(id);
+      for (const other of devices) {
+        other.inbox.delete(id);
+        other.pending = other.pending.filter((r) => r.from !== id);
+      }
       d.inbox.clear();
+      d.pending.length = 0;
       return { ok: true };
     },
     localLinkSend: async ({ m }) => {
       if (!d.on) return;
       const message = JSON.parse(m); message.id = id; message.v = 1;
+      // Le pont JS → natif prend du temps : la moitié avant l'envoi réel, la moitié au
+      // retour. Les dates performance.now() du message sont prises AVANT cet appel.
+      if (PONT) avancerTout(PONT / 2);
       for (const other of devices) if (other !== d && other.on) {
-        other.inbox.set(id, { message: JSON.parse(JSON.stringify(message)), at: clock.now });
+        const delai = Math.max(0, LATENCE + (GIGUE ? (alea() * 2 - 1) * GIGUE : 0));
+        other.pending.push({ from: id, message: JSON.parse(JSON.stringify(message)), at: clock.now + delai });
       }
+      if (PONT) avancerTout(PONT / 2);
     },
     localLinkPoll: async () => {
       if (!d.on) return { id, running: false, error: '', peers: [] };
+      if (PONT) avancerTout(PONT / 2);
+      // Instantané natif : c'est SEULEMENT maintenant que `_ageMs` est calculé. Le
+      // retour vers JS prend l'autre moitié du pont, après ce snapshot.
+      for (let i = 0; i < d.pending.length;) {
+        const rec = d.pending[i];
+        if (rec.at <= clock.now) { d.inbox.set(rec.from, { message: rec.message, at: rec.at }); d.pending.splice(i, 1); }
+        else i++;
+      }
       const peers = [];
       for (const [pid, rec] of d.inbox) {
+        if (rec.at > clock.now) continue;
         const age = clock.now - rec.at;
         if (age > 2000) { d.inbox.delete(pid); continue; }
         peers.push(Object.assign({}, rec.message, { _ageMs: age }));
       }
+      if (PONT) avancerTout(PONT / 2);
       return { id, running: true, error: '', peers };
     },
   };
@@ -101,15 +131,13 @@ function creerIPad(id, { bpm = 120, playing = false, beat = 0, horloge = 0 } = {
   // TB.play() arme le transport pour ctx.currentTime + 0,08 s : avant le premier son,
   // le temps de transport est négatif (pré-lecture). Le simulateur reproduit ce pré-roll.
   d.pressPlay = () => { box.playing = true; box.beat = -0.08 * box.bpm / 60; };
-  d.avancer = (ms) => { if (box.playing) box.beat += ms / 1000 * box.bpm / 60; };
   devices.push(d);
   return d;
 }
 
 async function tourner(ms = 33, n = 1) {
   for (let i = 0; i < n; i++) {
-    clock.now += ms;
-    for (const d of devices) d.avancer(ms);
+    avancerTout(ms);
     for (const d of devices) await d.LINK.tick();
   }
 }
@@ -218,5 +246,37 @@ const phase = (d) => ((d.box.beat % 4) + 4) % 4;
   assert.strictEqual(E2.LINK.state.leader, E1.id, 'la référence reste l’initiateur malgré les horloges');
   await Promise.all(devices.map((d) => d.LINK.setEnabled(false)));
 
-  console.log('✓ LINK TAMBOUR : découverte Bonjour simulée, tempo, lecture/arrêt, phase sur trois iPad et horloges décalées');
+  // 6. Latence Wi-Fi et pont Capacitor réels. L'ancien verrou supposait 3 ms fixes et
+  // comparait une cible datée d'AVANT le await localLinkSend : à 20 ms de réseau il
+  // restait 17 ms d'écart permanent, à 40 ms 37 ms, à 70 ms 67 ms. L'échange RTT doit
+  // maintenant mesurer le délai au lieu de le supposer, avec ou sans gigue.
+  const casLatence = [
+    { lat: 20, gigue: 0, pont: 0 },
+    { lat: 40, gigue: 0, pont: 0 },
+    { lat: 0, gigue: 0, pont: 12 },
+    { lat: 20, gigue: 8, pont: 8 },
+    { lat: 70, gigue: 10, pont: 4 },
+  ];
+  for (const c of casLatence) {
+    for (const d of devices) await d.LINK.setEnabled(false);
+    devices.length = 0; clock.now = 1000; graine = 0x12345678;
+    LATENCE = c.lat; GIGUE = c.gigue; PONT = c.pont;
+    const F1 = creerIPad('f1f1f1f1-1111-4000-8000-000000000001', { bpm: 142, horloge: 0 });
+    const F2 = creerIPad('f2f2f2f2-2222-4000-8000-000000000002', { bpm: 142, horloge: 37 });
+    await Promise.all(devices.map((d) => d.LINK.activate()));
+    await tourner(33, 8);   // laisser plusieurs échanges RTT avant le départ
+    await Promise.all(devices.map((d) => d.LINK.setStartStop(true)));
+    await tourner(33, 2);
+    F1.pressPlay();
+    await tourner(33, 90);
+    const e = ecartMs(F2, F1);
+    const rtt = F2.LINK.state.rttMs;
+    assert.ok(e < 3.5, `latence ${c.lat} ms, gigue ${c.gigue} ms, pont ${c.pont} ms : écart final ${e.toFixed(1)} ms (attendu < 3,5 ms)`);
+    assert.ok(Number.isFinite(rtt) && rtt >= c.lat && rtt <= 2 * (c.lat + c.gigue) + c.pont + 25,
+      `RTT mesuré par LINK (${rtt}) incohérent avec latence ${c.lat}, gigue ${c.gigue}, pont ${c.pont}`);
+  }
+  for (const d of devices) await d.LINK.setEnabled(false);
+  LATENCE = 0; GIGUE = 0; PONT = 0;
+
+  console.log('✓ LINK TAMBOUR : découverte Bonjour simulée, tempo, lecture/arrêt, phase sur trois iPad, horloges décalées, latence et pont mesurés');
 })().catch((e) => { console.error(e && e.stack || e); process.exit(1); });

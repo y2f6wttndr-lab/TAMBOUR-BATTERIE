@@ -17,6 +17,7 @@ const suites = [
   ['session audio iOS (sans coupure WebKit)', ['outils/tester-session-audio.js']],
   ['audio arrière-plan iOS (horloge worklet, veille média)', ['outils/tester-audio-arriere-plan.js']],
   ['LINK TAMBOUR local (trois iPad, tempo, lecture/arrêt, phase)', ['outils/tester-link-tambour.js']],
+  ['LINK TAMBOUR — phase AUDIBLE (pas programmés à l’avance, latence, tempo)', ['outils/tester-link-audio.js']],
   ['surveillance tactile', ['outils/tester-tactile.js']],
   ['voix et régulateur', ['outils/tester-voix.js']],
   ['mixeur console (EQ · filtre)', ['outils/tester-mixeur.js']],

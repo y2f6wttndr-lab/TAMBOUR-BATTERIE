@@ -36,8 +36,9 @@ return{get S(){return S},get ctx(){return ctx},get playing(){return playing},NAM
  couches:{W:LAY_W,all:()=>layFix(),get:(i,k)=>layFix()[i][k],has:layHas,toggle:layToggle,set:laySet,step:layStep,clear:layClear,fill:on=>{LAYS.fill=on?1:0;emit({type:'lay'});},get filling(){return LAYS.fill}},
  // [CACHE] état du cache batterie : les octets sont le plafond réel (le nombre de tampons n'est qu'un garde-fou)
  cache:{get tampons(){return CACHE.size},get octets(){return cacheOctets},get maxOctets(){return CACHE_MAX_OCTETS},get maxTampons(){return CACHE_MAX}},
- // [LINK] position du transport (en temps, à l'heure de rendu) et décalage du transport (secondes, positif = plus tard)
- transport:{beat:()=>playing&&ctx?(ctx.currentTime-(master.next-master.tick*base16()))/(4*base16()):null,shift:djShiftTransport,clock:()=>DJ.clk?Object.assign({},DJ.clk):null},
+ // [LINK] beat() = position de RENDU ; beatAudible(tPerf) = ce que le haut-parleur JOUE à tPerf
+ // (latence de sortie et blocs de ctx.currentTime compensés) ; shift en secondes, positif = plus tard.
+ transport:{beat:()=>playing&&ctx?(ctx.currentTime-(master.next-master.tick*base16()))/(4*base16()):null,beatAudible,shift:djShiftTransport,clock:()=>DJ.clk?Object.assign({},DJ.clk):null,audioTiming},
  // [SYNCHRO] qui commande le tempo : Ableton Link, horloge MIDI externe, ou TAMBOUR (TAMBOUR SUIT ne force alors pas le tempo)
  sync:{set:synSet,get owner(){return synOwner()}},
 ext:{follow:extFollow,pulse:extPulse,start:extStart,cont:extCont,stop:extStop,spp:extSpp},

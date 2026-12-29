@@ -34,20 +34,28 @@ function avancerTout(ms) {
   }
 }
 
-function creerIPad(id, { bpm = 142, horloge = 0, look = 0.16, schedMs = 21.333 } = {}) {
-  const d = { id, on: false, inbox: new Map(), pending: [], storage: new Map(), events: [], shifts: [], bpm };
+function creerIPad(id, { bpm = 142, horloge = 0, look = 0.16, schedMs = 21.333, blockMs = 0, latenceMs = 0 } = {}) {
+  const d = { id, on: false, inbox: new Map(), pending: [], storage: new Map(), events: [], shifts: [], bpm, blockMs, latenceMs };
   const box = { bpm, playing: false };
   let next = 0, tick = 0, nextSched = Infinity;
   const base = () => 60 / box.bpm / 4;   // durée d'un pas de seize en secondes
+  // Le temps de rendu CONTINU avance avec performance.now(). `ctx.currentTime` n'est
+  // rafraîchi que par blocs de `blockMs` : il retarde en moyenne d'un demi-bloc.
+  const tRendu = () => clock.now / 1000;
+  const tCtx = () => blockMs > 0 ? Math.floor(clock.now / blockMs) * blockMs / 1000 : tRendu();
+  const beatA = (c) => (c - (next - tick * base())) / (4 * base());
   function begin(t0) { next = t0; tick = 0; d.events = []; box.playing = true; }
   function schedule() {
     // Comme schedTo() : on date tout pas qui entre dans la fenêtre de 160 ms. Cette date
     // est ensuite FIGÉE dans le graphe audio ; un shift ultérieur ne la déplace plus.
-    const hz = clock.now / 1000 + look;
+    const hz = tCtx() + look;
     while (next < hz) { d.events.push({ tick, at: next }); tick++; next += base(); }
   }
   const transport = {
-    beat: () => (box.playing ? (clock.now / 1000 - (next - tick * base())) / (4 * base()) : null),
+    beat: () => (box.playing ? beatA(tCtx()) : null),
+    // Position AUDIBLE à l'instant performance tPerf : le son entendu a été rendu
+    // latenceMs plus tôt. (Modèle idéal pour vérifier le branchement de ui-link.js.)
+    beatAudible: (tPerf) => (box.playing ? beatA(tPerf / 1000 - latenceMs / 1000) : null),
     shift: (dt) => { if (!box.playing || !dt) return; next += dt; d.shifts.push(dt); },
   };
   d.tickSched = (now) => { if (box.playing && now >= nextSched) { nextSched = now + schedMs; schedule(); } };
@@ -111,17 +119,17 @@ async function tourner(ms, n = 1) {
 function ecartsAudibles(A, B) {
   const ea = new Map(A.events.map((e) => [e.tick, e.at])), eb = new Map(B.events.map((e) => [e.tick, e.at]));
   const out = [];
-  for (const [t, at] of ea) if (eb.has(t)) out.push({ tick: t, ms: (eb.get(t) - at) * 1000 });
+  for (const [t, at] of ea) if (eb.has(t)) out.push({ tick: t, ms: (eb.get(t) + B.latenceMs / 1000 - at - A.latenceMs / 1000) * 1000 });
   return out.sort((x, y) => x.tick - y.tick);
 }
 const maxAbs = (a) => a.reduce((m, x) => Math.max(m, Math.abs(x.ms)), 0);
 
-async function departEnLecture(lat, gigue, pont) {
+async function departEnLecture(lat, gigue, pont, extra = {}) {
   for (const d of devices) await d.LINK.setEnabled(false);
   devices.length = 0; clock.now = 1000; graine = 0x5eed1234;
   LATENCE = lat; GIGUE = gigue; PONT = pont;
-  const A = creerIPad('a1a1a1a1-1111-4000-8000-000000000001', { bpm: 142, horloge: 0 });
-  const B = creerIPad('b2b2b2b2-2222-4000-8000-000000000002', { bpm: 142, horloge: 43 });
+  const A = creerIPad('a1a1a1a1-1111-4000-8000-000000000001', Object.assign({ bpm: 142, horloge: 0 }, extra.A || {}));
+  const B = creerIPad('b2b2b2b2-2222-4000-8000-000000000002', Object.assign({ bpm: 142, horloge: 43 }, extra.B || {}));
   await Promise.all(devices.map((d) => d.LINK.activate()));
   await tourner(33, 10);   // échanges RTT avant le départ
   await Promise.all(devices.map((d) => d.LINK.setStartStop(true)));
@@ -173,6 +181,19 @@ async function departEnLecture(lat, gigue, pont) {
     console.log(`  tempo 142→100 en lecture → après 3 pas de propagation, écart max ${suite.toFixed(2)} ms sur ${apres.length - 3} pas`);
     assert.ok(suite < 4, `phase AUDIBLE après changement de tempo : ${suite.toFixed(2)} ms`);
     for (const e of apres.slice(3)) assert.ok(Math.abs(e.ms) < 4, `pas ${e.tick} décalé de ${e.ms.toFixed(2)} ms`);
+  }
+
+  // 4. Horloges AUDIBLES : currentTime quantifié par blocs de tailles différentes
+  //    (8 ms / 24 ms) et latences de sortie différentes (8 ms / 24 ms). Le beat() rendu
+  //    ne suffit pas : il faut comparer ce qui sort des haut-parleurs.
+  {
+    const { A, B } = await departEnLecture(20, 0, 0,
+      { A: { blockMs: 8, latenceMs: 8 }, B: { blockMs: 24, latenceMs: 24 } });
+    await tourner(33, 95);
+    const e = ecartsAudibles(A, B).slice(-30);
+    const m = maxAbs(e);
+    console.log(`  blocs 8/24 ms + sorties 8/24 ms → écart audible max ${m.toFixed(2)} ms sur ${e.length} pas`);
+    assert.ok(m < 3, `phase AUDIBLE avec blocs et sorties différents : écart ${m.toFixed(2)} ms`);
   }
 
   LATENCE = 0; GIGUE = 0; PONT = 0;

@@ -1,4 +1,76 @@
-# LINK TAMBOUR — décalage de phase : correctifs v7 puis v8
+# LINK TAMBOUR — décalage de phase : correctifs v7, v8 puis v9
+
+## v9 — verrouiller sur ce qui SORT du haut-parleur (30/12/2026)
+
+### Les deux causes que les bancs v8 ne voyaient pas
+
+La v8 alignait les horloges `performance.now()` et comparait `TB.transport.beat()`. Or
+`beat()` lit `ctx.currentTime` : c’est la position de **rendu**, pas celle que l’on entend.
+
+1. **Latence de sortie non compensée.** Le son rendu à l’instant de contexte `c` sort
+   du haut-parleur à `c + baseLatency + outputLatency` (et non à `c`). Deux iPad calés
+   au rendu mais de modèles, tampons ou sorties différents jouent donc décalés.
+2. **`ctx.currentTime` avance par blocs.** Il est quantifié : en moyenne, `beat()` retarde
+   d’un demi-bloc. Deux iPad aux blocs de tailles différentes gardent alors un biais
+   constant de l’ordre de la moitié de la différence de bloc.
+
+Reproduction ajoutée à `outils/tester-link-audio.js` : blocs de 8 ms et 24 ms, sorties
+de 8 ms et 24 ms. Sur la v8 (`f4a77b4`), l’écart **audible** est de **9,40 ms** alors que
+tous les tests de la v8 étaient verts.
+
+### Correctif — `TB.transport.beatAudible(tPerf)`
+
+Nouvelle fonction dans `sources/moteur/11-transport.js`, exposée par
+`TB.transport.beatAudible(tPerf)` (le `beat()` de rendu n’est **pas** modifié pour ses
+autres usages : visuel, MIDI, DJ…).
+
+- **Relation continue `performance.now()` ↔ `currentTime`** : minimum glissant des 32
+  derniers `performance.now() − ctx.currentTime × 1000`, comme le suivi de l’horloge MIDI
+  (`extPulse`). Le minimum tombe juste après la mise à jour d’un bloc, quand la
+  quantification est nulle. On obtient l’heure de rendu continue, sans retard de bloc.
+- **Latence de sortie retirée** : `ctx.baseLatency` + `ctx.outputLatency` quand Safari
+  les expose ; sinon repli sur l’estimation native iOS (`UI.tamponInfo.obtenu` et
+  `UI.tamponInfo.latenceSortieMs` / `UI.latenceSortie()`, iOS 17). Total borné à 500 ms.
+- **`getOutputTimestamp()`** : s’il est présent et que le retard calculé
+  (`rendu − contextTime`) est cohérent avec la latence audio connue, il est utilisé seul
+  (il couvre blocs + latence, on ne rajoute pas `outputLatency`). Sinon — bug Safari qui
+  renvoie la position de rendu avec un retard mesuré nul — on revient au filtre + latence.
+- La latence est relue à chaque appel : un changement de sortie en cours de lecture
+  (casque, USB, Bluetooth) est pris en compte au tick LINK suivant.
+- Diagnostic : `TB.transport.audioTiming(tPerf)` (modèle/iOS via `userAgent`, fréquence,
+  `baseLatency`, `outputLatency`, latence native, latence retenue, offset d’horloge,
+  `getOutputTimestamp`, source choisie). Le moteur écrit aussi une note DEV à chaque
+  changement de source ou de latence.
+
+`interface/ui-link.js` (v9) utilise `beatAudible(t)` partout où il utilisait `beat()` :
+initialisation de `R.grid` (`resetSession`), recalage de la référence au départ et au
+changement de tempo (`bAuDepart`), et verrou de phase (`b`). Les trois dates `t0`, `now`
+et `tNow` sont celles des messages : référence et suiveurs partagent la même définition
+audible. Le `DÉCALAGE (ms)` reste ajouté par-dessus (positif = cet iPad joue plus tôt) et
+le curseur est rétabli dans RÉGLAGES › SYNCHRO pour les différences de sortie qui
+restent propres au matériel.
+
+### Mesures des bancs v9
+
+- `outils/tester-link-audio.js` : 25 ms de Wi-Fi → 0,00 ms ; 70 ms + gigue ±5 ms + pont
+  8 ms → 0,44 ms ; tempo 142→100 → 1,47 ms après 3 pas ; **blocs 8/24 ms + sorties
+  8/24 ms → 0,00 ms** (contre **9,40 ms** sur la v8).
+- `outils/tester-link-horloge.js` (charge le vrai moteur assemblé) : filtre avec blocs
+  8 ms → 0,00 ms ; blocs 24 ms → 1,00 ms ; `getOutputTimestamp` fidèle → 0,00 ms en mode
+  `sortie` ; bug Safari → rejeté, mode `filtre`, 0,00 ms ; changement de sortie 8→28 ms
+  → 0,00 ms ; repli natif iOS 17 (12 + 18 ms) → 0,00 ms. `beat()` reste en retard de
+  ~24 ms sur `beatAudible` dans le cas 24 ms : il donne bien toujours le rendu.
+- `outils/tester-link-tambour.js` et les scénarios précédents de
+  `outils/tester-link-audio.js` restent verts.
+
+### Limite restante
+
+La latence est maintenant **estimée par le système** (Web Audio ou `AVAudioSession`),
+pas mesurée au microphone. Pour une sortie Bluetooth, iOS annonce une valeur qui peut
+être inférieure au retard réel : garder le réglage `DÉCALAGE (ms)` pour ce cas et pour
+toute différence acoustique résiduelle. Aucune mesure acoustique réelle n’a pu être
+faite dans cette session (pas d’accès iPad/réseau local) : le banc simule les blocs, les
+latences et les bugs d’API connus.
 
 ## v8 — la latence est mesurée, plus supposée (29/12/2026)
 
@@ -75,14 +147,11 @@ déplacer le transport de la référence.
   au pire sur les 30 derniers pas ; tempo 142→100 en lecture → **1,47 ms** au pire
   après 3 pas de propagation. Le code v7 échoue au premier cas : **22,00 ms**.
 
-### Ce qui reste hors du logiciel
+### Ce que la v8 ne couvrait pas encore
 
 Cette mesure aligne les horloges de **rendu** (`ctx.currentTime`) des iPad. La latence
-propre au matériel de sortie (haut-parleur, casque, surtout Bluetooth) s’ajoute après
-le rendu et n’est pas observable par Web Audio. Deux iPad de modèles différents, ou
-l’un en Bluetooth, peuvent donc garder un écart résiduel à régler avec `DÉCALAGE (ms)`
-par iPad (`LINK.setOffset`). À vérifier sur les iPad réels après installation : la
-présente session n’avait plus accès au réseau local ni aux appareils.
+de sortie et la quantification par blocs n'étaient pas compensées : voir le correctif
+v9 ci-dessus, qui verrouille sur la position réellement audible.
 
 ## Historique v7 — horloges murales
 

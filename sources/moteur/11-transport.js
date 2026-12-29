@@ -135,3 +135,120 @@ function extPulse(t){
  if(Math.abs(e)<=.0015)return;
  djShiftTransport(clamp(e*.5,-.0015,.0015));
 }
+
+// ============================ [LINK · PHASE AUDIBLE] ============================
+// beat() donne la position de RENDU (ctx.currentTime). Ce que le haut-parleur joue à
+// l'instant performance.now() est plus ancien : de la latence de sortie de CET iPad, et
+// d'un retard de quantification de ctx.currentTime (rafraîchi par blocs, en moyenne un
+// demi-bloc). Deux iPad aux tampons ou aux sorties différents jouent donc décalés même
+// si leurs beat() sont égaux. beatAudible(tPerf) donne la position que l'on ENTEND
+// réellement à tPerf ; beat() reste inchangé pour ses autres usages.
+const SORTIE_AUDIBLE = { ctx: null, brut: [], i: 0, off: 0, mode: '', latence: null, trace: '' };
+
+function latenceAudio() {
+  let base = 0, systeme = 0, natif = 0, tamponNatif = 0;
+  if (ctx) {
+    if (Number.isFinite(ctx.baseLatency) && ctx.baseLatency > 0) base = ctx.baseLatency;
+    if (Number.isFinite(ctx.outputLatency) && ctx.outputLatency > 0) systeme = ctx.outputLatency;
+  }
+  try {
+    if (typeof UI !== 'undefined' && UI) {
+      if (UI.tamponInfo) {
+        if (Number.isFinite(+UI.tamponInfo.latenceSortieMs) && +UI.tamponInfo.latenceSortieMs > 0) natif = +UI.tamponInfo.latenceSortieMs / 1000;
+        if (Number.isFinite(+UI.tamponInfo.obtenu) && +UI.tamponInfo.obtenu > 0) tamponNatif = +UI.tamponInfo.obtenu / 1000;
+      }
+      if (!(systeme > 0) && natif > 0) systeme = natif;
+      if (!(systeme > 0) && typeof UI.latenceSortie === 'function') {
+        const v = +UI.latenceSortie();
+        if (v > 0) systeme = v;
+      }
+      // iOS 17 n'expose pas ctx.baseLatency : le tampon accordé par le natif le remplace.
+      if (!(base > 0) && tamponNatif > 0) base = tamponNatif;
+    }
+  } catch (e) { /* rien */ }
+  return { base, systeme, natif, total: Math.max(0, Math.min(0.5, base + systeme)) };
+}
+
+// Estimation continue de performance.now() ↔ currentTime, comme le minimum glissant
+// d'extPulse : perf − currentTime×1000 est minimal juste après une mise à jour du bloc
+// (la quantification est alors nulle). Le minimum des 32 derniers échantillons donne le
+// décalage des deux horloges ; il se réajuste seul si le contexte ou son rythme change.
+function positionAudible(tPerf) {
+  if (!ctx) return null;
+  const p = performance.now(), c = ctx.currentTime;
+  // Nouveau contexte ou sortie de pause : l'horloge audio a pu sauter, on refait le
+  // minimum glissant au lieu de garder un offset d'avant la coupure.
+  if (SORTIE_AUDIBLE.ctx !== ctx || (ctx.state !== undefined && ctx.state !== SORTIE_AUDIBLE.etat)) {
+    SORTIE_AUDIBLE.ctx = ctx; SORTIE_AUDIBLE.etat = ctx.state; SORTIE_AUDIBLE.brut = []; SORTIE_AUDIBLE.i = 0; SORTIE_AUDIBLE.off = 0; SORTIE_AUDIBLE.trace = '';
+  }
+  const brut = SORTIE_AUDIBLE.brut, raw = p - c * 1000;
+  if (brut.length < 32) brut.push(raw);
+  else { brut[SORTIE_AUDIBLE.i] = raw; SORTIE_AUDIBLE.i = (SORTIE_AUDIBLE.i + 1) % 32; }
+  let off = Infinity;
+  for (let i = 0; i < brut.length; i++) if (brut[i] < off) off = brut[i];
+  SORTIE_AUDIBLE.off = off;
+  const rendu = (p - off) / 1000;
+  const lat = latenceAudio();
+  let cAudible = null, mode = 'filtre';
+
+  // getOutputTimestamp() donne directement l'instant de RENDU dont le son sort
+  // maintenant. Safari a déjà annoncé des valeurs qui donnent en fait la position de
+  // rendu, sans la latence (bug WebKit). On ne le croit que si le retard qu'il annonce
+  // est cohérent avec la latence audio connue : sinon on garde le filtre + latence.
+  if (typeof ctx.getOutputTimestamp === 'function') {
+    let ts = null;
+    try { ts = ctx.getOutputTimestamp(); } catch (e) { /* API absente ou en échec : repli */ }
+    if (ts && Number.isFinite(ts.contextTime) && Number.isFinite(ts.performanceTime) && ts.performanceTime > 0 && ts.contextTime >= 0) {
+      const cTs = ts.contextTime + (p - ts.performanceTime) / 1000;
+      const latMes = rendu - cTs;
+      let fiable = latMes >= -0.005 && latMes <= 0.5;
+      if (fiable && lat.total > 0.004) {
+        // tolérance large : selon les versions, getOutputTimestamp peut couvrir
+        // baseLatency + outputLatency ou seulement la sortie matérielle.
+        // Un minimum strictement positif écarte le bug Safari où il donne le rendu
+        // (retard mesuré nul) au lieu de la sortie.
+        const mini = Math.max(0.001, lat.total * 0.25);
+        const maxi = Math.min(0.5, lat.total + 0.03);
+        fiable = latMes >= mini && latMes <= maxi;
+      }
+      if (fiable) { cAudible = ts.contextTime + (tPerf - ts.performanceTime) / 1000; mode = 'sortie'; }
+    }
+  }
+  if (cAudible == null) cAudible = (tPerf - off) / 1000 - lat.total;
+  SORTIE_AUDIBLE.mode = mode; SORTIE_AUDIBLE.latence = lat;
+
+  // Un journal par changement de mode ou de latence : de quoi diagnostiquer sur iPad
+  // sans instrumenter à la main (RÉGLAGES › DÉVELOPPEUR, ou TB.transport.audioTiming()).
+  const trace = mode + '/' + Math.round(lat.base * 1e4) + '/' + Math.round(lat.systeme * 1e4) + '/' + Math.round(lat.total * 1e4);
+  if (trace !== SORTIE_AUDIBLE.trace) {
+    SORTIE_AUDIBLE.trace = trace;
+    try {
+      if (typeof DEV !== 'undefined' && DEV && typeof DEV.note === 'function') DEV.note('son', 'LINK position audible : ' + (mode === 'sortie' ? 'getOutputTimestamp' : 'filtre horloge + latence de sortie'), {
+        mode, userAgent: (typeof navigator !== 'undefined' && navigator.userAgent) || '', frequence: ctx.sampleRate,
+        baseLatencyMs: +(lat.base * 1000).toFixed(2), outputLatencyMs: +(lat.systeme * 1000).toFixed(2),
+        nativeLatencyMs: +(lat.natif * 1000).toFixed(2), latenceRetenueMs: +(lat.total * 1000).toFixed(2), offsetPerfCtxMs: +SORTIE_AUDIBLE.off.toFixed(2)
+      });
+    } catch (e) { /* journal facultatif */ }
+  }
+  return cAudible;
+}
+
+function beatAudible(tPerf) {
+  if (!playing || !ctx) return null;
+  const t = Number.isFinite(tPerf) ? tPerf : performance.now();
+  const c = positionAudible(t);
+  if (c == null) return null;
+  return (c - (master.next - master.tick * base16())) / (4 * base16());
+}
+
+// Diagnostic pour la campagne iPad : toutes les valeurs utiles d'un coup.
+function audioTiming(tPerf) {
+  const t = Number.isFinite(tPerf) ? tPerf : performance.now();
+  const c = positionAudible(t), lat = SORTIE_AUDIBLE.latence || { base: 0, systeme: 0, natif: 0, total: 0 };
+  let ts = null;
+  try { if (ctx && typeof ctx.getOutputTimestamp === 'function') ts = ctx.getOutputTimestamp(); } catch (e) { /* rien */ }
+  return { mode: SORTIE_AUDIBLE.mode || '—', userAgent: (typeof navigator !== 'undefined' && navigator.userAgent) || '',
+    sampleRate: ctx ? ctx.sampleRate : null, baseLatencyMs: +(lat.base * 1000).toFixed(2), outputLatencyMs: +(lat.systeme * 1000).toFixed(2),
+    nativeLatencyMs: +(lat.natif * 1000).toFixed(2), latenceRetenueMs: +(lat.total * 1000).toFixed(2),
+    offsetPerfCtxMs: +(SORTIE_AUDIBLE.off || 0).toFixed(2), getOutputTimestamp: ts, positionAudible: c };
+}

@@ -1,4 +1,4 @@
-/* TAMBOUR·5 — interface : LINK TAMBOUR (v8, liaison directe entre iPad TAMBOUR).
+/* TAMBOUR·5 — interface : LINK TAMBOUR (v9, liaison directe entre iPad TAMBOUR).
  *
  * Pourquoi pas Ableton Link ici : LinkKit ne parle qu'en IP multicast (224.76.78.75:20808),
  * qui exige depuis iPadOS 14 l'entitlement Apple com.apple.developer.networking.multicast.
@@ -21,7 +21,10 @@
  * est estimé, sans comparer des heures murales qui ne sont pas sur la même base. Les dates
  * sont prises au moment où la phase est comparée, après les appels au pont Capacitor.
  * Les iPad n'ont pas besoin d'avoir le même timeOrigin ni la même latence Wi-Fi.
- * Le décalage (ms) règle en plus la latence propre à chaque iPad.
+ * [PHASE AUDIBLE] La grille n'est plus comparée à la position de RENDU (beat()) mais à
+ * la position que le haut-parleur joue réellement : TB.transport.beatAudible(tPerf)
+ * compense la latence de sortie de chaque iPad et la quantification de ctx.currentTime
+ * par blocs. Le décalage (ms) reste le réglage fin d'une différence de sortie audio.
  * Sur PC (Chrome), le module natif n'existe pas : LINK reste « indisponible ici ».
  * Réglages : RÉGLAGES › SYNCHRO. Le voyant de l'afficheur BPM montre LINK et le nombre d'appareils.
  * Licence : GPL-3.0 (voir CREDITS.md).
@@ -48,6 +51,13 @@ const LINK = (() => {
   const phase16 = (x) => { x = ((x % GRID) + GRID) % GRID; return x; };
   const newer = (n, by, nRef, byRef) => n > nRef || (n === nRef && String(by) > String(byRef));
   const errText = (e) => String((e && e.message) || e || 'ERREUR INCONNUE');
+  // Position que le haut-parleur joue à l'instant t (performance.now) : le moteur
+  // compense la latence de sortie propre à cet iPad et la quantification de currentTime.
+  // Repli sur beat() seulement si un vieux moteur n'a pas encore beatAudible().
+  const beatAudible = (t) => {
+    const tr = TB.transport;
+    return tr && typeof tr.beatAudible === 'function' ? tr.beatAudible(t) : tr.beat();
+  };
   // Une mesure RTT à quatre dates : t1 = notre envoi, t2 = réception chez le pair,
   // t3 = envoi de sa réponse (le champ `ts` de son message), t4 = notre réception.
   //   décalage (horloge du pair − la nôtre) = ((t2 − t1) + (t3 − t4)) / 2
@@ -98,9 +108,10 @@ const LINK = (() => {
     R.tempo = { n: 0, by: R.id, bpm: TB.S.bpm };
     R.play = { n: 0, by: R.id, playing: !!TB.playing };
     R.gridBpm = TB.S.bpm;
-    const b = TB.transport.beat();
+    const t0 = performance.now();
+    const b = beatAudible(t0);
     R.grid = phase16(b == null ? 0 : b);
-    R.lastTick = performance.now();
+    R.lastTick = t0;
     R.lastPlaying = !!TB.playing;
     R.appliedTo = null; R.peers = []; R.leader = '';
     R.horloges = Object.create(null); R.recus = Object.create(null); R.envois = [];
@@ -244,7 +255,7 @@ const LINK = (() => {
       else if (joue) ref = R.id;
       const ancienRef = R.leader, refChange = ref !== ancienRef;
       R.leader = ref;
-      const bAuDepart = TB.transport.beat();
+      const bAuDepart = beatAudible(now);
       // La référence devient ce iPad : sa grille est SA position réelle (début de lecture :
       // la grille repart donc de zéro avec le transport, au lieu de poursuivre une horloge libre).
       if (ref === R.id && joue && bAuDepart != null && (refChange || aDemarre || changeTempo)) R.grid = phase16(bAuDepart);
@@ -296,7 +307,7 @@ const LINK = (() => {
 
       // ---- 7. verrou de phase : pendant la pré-lecture on rattrape d'un coup (aucun son
       // encore émis) ; une fois audible, seules de petites corrections bornées sont permises.
-      const b = TB.transport.beat();
+      const b = beatAudible(tNow);
       if (ref && TB.playing && b != null) {
         const q = L.quantum || 4, beatSec = 60 / R.gridBpm;
         const diff = wrap(targetGrid + L.offset / 1000 / beatSec - (b % q), q);

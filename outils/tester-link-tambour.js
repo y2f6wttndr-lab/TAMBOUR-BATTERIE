@@ -66,6 +66,7 @@ function creerIPad(id, { bpm = 120, playing = false, beat = 0, horloge = 0 } = {
     setBpm(v) { box.bpm = Math.max(20, Math.min(420, +v || 0)); },
     transport: {
       beat: () => (box.playing ? box.beat : null),
+      beatAudible: () => (box.playing ? box.beat : null),
       shift: (dt) => { box.beat -= dt * box.bpm / 60; },
     },
     sync: { set: (nom, on) => { if (nom === 'link') d.syncLink = !!on; } },

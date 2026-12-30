@@ -61,6 +61,31 @@ future IPA avec `ui-mackie-ext.js`). L'ancienne application ignore ce SysEx.
   les fonctions d'émission (piste, tone, BP, volume, cut, PAD XY, transport, mute)
   ont produit 79 messages, **tous** SysEx Mackie étendu, aucun NRPN/CC/note brut.
 
+## Menu de démarrage : CLASSIQUE ou MACKIE
+
+Le 30/12 après-midi, le choix au boot est installé sur le Pi :
+
+- `tambour-choix-interface.service` est **enabled** ; `tambour-pupitre.service` et
+  `tambour-pupitre-mackie.service` sont **disabled** (démarrage uniquement par le menu) ;
+- `/home/azerty/pupitre-mackie/choisir_interface.py` dessine sur `/dev/fb0` deux
+  grandes zones tactiles **CLASSIQUE** (ambre) et **MACKIE** (cyan), avec compte à
+  rebours de 20 s ;
+- le choix est mémorisé dans `/home/azerty/.tambour_interface_choisie` ; sans
+  toucher, le dernier choix est repris (CLASSIQUE au premier démarrage) ;
+- le menu démarre le service choisi par `systemctl start --no-block` puis quitte.
+  Le service choisi dessine ensuite son pupitre normalement. Aucun écran de menu
+  ne reste affiché.
+
+Essai réel : menu capturé sur le framebuffer, appui tactile sur MACKIE → choix
+`mackie` mémorisé, service `tambour-pupitre-mackie.service` actif, ancien arrêté.
+Le journal du nouveau pupitre a reçu `Miroir SONG actif : iPad A (iPad)`,
+`Miroir transport actif : iPad` et `Miroir lecture : LECTURE` : l'application
+iPad mise à jour répond au profil Mackie étendu. Le repli automatique a aussi été
+essayé sur un faux framebuffer : sans toucher, CLASSIQUE est choisi et mémorisé.
+
+Pour choisir Mackie au prochain boot : toucher MACKIE, ou attendre le compte à
+rebours si le dernier choix mémorisé est déjà MACKIE.
+
 ## Bascule et retour arrière
 
 À faire seulement après avoir installé l'application iPad mise à jour :
@@ -73,5 +98,5 @@ Retour immédiat :
     sudo systemctl stop tambour-pupitre-mackie.service
     sudo systemctl start tambour-pupitre.service
 
-Ne pas activer le nouveau service au démarrage tant que le test réel sur iPad n'a pas
-été validé.
+Les deux services restent volontairement disabled : ne pas les réactiver en même
+temps que le service de choix, sinon ils doublonneraient le menu au boot.

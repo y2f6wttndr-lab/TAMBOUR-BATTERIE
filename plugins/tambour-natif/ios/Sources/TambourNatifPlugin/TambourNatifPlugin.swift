@@ -1710,6 +1710,9 @@ final class TCDecoder {
         v = tc; hz = fh; lev = el + er; q = qq
         publier()
     }
+}
+
+extension TambourNatifPlugin {
 
     // ============ [DOSSIER MÉMOIRE] dossier choisi par l'utilisateur, hors du dossier TAMBOUR de l'app ============
     // Le dossier est désigné par un signet de sécurité rangé dans le trousseau (et non par un chemin :

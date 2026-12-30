@@ -81,7 +81,14 @@ vm.runInContext(src, ctx, { filename: 'midi-ios.js' });
 
   recus.length = 0;
   envoyer([0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7, 0xFA]);
-  assert.deepStrictEqual(recus, [[0xFA]], 'un SysEx complet est ignoré sans emporter le message suivant');
+  assert.deepStrictEqual(recus, [[0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7], [0xFA]],
+    'un SysEx complet est transmis à l’application sans emporter le message suivant');
+
+  recus.length = 0;
+  envoyer([0xF0, 0x7D, 0x54, 0xF8]);
+  envoyer([0x4D, 0x43, 0x31, 0xF7, 0x90, 60, 100]);
+  assert.deepStrictEqual(recus, [[0xF8], [0xF0, 0x7D, 0x54, 0x4D, 0x43, 0x31, 0xF7], [0x90, 60, 100]],
+    'un SysEx à cheval sur deux paquets, avec horloge intercalée, est recollé avant la note suivante');
 
   console.log('✓ pont MIDI iOS : paquets découpés, START/STOP livrés avec l’horloge');
 })().catch((e) => { console.error(e); process.exit(1); });

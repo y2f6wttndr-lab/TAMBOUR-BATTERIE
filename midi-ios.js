@@ -19,7 +19,7 @@
  *    (le module ne dit pas de quelle entrée vient un message) ;
  *  - le module ne liste que les entrées : les sorties sont supposées
  *    dans le même ordre (cas du SMC-Mixer, qui a une entrée et une sortie) ;
- *  - pas de SysEx.
+ *  - le SysEx complet est transmis (nécessaire au profil Mackie étendu du nouveau pupitre Pi).
  */
 (function () {
   'use strict';
@@ -328,7 +328,7 @@
   // paquet. Web MIDI délivre toujours UN message par événement ; sans ce
   // découpage, midi.js ne lisait que le premier octet (F8) et perdait le
   // START/STOP qui suivait. On refait donc le travail d'un parseur MIDI.
-  var paquet = { enCours: null, attendus: 0, dernier: 0, sysex: false };
+  var paquet = { enCours: null, attendus: 0, dernier: 0, sysex: false, sysexData: [] };
 
   function viderMessage() { paquet.enCours = null; paquet.attendus = 0; }
 
@@ -359,8 +359,14 @@
       var b = bytes[i];
       // horloge, FA, FB, FC… : un octet, toujours entier, même au milieu d'un autre message
       if (b >= 0xF8) { emettreMessage(Uint8Array.of(b)); continue; }
-      if (paquet.sysex) { if (b === 0xF7) paquet.sysex = false; continue; }   // SysEx ignoré (le pont ne le demande pas)
-      if (b === 0xF0) { paquet.sysex = true; viderMessage(); paquet.dernier = 0; continue; }
+      // [MACKIE ÉTENDU] le SysEx complet est transmis à l'application (et non plus ignoré) : le profil du nouveau
+      // pupitre Pi l'utilise. Un SysEx inconnu reste sans effet en aval ; plusieurs paquets peuvent le poursuivre.
+      if (paquet.sysex) {
+        if (b === 0xF7) { paquet.sysex = false; emettreMessage(Uint8Array.from([0xF0].concat(paquet.sysexData, [0xF7]))); paquet.sysexData = []; }
+        else if (b < 0x80) paquet.sysexData.push(b);
+        continue;
+      }
+      if (b === 0xF0) { paquet.sysex = true; paquet.sysexData = []; viderMessage(); paquet.dernier = 0; continue; }
       if (b >= 0x80) {
         if (b >= 0xF0) paquet.dernier = 0;           // un statut système commun annule le running status
         else paquet.dernier = b;

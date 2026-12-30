@@ -147,6 +147,8 @@ const MIDI = (() => {
     if (M.off) return;
     noterTrafic(kOf(x), 'rx');   // avant tout routage : l'indicateur voit aussi les messages absorbés par NET.recv et les horloges
     const s = data[0];
+    // [MACKIE ÉTENDU] le nouveau pupitre Pi n'utilise que ce SysEx dédié ; les SMC-Mixer et autres appareils ne l'émettent pas.
+    if (s === 0xF0) { if (typeof MACKIE_EXT !== 'undefined' && MACKIE_EXT.recv(data, x)) return; }
     // horloge : mode 2 (TEMPO + POSITION) = le moteur suit le tempo et la position ; mode 1 = départ/arrêt seulement
     const follow = (ST.clockIn | 0) >= 2;
     if (follow !== followCache) {

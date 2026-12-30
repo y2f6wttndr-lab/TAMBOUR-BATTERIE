@@ -35,6 +35,7 @@ const suites = [
   ['mesures mastering (LUFS, true peak 4×)', ['outils/tester-mastering.js']],
   ['midi', ['outils/tester-midi.js']],
   ['pont MIDI iOS (paquets CoreMIDI, START/STOP avec l’horloge)', ['outils/tester-midi-ios.js']],
+  ['Mackie étendu (codec SysEx, rejeu des commandes du nouveau pupitre)', ['outils/tester-mackie-ext.js']],
   ['timecode DJ par MIDI', ['outils/tester-dj-midi.js']],
   ['mapping SMC', ['outils/tester-smc-mapping.js']],
   ['petits écrans (molette + tactile)', ['outils/tester-petits-ecrans.js']],

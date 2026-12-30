@@ -237,6 +237,29 @@ if (typeof CTRL !== 'undefined') {
   });
 }
 
+// [JOYSTICK MPK] X = pitch bend, Y = molette de la piste choisie. Préfixe distinct
+// « mpkax » : les anciennes IPA l'ignorent (aucune note 0, aucun mouvement d'EQ) ;
+// les nouvelles l'appliquent en pitch bend / modulation.
+if (typeof CTRL !== 'undefined') {
+  let mpkAxeCible = -1;         // dernière piste ayant reçu pitch bend / molette du MPK
+  CTRL.ext('mpkax', {
+    fire(r, on, vel) {
+      const arg = String(r.arg);
+      const i = (typeof ST !== 'undefined' && ST && ST.sel != null) ? ST.sel | 0 : 0;
+      if (mpkAxeCible >= 0 && mpkAxeCible !== i && TB.ctx) {
+        TB.ctl(mpkAxeCible, 'pb', 0);
+        TB.ctl(mpkAxeCible, 'mw', 0);
+      }
+      mpkAxeCible = i;
+      if (!TB.ctx) return;
+      const v = on === false ? 0 : Math.max(0, Math.min(1, Number(vel) || 0));
+      if (arg === 'pb') TB.ctl(i, 'pb', (v * 2 - 1) * (TB.S.midi.pbr || 2));
+      else if (arg === 'mw') TB.ctl(i, 'mw', v);
+    },
+    label: (r) => String(r.arg) === 'pb' ? 'MPK · PITCH BEND' : 'MPK · MOLETTE'
+  });
+}
+
 // [MIXEUR CONSOLE] cibles distantes du nouvel etage master TAMBOUR.
 // mx:tone = tilt BASS/AIGU (0..1, 0,5 = plat) · mx:hp (nom historique) = FILTRE bipolaire : 0,5 = NEUTRE,
 // à gauche = passe-bas (grave), à droite = passe-haut (aigu) — même loi que le FILTER STRAWBERRY.

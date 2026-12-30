@@ -26,6 +26,12 @@ assert.ok(net.includes("'MIROIR DES SONG'"), 'libellé miroir:songs attendu');
 assert.ok(net.includes("CTRL.ext('mpk',"), 'cible mpk attendue');
 assert.ok(net.includes('TB.noteOn(i, num, v)') && net.includes('TB.hit(i, v, num - 60)'), 'mpk:<note> doit jouer la piste choisie (note ou batterie)');
 assert.ok(net.includes('notesMpk.delete(cle)'), 'note-off mpk au bon endroit');
+// Joystick MPK : X = pitch bend, Y = molette de la piste choisie (plus l'EQ de la piste 1).
+// Préfixe « mpkax » distinct pour que les anciennes IPA l'ignorent sans jouer de note 0.
+assert.ok(net.includes("CTRL.ext('mpkax',"), 'cible mpkax du joystick attendue');
+assert.ok(net.includes("arg === 'pb'") && net.includes("arg === 'mw'"), 'le joystick doit être reconnu comme pitch bend / molette');
+assert.ok(net.includes("TB.ctl(i, 'pb',") && net.includes("TB.ctl(i, 'mw',"), 'le joystick doit agir par TB.ctl sur la piste choisie');
+assert.ok(net.includes("'MPK · PITCH BEND'") && net.includes("'MPK · MOLETTE'"), 'libellés du pitch bend et de la molette attendus');
 // Le MPK est un clavier de jeu : jamais d'enregistrement, même si REC ou une piste est armée.
 const blocMpk = net.slice(net.indexOf("CTRL.ext('mpk',"), net.indexOf('// [MIXEUR CONSOLE]'));
 assert.ok(blocMpk.length > 0 && !blocMpk.includes('CTRL.record'), 'mpk:<note> ne doit ni enregistrer ni lancer la lecture');

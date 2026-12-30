@@ -21,6 +21,7 @@ import queue
 import shutil
 import sys
 import threading
+import time
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 if ICI not in sys.path:
@@ -108,6 +109,15 @@ class PupitreMackie(BASE.Pupitre):
     """Même Pupitre (interface et logique locale intactes), sortie Mackie étendue."""
 
     CANAL_PADS_MPK = 9   # canal MIDI 10, réglage usine des pads du MPK Mini Mk II
+    CANAL_EFFETS_MPK = 10  # canal MIDI 11 : pads d'effets du Programme 2
+    # Banque A du programme actif : pads 1..8 (notes 44..51) -> pistes 1..8.
+    # Chaque pad déclenche le son de base de sa piste (cible trig:<piste>).
+    PADS_PISTES_MPK = {44: 0, 45: 1, 46: 2, 47: 3, 48: 4, 49: 5, 50: 6, 51: 7}
+    # Programme 2 : Banque A -> STRAWBERRY 0–7, Banque B -> VANILLA 8–15.
+    EFFETS_PADS_MPK = {
+        37: 0, 36: 1, 42: 2, 82: 3, 40: 4, 38: 5, 46: 6, 44: 7,   # Banque A (A1..A8)
+        48: 8, 47: 9, 45: 10, 43: 11, 49: 12, 55: 13, 51: 14, 53: 15,  # Banque B (B1..B8)
+    }
 
     def __init__(self):
         # Les notes du MPK sont jouées tout de suite par un fil dédié : la boucle
@@ -115,13 +125,24 @@ class PupitreMackie(BASE.Pupitre):
         # les notes et les faisait paraître quantisées.
         self.file_mpk_notes = queue.Queue()
         super().__init__()
+        self.mpk_axe_cible = None
+        self.mpk_pad_slot = None
+        self.mpk_pads_tenus = {}
+        self.mpk_mode_fx = False
+        self.mpk_effet_actif = None
+        self.mpk_effet_slot = None
+        self.mpk_effets_tenus = {}
+        self.mpk_effets_ordre = []
+        self._mpk_verif = 0.0
         self._fil_mpk = threading.Thread(target=self._boucle_mpk_notes, name="mpk-notes", daemon=True)
         self._fil_mpk.start()
 
     def _callback_mpk(self, msg):
-        # Notes : fil dédié (latence de la boucle d'affichage supprimée).
-        # Molettes : file habituelle, traitées par la boucle qui met l'écran à jour.
-        if msg.type in ("note_on", "note_off"):
+        # Notes et joystick (pitch bend / molette) : fil dédié, hors de la boucle
+        # d'affichage. Les potentiomètres K1..K8 restent dans la file habituelle.
+        if (msg.type in ("note_on", "note_off")
+                or msg.type == "pitchwheel"
+                or (msg.type == "control_change" and msg.control == 1)):
             self.file_mpk_notes.put(msg)
         else:
             self.file_mpk.put(msg)
@@ -130,19 +151,180 @@ class PupitreMackie(BASE.Pupitre):
         while True:
             msg = self.file_mpk_notes.get()
             try:
-                self.jouer_note_mpk(msg)
+                if msg.type == "pitchwheel":
+                    self.jouer_axe_mpk("pb", msg.pitch)
+                elif msg.type == "control_change":
+                    self.jouer_axe_mpk("mw", msg.value)
+                elif getattr(msg, "channel", -1) == self.CANAL_PADS_MPK:
+                    self.jouer_pad_mpk(msg)
+                elif getattr(msg, "channel", -1) == self.CANAL_EFFETS_MPK:
+                    self.jouer_pad_effet_mpk(msg)
+                else:
+                    self.jouer_note_mpk(msg)
             except Exception as e:
-                print("MPK note :", e, flush=True)
+                print("MPK jeu :", e, flush=True)
+
+    def jouer_axe_mpk(self, nom, brut):
+        """Joystick MPK : en mode effets, le haut/bas règle l'intensité de l'effet
+        joué par le pad tenu ; sinon X = pitch bend, Y = molette de la piste.
+
+        Le CC 1 du joystick est le même que celui du potentiomètre K1 : il n'est
+        plus envoyé à l'EQ de la piste 1. En attendant la nouvelle IPA (commande
+        mpkax), l'ancienne application ignore ces deux commandes.
+        """
+        self.verifier_cible_mpk()
+        if self.mpk_mode_fx and self.mpk_effet_actif is not None:
+            if nom == "pb":
+                return                         # mode effets : le gauche/droite ne sert pas
+            if self.ipad_du_slot(self.ipad_sel) is not None:
+                v = max(0.0, min(1.0, int(brut) / 127.0))
+                self.nrpn_piste(self.ipad_sel, "pfxx:%d" % self.mpk_effet_actif, v)
+            return
+        if self.mpk_axe_cible is not None and self.mpk_axe_cible != self.ipad_sel:
+            self.nrpn_piste(self.mpk_axe_cible, "mpkax:pb", 0.5)
+            self.nrpn_piste(self.mpk_axe_cible, "mpkax:mw", 0.0)
+        self.mpk_axe_cible = self.ipad_sel
+        if self.ipad_du_slot(self.ipad_sel) is None:
+            return
+        if nom == "pb":
+            v = (int(brut) + 8192) / 16383.0
+        else:
+            v = int(brut) / 127.0
+        v = max(0.0, min(1.0, v))
+        self.nrpn_piste(self.ipad_sel, "mpkax:" + nom, v)
+
+    def verifier_cible_mpk(self):
+        """Si le sélecteur CLAVIER MPK A/B/C/D change, relâcher les pads tenus
+        (pistes et effets) sur l'ancien iPad et repartir sur le nouveau."""
+        if self.mpk_pad_slot is not None and self.mpk_pad_slot != self.ipad_sel:
+            for track, slot in list(self.mpk_pads_tenus.values()):
+                self.nrpn_piste(slot, "trig:%d" % track, 0.0)
+            self.mpk_pads_tenus.clear()
+            self.mpk_pad_slot = None
+        if self.mpk_effet_slot is not None and self.mpk_effet_slot != self.ipad_sel:
+            for k, slot in list(self.mpk_effets_tenus.values()):
+                self.nrpn_piste(slot, "pfx:%d" % k, 0.0)
+            self.mpk_effets_tenus.clear()
+            self.mpk_effets_ordre.clear()
+            self.mpk_effet_slot = None
+            self.mpk_effet_actif = None
+            self.mpk_mode_fx = False
+
+    def jouer_pad_mpk(self, msg):
+        """Pads MPK (canal 10) : Banque A, notes 44–51 -> pistes 1–8, note de base.
+        Le pad déclenche le son de sa piste sur l'iPad choisi (CLAVIER MPK A/B/C/D)."""
+        self.verifier_cible_mpk()
+        if msg.type == "note_on" and getattr(msg, "velocity", 0) > 0:
+            self.mpk_mode_fx = False
+        note = int(msg.note)
+        track = self.PADS_PISTES_MPK.get(note)
+        if track is None:
+            return
+        ch = int(getattr(msg, "channel", 0))
+        cle = (ch, note)
+        if msg.type == "note_on" and getattr(msg, "velocity", 0) > 0:
+            if self.ipad_du_slot(self.ipad_sel) is None:
+                return
+            if cle in self.mpk_pads_tenus:
+                old_track, old_slot = self.mpk_pads_tenus.pop(cle)
+                self.nrpn_piste(old_slot, "trig:%d" % old_track, 0.0)
+            slot = self.ipad_sel
+            self.nrpn_piste(slot, "trig:%d" % track, max(0.01, min(1.0, msg.velocity / 127.0)))
+            self.mpk_pads_tenus[cle] = (track, slot)
+            self.mpk_pad_slot = slot
+        else:
+            entree = self.mpk_pads_tenus.pop(cle, None)
+            if entree is None:
+                return
+            track, slot = entree
+            self.nrpn_piste(slot, "trig:%d" % track, 0.0)
+
+    def jouer_pad_effet_mpk(self, msg):
+        """Pads MPK du Programme 2 (canal 11) : Banque A -> STRAWBERRY 0–7,
+        Banque B -> VANILLA 8–15. Le joystick haut/bas règle l'intensité."""
+        self.verifier_cible_mpk()
+        note = int(msg.note)
+        k = self.EFFETS_PADS_MPK.get(note)
+        if k is None:
+            return
+        ch = int(getattr(msg, "channel", 0))
+        cle = (ch, note)
+        if msg.type == "note_on" and getattr(msg, "velocity", 0) > 0:
+            if self.ipad_du_slot(self.ipad_sel) is None:
+                return
+            if not self.mpk_mode_fx:
+                self.nrpn_piste(self.ipad_sel, "mpkax:pb", 0.5)
+                self.nrpn_piste(self.ipad_sel, "mpkax:mw", 0.0)
+            if cle in self.mpk_effets_tenus:
+                old_k, old_slot = self.mpk_effets_tenus.pop(cle)
+                self.nrpn_piste(old_slot, "pfx:%d" % old_k, 0.0)
+                self.mpk_effets_ordre = [x for x in self.mpk_effets_ordre if x != (old_k, old_slot)]
+            slot = self.ipad_sel
+            self.nrpn_piste(slot, "pfx:%d" % k, 1.0)
+            self.mpk_effets_tenus[cle] = (k, slot)
+            self.mpk_effets_ordre.append((k, slot))
+            self.mpk_effet_actif = k
+            self.mpk_effet_slot = slot
+            self.mpk_mode_fx = True
+        else:
+            entree = self.mpk_effets_tenus.pop(cle, None)
+            if entree is None:
+                return
+            k, slot = entree
+            self.nrpn_piste(slot, "pfx:%d" % k, 0.0)
+            self.mpk_effets_ordre = [x for x in self.mpk_effets_ordre if x != (k, slot)]
+            if self.mpk_effets_ordre:
+                self.mpk_effet_actif, self.mpk_effet_slot = self.mpk_effets_ordre[-1]
+            else:
+                self.mpk_effet_actif = k
+                self.mpk_effet_slot = slot
 
     def jouer_note_mpk(self, msg):
-        # Les pads et le clavier peuvent émettre les mêmes numéros de note. On ne
-        # réserve les notes des pads que sur le canal des pads (10 par défaut), pour
-        # que les touches noires du clavier (canal 1) jouent normalement.
-        if (msg.type in ("note_on", "note_off")
-                and getattr(msg, "channel", -1) == self.CANAL_PADS_MPK
-                and msg.note in BASE.MPK_PADS_BANQUE_A + BASE.MPK_PADS_BANQUE_B):
-            return
+        self.verifier_cible_mpk()
+        if (msg.type == "note_on" and getattr(msg, "velocity", 0) > 0
+                and not self.mpk_effets_tenus):
+            self.mpk_mode_fx = False
         return super().jouer_note_mpk(msg)
+
+    def relacher_mpk(self):
+        """Le MPK a disparu : relâcher pistes et effets tenus, ne pas laisser
+        de note ou d'effet bloqué."""
+        for track, slot in list(self.mpk_pads_tenus.values()):
+            self.nrpn_piste(slot, "trig:%d" % track, 0.0)
+        self.mpk_pads_tenus.clear()
+        self.mpk_pad_slot = None
+        for k, slot in list(self.mpk_effets_tenus.values()):
+            self.nrpn_piste(slot, "pfx:%d" % k, 0.0)
+        self.mpk_effets_tenus.clear()
+        self.mpk_effets_ordre.clear()
+        self.mpk_effet_slot = None
+        self.mpk_effet_actif = None
+        self.mpk_mode_fx = False
+        if self.mpk_axe_cible is not None:
+            self.nrpn_piste(self.mpk_axe_cible, "mpkax:pb", 0.5)
+            self.nrpn_piste(self.mpk_axe_cible, "mpkax:mw", 0.0)
+            self.mpk_axe_cible = None
+
+    def lire_mpk(self):
+        """Surveille la présence du MPK pour se reconnecter seul après un débranchement."""
+        maintenant = time.monotonic()
+        if maintenant - self._mpk_verif > 2.0:
+            self._mpk_verif = maintenant
+            try:
+                import mido
+                present = any(n.startswith("MPK Mini Mk II:") for n in mido.get_input_names())
+                if not present and self.mpk is not None:
+                    self.relacher_mpk()
+                    try:
+                        self.mpk.close()
+                    except Exception:
+                        pass
+                    self.mpk = None
+                    self.mpk_essai = 0.0
+                    print("MPK débranché", flush=True)
+            except Exception:
+                pass
+        return super().lire_mpk()
 
     def ouvrir_sorties_pistes(self):
         if self.sorties_pistes:

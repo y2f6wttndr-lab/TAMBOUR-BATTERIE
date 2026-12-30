@@ -15,8 +15,9 @@
  * Diagnostic : window.TambourMIDI.log (tableau de messages)
  *
  * Limites connues (dues au module natif) :
- *  - les messages de toutes les entrées ouvertes arrivent mélangés
- *    (le module ne dit pas de quelle entrée vient un message) ;
+ *  - le module natif TAMBOUR (plugins/capacitor-midi-device, fork local) donne
+ *    désormais l'entrée d'origine de chaque message ; plusieurs entrées restent
+ *    ouvertes en même temps (Pi + SMC-Mixer + autres) ;
  *  - le module ne liste que les entrées : les sorties sont supposées
  *    dans le même ordre (cas du SMC-Mixer, qui a une entrée et une sortie) ;
  *  - le SysEx complet est transmis (nécessaire au profil Mackie étendu du nouveau pupitre Pi).
@@ -179,7 +180,7 @@
       var bytes = Array.prototype.slice.call(data, 0);
       var doSend = function () {
         if (port.state !== 'connected') return;
-        plugin.sendMIDIMessage({ data: bytes, deviceNumber: port.index })
+        plugin.sendMIDIMessage({ data: bytes, deviceNumber: port.index, deviceName: port.name })
           .catch(function (e) { note('Erreur envoi ' + port.name + ' : ' + (e && e.message)); });
       };
       var delay = timestamp ? timestamp - performance.now() : 0;
@@ -203,9 +204,8 @@
   var openChain = Promise.resolve();
   var pendingFlush = null;
 
-  // Les sources virtuelles (session réseau…) sont ouvertes en premier :
-  // si le module n'écoute qu'une entrée à la fois, c'est l'appareil réel
-  // (ex. SMC-Mixer) qui est ouvert en dernier et reste actif.
+  // Ordre d'ouverture déterministe (virtuelles d'abord). Le module natif TAMBOUR
+  // garde désormais TOUTES les sources connectées simultanément.
   function isVirtual(name) { return /network|réseau|session|virtual|iac/i.test(name) ? 1 : 0; }
   function sortOpened() {
     opened.sort(function (a, b) { return isVirtual(b.name) - isVirtual(a.name); });
@@ -246,6 +246,7 @@
   // Après un branchement/débranchement, les numéros changent : on rouvre tout.
   function reopenAll() {
     opened.forEach(function (p) { p._nativeOpen = false; });
+    paquets.clear();
     if (opened.length) openInput(opened[0]);
   }
 
@@ -329,13 +330,24 @@
   // découpage, midi.js ne lisait que le premier octet (F8) et perdait le
   // START/STOP qui suivait. On refait donc le travail d'un parseur MIDI.
   var paquet = { enCours: null, attendus: 0, dernier: 0, sysex: false, sysexData: [] };
+  var paquetSansSource = paquet;
+  var paquets = new Map();       // un analyseur par entrée : Pi et SMC ne se mélangent plus
 
   function viderMessage() { paquet.enCours = null; paquet.attendus = 0; }
 
-  function emettreMessage(bytes) {
+  var sourceMessage = null;
+  function emettreMessage(bytes, deviceNumber) {
     var target = null;
-    for (var i = opened.length - 1; i >= 0; i--) {
-      if (opened[i].state === 'connected' && opened[i]._hasMidiListener()) { target = opened[i]; break; }
+    var d = deviceNumber === undefined ? sourceMessage : deviceNumber;
+    if (typeof d === 'number' && d >= 0) {
+      for (var j = 0; j < opened.length; j++) {
+        if (opened[j].state === 'connected' && opened[j]._hasMidiListener() && opened[j].index === d) { target = opened[j]; break; }
+      }
+      if (!target) return;       // source identifiée mais non écoutée : ne pas attribuer à un autre appareil
+    } else {
+      for (var i = opened.length - 1; i >= 0; i--) {
+        if (opened[i].state === 'connected' && opened[i]._hasMidiListener()) { target = opened[i]; break; }
+      }
     }
     if (!target) return;
     target.dispatchEvent({ type: 'midimessage', data: bytes, timeStamp: performance.now(), receivedTime: performance.now() });
@@ -396,7 +408,17 @@
     var bytes = toBytes(m);
     if (!bytes) return;
     T.received = (T.received || 0) + 1;
+    var dev = typeof m.device === 'number' ? m.device : null;
+    sourceMessage = dev;
+    if (dev !== null) {
+      var etat = paquets.get(dev);
+      if (!etat) { etat = { enCours: null, attendus: 0, dernier: 0, sysex: false, sysexData: [] }; paquets.set(dev, etat); }
+      paquet = etat;
+    } else {
+      paquet = paquetSansSource;
+    }
     decoderOctets(bytes);
+    sourceMessage = null;
   }
 
   /* ---------- Démarrage ---------- */

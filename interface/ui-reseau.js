@@ -44,7 +44,7 @@ const NET = (() => {
     const L = (typeof MIDI !== 'undefined' && MIDI.outs) || [];
     return target ? L.filter((o) => o.key === target || o.name === target) : L.filter((o) => !/smc/i.test(o.name));
   }
-  function emit(msgs, list) { const L = list || outs(); for (const o of L) for (const m of msgs) { try { o.port.send(m); } catch (e) { /* sortie fermée */ } } return L.length; }
+  function emit(msgs, list) { const L = list || outs(); for (const o of L) for (const m of msgs) { try { o.port.send(m); if (typeof MIDI !== 'undefined' && MIDI.noterEnvoi) MIDI.noterEnvoi(o.phys); } catch (e) { /* sortie fermée */ } } return L.length; }
 
   // ---- table étendue : numéro par nom, annoncé avant usage ----
   const X = { num: new Map(), dit: new Map(), next: 1 };

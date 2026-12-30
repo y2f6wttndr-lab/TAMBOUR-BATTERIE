@@ -17,8 +17,10 @@ les fichiers de l'ancien pupitre si les nouveaux n'existent pas encore.
 import hashlib
 import importlib.util
 import os
+import queue
 import shutil
 import sys
+import threading
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 if ICI not in sys.path:
@@ -41,6 +43,11 @@ def _charger_original():
 
 BASE = _charger_original()
 
+# Les touches noires du clavier portent les mêmes numéros que les pads (par ex. 37, 39,
+# 44, 46...) : le filtre par note de l'ancien pupitre les coupait aussi. On le neutralise
+# ici et on réserve ces numéros uniquement sur le canal des pads (voir jouer_note_mpk).
+BASE.MPK_PADS_RESERVES = ()
+
 # Chemins d'état propres au nouveau pupitre (l'ancien reste sur ses fichiers).
 _anciens = (BASE.ETAT_PATH, BASE.MIX_PATH, BASE.LAYOUT_PATH)
 _dossier = os.environ.get("TAMBOUR_MACKIE_STATE", "/home/azerty")
@@ -62,6 +69,7 @@ class SortieMackie(BASE.SortieMIDI):
         self.port = None          # aucun port global : chaque commande part vers les sorties P1..P4
         self.sorties = []
         self.route_ok = False
+        self.verrou = threading.Lock()   # le fil MPK et la boucle d'affichage partagent les sorties
         try:
             import mido
             self.mido = mido
@@ -75,7 +83,8 @@ class SortieMackie(BASE.SortieMIDI):
     def _emettre(self, port, nom, valeur01):
         if self.mido is None:
             return False
-        port.send(self.mido.Message("sysex", data=list(encoder(nom, valeur01))))
+        with self.verrou:
+            port.send(self.mido.Message("sysex", data=list(encoder(nom, valeur01))))
         return True
 
     def nrpn(self, nom, valeur01):
@@ -97,6 +106,43 @@ class SortieMackie(BASE.SortieMIDI):
 
 class PupitreMackie(BASE.Pupitre):
     """Même Pupitre (interface et logique locale intactes), sortie Mackie étendue."""
+
+    CANAL_PADS_MPK = 9   # canal MIDI 10, réglage usine des pads du MPK Mini Mk II
+
+    def __init__(self):
+        # Les notes du MPK sont jouées tout de suite par un fil dédié : la boucle
+        # d'affichage peut s'arrêter ~0,3 s pour relancer aconnect, ce qui regroupait
+        # les notes et les faisait paraître quantisées.
+        self.file_mpk_notes = queue.Queue()
+        super().__init__()
+        self._fil_mpk = threading.Thread(target=self._boucle_mpk_notes, name="mpk-notes", daemon=True)
+        self._fil_mpk.start()
+
+    def _callback_mpk(self, msg):
+        # Notes : fil dédié (latence de la boucle d'affichage supprimée).
+        # Molettes : file habituelle, traitées par la boucle qui met l'écran à jour.
+        if msg.type in ("note_on", "note_off"):
+            self.file_mpk_notes.put(msg)
+        else:
+            self.file_mpk.put(msg)
+
+    def _boucle_mpk_notes(self):
+        while True:
+            msg = self.file_mpk_notes.get()
+            try:
+                self.jouer_note_mpk(msg)
+            except Exception as e:
+                print("MPK note :", e, flush=True)
+
+    def jouer_note_mpk(self, msg):
+        # Les pads et le clavier peuvent émettre les mêmes numéros de note. On ne
+        # réserve les notes des pads que sur le canal des pads (10 par défaut), pour
+        # que les touches noires du clavier (canal 1) jouent normalement.
+        if (msg.type in ("note_on", "note_off")
+                and getattr(msg, "channel", -1) == self.CANAL_PADS_MPK
+                and msg.note in BASE.MPK_PADS_BANQUE_A + BASE.MPK_PADS_BANQUE_B):
+            return
+        return super().jouer_note_mpk(msg)
 
     def ouvrir_sorties_pistes(self):
         if self.sorties_pistes:
@@ -176,7 +222,8 @@ class PupitreMackie(BASE.Pupitre):
         if i < 0 or i >= len(self.sorties_pistes) or self.ipad_du_slot(i) is None:
             return False
         try:
-            self.sorties_pistes[i].send(self.midi.mido.Message("sysex", data=list(encoder(nom, valeur01))))
+            with self.midi.verrou:
+                self.sorties_pistes[i].send(self.midi.mido.Message("sysex", data=list(encoder(nom, valeur01))))
             return True
         except Exception as e:
             print("Envoi Mackie %s vers iPad %s : %s" % (nom, "ABCD"[i], e), flush=True)

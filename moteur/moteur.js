@@ -1495,17 +1495,32 @@ const AMB=[
  {id:'organique',n:'Ambiance organique',bpm:95,shuf:.12,char:'acoustique',drums:['tom','foley','rim','snap'],fm:'drone',tex:{type:'animal',style:'oiseau',preset:'DOVE'},pad:'evolutive',arp:{mode:4,rate:3,oct:2},g:'ATMOSPHÈRE'},
  {id:'cinematique',n:'Cinématique sombre',bpm:70,shuf:0,char:'rond',drums:['kick','foley','tom','metal'],fm:'cloche',tex:{type:'voix',style:'choeur',preset:'WORD CHOIR'},pad:'drone',arp:{mode:5,rate:1,oct:3},g:'ATMOSPHÈRE'},
  {id:'retro8bit',n:'Rétro 8-bit',bpm:130,shuf:0,char:'sec',drums:['kick','metal','snare','hat'],fm:'orgue',tex:{type:'animal',style:'insecte',preset:'CRICKET'},pad:'cristal',arp:{mode:0,rate:5,oct:2},g:'ATMOSPHÈRE'}];
-// id d'une ambiance, ou '' / 'hasard' pour en tirer une ; renvoie l'id appliqué
-function ambiance(id){const A=AMB.find(x=>x.id===id)||(!id||id==='hasard'?pick(AMB):null);if(!A)return null;
- setBpm(A.bpm);S.pat.shuf=A.shuf;
+// applique les sons d'une ambiance ; avecT5 = la piste 5 change aussi de son (motif 8 pistes avec changement des sons).
+// Le tempo et le shuffle ne sont PAS touchés ici : c'est l'appelant qui les règle pour l'ambiance complète.
+function ambianceSons(A,avecT5){
  A.drums.forEach((st,i)=>{if(S.kit.v[i].type!=='drum')setType(i,'drum');randStyleControle(i,st,A.char);});
  if(S.kit.v[5].type!=='fm')setType(5,'fm');randStyleControle(5,A.fm);
  const tt=A.tex.type;if(S.kit.v[6].type!==tt)setType(6,tt);
- const ok=tt==='animal'?presetAnimal(6,A.tex.preset):presetVoix(6,A.tex.preset);if(!ok)randStyleControle(6,A.tex.style);
+ if(avecT5){randStyleControle(6,A.tex.style);}   // variante 8 sons : la texture change aussi, dans son style
+ else{const ok=tt==='animal'?presetAnimal(6,A.tex.preset):presetVoix(6,A.tex.preset);if(!ok)randStyleControle(6,A.tex.style);}
  if(S.kit.v[7].type!=='nappe')setType(7,'nappe');randStyleControle(7,A.pad);
+ if(avecT5)randStyleControle(4,'','',1.35);
  Object.assign(arpCfg(5),A.arp);
  S.kit.amb=A.id;   // [MOTIF DU STYLE] le genre de l'ambiance : c'est lui que reprend le motif du style
  applyParams();emit({type:'ambiance',id:A.id});emit({type:'arp',v:5});return A.id;}
+// id d'une ambiance, ou '' / 'hasard' pour en tirer une ; renvoie l'id appliqué.
+// L'ambiance complète règle le tempo, le shuffle ET les sons (la piste 5 garde son son, comme avant).
+function ambiance(id){const A=AMB.find(x=>x.id===id)||(!id||id==='hasard'?pick(AMB):null);if(!A)return null;
+ setBpm(A.bpm);S.pat.shuf=A.shuf;
+ return ambianceSons(A,false);}
+// [MOTIF 8 PISTES AVEC SONS] variante : change les sons des 8 pistes (T5 comprise) sans toucher au tempo ni au shuffle.
+function ambianceSons8(id){const A=AMB.find(x=>x.id===id)||(!id||id==='hasard'?pick(AMB):null);if(!A)return null;
+ return ambianceSons(A,true);}
+// [MOTIF 8 PISTES AVEC SONS] ambiance complète de ce style (tempo + shuffle + sons des 8 pistes, T5 comprise),
+// sans écrire le motif : ambientMotif s'en charge, dans le même genre.
+function ambiance8(id){const A=AMB.find(x=>x.id===id)||(!id||id==='hasard'?pick(AMB):null);if(!A)return null;
+ setBpm(A.bpm);S.pat.shuf=A.shuf;
+ return ambianceSons(A,true);}
 /* TAMBOUR·5 — moteur · Motif du style : les 8 pistes dans le genre de l'ambiance (four-on-the-floor, breakbeat, rolls trap…).
  * Morceau du moteur : assemblé avec les autres dans www/moteur/moteur.js par « node outils/assembler.js » (voir sources/moteur/LISEZMOI.md).
  */
@@ -2660,7 +2675,10 @@ return{get S(){return S},get ctx(){return ctx},get playing(){return playing},NAM
  arp:{MODES:ARP_MODES,RATES:ARP_RATES.map(r=>r.n),get:i=>clone(arpCfg(i)),set:(i,o)=>act(()=>arpSet(i,o)),held:i=>ARPS[i].held.slice(),running:i=>!!ARPS[i].run},
   // g : section de l'interface (MÉMOIRE › AMBIANCES) ; char : le caractère tiré par l'ambiance
   ambiance:{list:AMB.map(a=>({id:a.id,n:a.n,bpm:a.bpm,g:a.g,char:a.char})),apply:id=>act(()=>ambiance(id)),
-   genre:()=>AMB.some(a=>a.id===S.kit.amb)?S.kit.amb:'',motif:id=>act(()=>ambientMotif(id))},
+   genre:()=>AMB.some(a=>a.id===S.kit.amb)?S.kit.amb:'',motif:id=>act(()=>ambientMotif(id)),
+   // [MOTIF 8 PISTES AVEC SONS] sons seuls (sans tempo ni shuffle), ou ambiance complète du style + motif.
+   sons:id=>act(()=>ambianceSons8(id)),
+   motifSons:id=>act(()=>{const g=ambientMotif(id);ambiance8(g);return g;})},
   devst:DEVST,precharger,dj:{on:DJ_ON,setOn:setDjOn,fx:djFx,setBpm:djSetBpm,tap:djTap,nudge:djNudge,bend:djBend,FX:{get slot(){return PFX.slot},get on(){return PFX.on},get x(){return PFX.x},get hold(){return DJFX.hold},setHold:b=>{DJFX.hold=b?1:0;emit({type:'djfx'});},set:pfxSet,place:pfxPlace,kill:pfxKill},LAUNCH:LAUNCH_N,get launch(){return S.launch==null?2:S.launch},setLaunch:m=>{S.launch=clamp(m|0,0,5);save();emit({type:'dj'});},get hamster(){return DJ.ham},ham:djHam,get kbTrack(){return DJ.kbT},setKbTrack:i=>{DJ.kbT=clamp(i|0,0,7);},LOOPS:DJ_LOOPS,ROLLS:DJ_ROLLS,BPS:DJ_BPS,deck:k=>DJ.d[k],info:djInfo,load:djLoad,play:djPlay,cue:djCue,seek:djSeek,src:djSrc,pitch:djPitch,sync:djSync,follow:djFollow,
   pad:djPad,padMode:djPadMode,cueClear:djCueClear,loopOff:djLoopOff,vol:(k,v)=>{DJ.d[k].vl=clamp(v);djXf();},fxDrag:djFxDrag,scratch:djScratch,stretch:djStretch,
   // [GRILLE] quantisation, marqueur de début, temps fort, interprétation ½/×2 : la grille de chaque platine, éditable

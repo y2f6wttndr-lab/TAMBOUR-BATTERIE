@@ -45,3 +45,145 @@ const DOSSIER = (() => {
   }
   return { exportAll, importAll, get available() { return !!FS(); } };
 })();
+
+/* DOSSIER_MEMOIRE — dossier choisi par l'utilisateur, HORS du dossier TAMBOUR de l'app (iCloud Drive, Sur mon iPad…).
+ * Le choix est un signet de sécurité rangé dans le trousseau par le module natif TambourNatif : il est retrouvé
+ * au prochain lancement et, dans la mesure où iPadOS le conserve, après une réinstallation.
+ * L'export crée un sous-dossier au nom du projet et n'écrit que la sélection demandée :
+ *   PROJET          projet.json
+ *   BIBLIOTHÈQUES   SONGS/ KITS/ PATTERNS/ SONS/ ROLES/ CONTROLEURS/ SKINS/   (un .json par élément)
+ *   BOUCLES         BOUCLES/*.wav
+ *   manifeste.json  la liste de ce qui a été écrit, le nom du projet et la date.
+ * Aucun fichier du dossier choisi n'est supprimé : les fichiers de même chemin sont remplacés, les autres restent.
+ */
+const DOSSIER_MEMOIRE = (() => {
+  'use strict';
+  const NATIF = () => {
+    const P = window.Capacitor && window.Capacitor.Plugins;
+    return (P && P.TambourNatif) || window.TAMBOUR_DOSSIER_ESSAI || null;
+  };
+  const DIR = { song: 'SONGS', kit: 'KITS', pattern: 'PATTERNS' };
+  const DOC = { sons: 'SONS', roles: 'ROLES', interfaces: 'ROLES', controleurs: 'CONTROLEURS', skins: 'SKINS' };
+  const safe = (n) => String(n == null ? '' : n).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 60).replace(/[.\s]+$/g, '');
+  const nomProjet = (n) => safe(String(n == null ? '' : n).trim().toUpperCase()) || 'PROJET';
+  function b64(buf) {
+    const u = new Uint8Array(buf); let s = '';
+    for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+  async function base64Wav(wav) {
+    if (!wav) return null;
+    let ab = null;
+    if (Object.prototype.toString.call(wav) === '[object ArrayBuffer]') ab = wav;
+    else if (ArrayBuffer.isView(wav)) ab = wav.buffer.slice(wav.byteOffset, wav.byteOffset + wav.byteLength);
+    else if (typeof Blob !== 'undefined' && wav instanceof Blob) ab = await wav.arrayBuffer();
+    else if (wav.buffer && Object.prototype.toString.call(wav.buffer) === '[object ArrayBuffer]') ab = wav.buffer;
+    return ab ? b64(ab) : null;
+  }
+  function cheminUnique(utilises, dossier, base, ext) {
+    let nom = base, i = 1;
+    const cle = (n) => (dossier + '/' + n + ext).toLowerCase();
+    while (utilises.has(cle(nom))) { i++; nom = base + ' ' + i; }
+    utilises.add(cle(nom));
+    return dossier + '/' + nom + ext;
+  }
+  const disponible = () => {
+    const P = NATIF();
+    return !!(P && typeof P.dossierChoisir === 'function' && typeof P.dossierEtat === 'function' && typeof P.dossierEcrire === 'function');
+  };
+  async function etat() {
+    const P = NATIF(); if (!P || typeof P.dossierEtat !== 'function') return { ok: false, choisi: false, motif: 'DOSSIER MÉMOIRE INDISPONIBLE' };
+    return P.dossierEtat();
+  }
+  async function choisir() {
+    const P = NATIF(); if (!P || typeof P.dossierChoisir !== 'function') throw new Error('DOSSIER MÉMOIRE INDISPONIBLE DANS CETTE VERSION');
+    return P.dossierChoisir();
+  }
+  async function oublier() {
+    const P = NATIF(); if (!P || typeof P.dossierOublier !== 'function') throw new Error('DOSSIER MÉMOIRE INDISPONIBLE DANS CETTE VERSION');
+    return P.dossierOublier();
+  }
+  async function ecrire(chemin, data, base64) {
+    const P = NATIF(); if (!P || typeof P.dossierEcrire !== 'function') throw new Error('DOSSIER MÉMOIRE INDISPONIBLE DANS CETTE VERSION');
+    return P.dossierEcrire({ chemin, data: String(data), base64: !!base64 });
+  }
+  async function lire(chemin, base64) {
+    const P = NATIF(); if (!P || typeof P.dossierLire !== 'function') throw new Error('DOSSIER MÉMOIRE INDISPONIBLE DANS CETTE VERSION');
+    return P.dossierLire({ chemin, base64: !!base64 });
+  }
+  // Prépare la liste des fichiers sans rien écrire : utilisé par l'export et par les tests.
+  async function preparer(nom, selection) {
+    const N = nomProjet(nom), sel = selection || {};
+    const fichiers = [], utilises = new Set();
+    if (sel.projet) fichiers.push({ chemin: 'projet.json', data: await CTRL.projectJSON(), base64: false });
+    let lib = null;
+    if (sel.bibliotheques) {
+      lib = { items: [] };
+      try { lib = JSON.parse(await TB.lib.export()); } catch (e) { throw new Error('BIBLIOTHÈQUE ILLISIBLE : ' + (e && e.message ? e.message : e)); }
+      for (const it of (lib.items || [])) {
+        if (!it || !it.name || typeof it !== 'object') continue;
+        if (it.kind === 'doc' && it.name === 'sons') continue;   // la bibliothèque des SONS est écrite ci-dessous, dans son format d'import
+        const d = it.kind === 'doc' ? DOC[it.name] : DIR[it.kind];
+        if (!d) continue;
+        const base = safe(it.name) || 'SANS-NOM';
+        const chemin = cheminUnique(utilises, d, base, '.json');
+        fichiers.push({ chemin, data: JSON.stringify({ format: 'tambour5-lib', version: 1, items: [it] }), base64: false });
+      }
+      // La bibliothèque des SONS est un document à part (ui-memoire.js) : fichier lisible par MÉMOIRE › SONS › IMPORTER.
+      if (typeof MEM !== 'undefined' && MEM.lib) {
+        try {
+          fichiers.push({
+            chemin: cheminUnique(utilises, 'SONS', 'bibliotheque-sons', '.json'),
+            data: JSON.stringify({ format: 'tambour5-sons', version: 1, date: Date.now(), sons: MEM.lib() }), base64: false
+          });
+        } catch (e) { /* bibliothèque des sons indisponible : le reste est exporté */ }
+      }
+      fichiers.push({ chemin: cheminUnique(utilises, 'BIBLIOTHEQUE', 'bibliotheque', '.json'), data: JSON.stringify(lib), base64: false });
+    }
+    if (sel.motifs) {
+      for (let i = 0; i < 8; i++) {
+        try {
+          fichiers.push({
+            chemin: cheminUnique(utilises, 'MOTIFS', 'motifs-t' + (i + 1), '.json'),
+            data: JSON.stringify({ format: 'tambour5-motifs', version: 1, piste: i + 1, nom: TB.NAMES[i], date: Date.now(), slots: TB.motif.dump(i) }),
+            base64: false
+          });
+        } catch (e) { /* une piste sans motif n'empêche pas les autres */ }
+      }
+    }
+    if (sel.boucles) {
+      let L = [];
+      try { L = await TB.boucles.list(); } catch (e) { L = []; }
+      for (const b of L) {
+        try {
+          const r = await TB.boucles.get(b.id);
+          const wav = r && (r.wav || r.data);
+          const data = await base64Wav(wav);
+          if (!data) continue;
+          const base = safe(b.name) || 'BOUCLE';
+          fichiers.push({ chemin: cheminUnique(utilises, 'BOUCLES', base, '.wav'), data, base64: true });
+        } catch (e) { /* une boucle illisible n'empêche pas les autres */ }
+      }
+    }
+    if (fichiers.length) {
+      fichiers.push({
+        chemin: 'manifeste.json',
+        data: JSON.stringify({
+          format: 'tambour5-dossier', version: 1, application: 'TAMBOUR BATTERIE', nom: N, date: new Date().toISOString(),
+          selection: { projet: !!sel.projet, bibliotheques: !!sel.bibliotheques, motifs: !!sel.motifs, boucles: !!sel.boucles },
+          fichiers: fichiers.map((f) => f.chemin)
+        }, null, 1),
+        base64: false
+      });
+    }
+    return { nom: N, fichiers };
+  }
+  async function exporter(nom, selection) {
+    if (!disponible()) throw new Error('DANS L’APP IPAD, CHOISISSEZ D’ABORD UN DOSSIER (ICLOUD DRIVE OU SUR MON IPAD)');
+    const { nom: N, fichiers } = await preparer(nom, selection);
+    if (!fichiers.length) return { ok: false, motif: 'RIEN À EXPORTER', n: 0, dossier: N };
+    for (const f of fichiers) await ecrire(N + '/' + f.chemin, f.data, f.base64);
+    return { ok: true, dossier: N, n: fichiers.length, fichiers: fichiers.map((f) => f.chemin) };
+  }
+  return { disponible, etat, choisir, oublier, ecrire, lire, preparer, exporter, safe, nomProjet };
+})();

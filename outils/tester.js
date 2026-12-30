@@ -42,6 +42,7 @@ const suites = [
   ['mapping SMC', ['outils/tester-smc-mapping.js']],
   ['petits écrans (molette + tactile)', ['outils/tester-petits-ecrans.js']],
   ['mémoire', ['outils/tester-memoire.js']],
+  ['mémoire · dossier externe (choix mémorisé, tout sauvegarder)', ['outils/tester-dossier-memoire.js']],
   ['rôles RYTHME / SYNTHÉ (bundle)', ['outils/tester-roles.js']],
   ['aléatoire', ['outils/tester-aleatoire.js']],
   ['modes intelligents', ['outils/tester-smart.js']],

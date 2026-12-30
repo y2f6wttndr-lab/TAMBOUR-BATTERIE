@@ -26,14 +26,29 @@ const AMB=[
  {id:'organique',n:'Ambiance organique',bpm:95,shuf:.12,char:'acoustique',drums:['tom','foley','rim','snap'],fm:'drone',tex:{type:'animal',style:'oiseau',preset:'DOVE'},pad:'evolutive',arp:{mode:4,rate:3,oct:2},g:'ATMOSPHÈRE'},
  {id:'cinematique',n:'Cinématique sombre',bpm:70,shuf:0,char:'rond',drums:['kick','foley','tom','metal'],fm:'cloche',tex:{type:'voix',style:'choeur',preset:'WORD CHOIR'},pad:'drone',arp:{mode:5,rate:1,oct:3},g:'ATMOSPHÈRE'},
  {id:'retro8bit',n:'Rétro 8-bit',bpm:130,shuf:0,char:'sec',drums:['kick','metal','snare','hat'],fm:'orgue',tex:{type:'animal',style:'insecte',preset:'CRICKET'},pad:'cristal',arp:{mode:0,rate:5,oct:2},g:'ATMOSPHÈRE'}];
-// id d'une ambiance, ou '' / 'hasard' pour en tirer une ; renvoie l'id appliqué
-function ambiance(id){const A=AMB.find(x=>x.id===id)||(!id||id==='hasard'?pick(AMB):null);if(!A)return null;
- setBpm(A.bpm);S.pat.shuf=A.shuf;
+// applique les sons d'une ambiance ; avecT5 = la piste 5 change aussi de son (motif 8 pistes avec changement des sons).
+// Le tempo et le shuffle ne sont PAS touchés ici : c'est l'appelant qui les règle pour l'ambiance complète.
+function ambianceSons(A,avecT5){
  A.drums.forEach((st,i)=>{if(S.kit.v[i].type!=='drum')setType(i,'drum');randStyleControle(i,st,A.char);});
  if(S.kit.v[5].type!=='fm')setType(5,'fm');randStyleControle(5,A.fm);
  const tt=A.tex.type;if(S.kit.v[6].type!==tt)setType(6,tt);
- const ok=tt==='animal'?presetAnimal(6,A.tex.preset):presetVoix(6,A.tex.preset);if(!ok)randStyleControle(6,A.tex.style);
+ if(avecT5){randStyleControle(6,A.tex.style);}   // variante 8 sons : la texture change aussi, dans son style
+ else{const ok=tt==='animal'?presetAnimal(6,A.tex.preset):presetVoix(6,A.tex.preset);if(!ok)randStyleControle(6,A.tex.style);}
  if(S.kit.v[7].type!=='nappe')setType(7,'nappe');randStyleControle(7,A.pad);
+ if(avecT5)randStyleControle(4,'','',1.35);
  Object.assign(arpCfg(5),A.arp);
  S.kit.amb=A.id;   // [MOTIF DU STYLE] le genre de l'ambiance : c'est lui que reprend le motif du style
  applyParams();emit({type:'ambiance',id:A.id});emit({type:'arp',v:5});return A.id;}
+// id d'une ambiance, ou '' / 'hasard' pour en tirer une ; renvoie l'id appliqué.
+// L'ambiance complète règle le tempo, le shuffle ET les sons (la piste 5 garde son son, comme avant).
+function ambiance(id){const A=AMB.find(x=>x.id===id)||(!id||id==='hasard'?pick(AMB):null);if(!A)return null;
+ setBpm(A.bpm);S.pat.shuf=A.shuf;
+ return ambianceSons(A,false);}
+// [MOTIF 8 PISTES AVEC SONS] variante : change les sons des 8 pistes (T5 comprise) sans toucher au tempo ni au shuffle.
+function ambianceSons8(id){const A=AMB.find(x=>x.id===id)||(!id||id==='hasard'?pick(AMB):null);if(!A)return null;
+ return ambianceSons(A,true);}
+// [MOTIF 8 PISTES AVEC SONS] ambiance complète de ce style (tempo + shuffle + sons des 8 pistes, T5 comprise),
+// sans écrire le motif : ambientMotif s'en charge, dans le même genre.
+function ambiance8(id){const A=AMB.find(x=>x.id===id)||(!id||id==='hasard'?pick(AMB):null);if(!A)return null;
+ setBpm(A.bpm);S.pat.shuf=A.shuf;
+ return ambianceSons(A,true);}

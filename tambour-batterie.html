@@ -2727,6 +2727,11 @@ html:not(.p4) .scr.pistes.pg-clav > .bottom { flex: 0 0 300px; height: 300px; }
 .pop.mem-pop .pop-s { color: rgba(242, 194, 122, .82); font: 700 12px var(--lbl); letter-spacing: .1em; }
 .pop.mem-pop .pop-v { color: #FFE7BE; font: 600 13.5px var(--lbl); }
 .pop.mem-pop .mem-n { color: rgba(242, 194, 122, .68); font: 500 12.5px/1.4 var(--lbl); }
+.pop.mem-pop .mem-ext {
+  margin: 10px 0 12px; padding: 10px 12px; border: 1px solid rgba(242, 194, 122, .3); border-radius: 6px;
+  background: rgba(242, 194, 122, .05);
+}
+.pop.mem-pop .mem-ext .pop-row { margin-top: 7px; }
 
 /* menus MÉMOIRE : onglets, boutons, champs, grilles */
 .pop.mem-pop .mem-head { align-items: center; gap: 8px 10px; padding-right: 56px; }
@@ -17709,17 +17714,32 @@ const AMB=[
  {id:'organique',n:'Ambiance organique',bpm:95,shuf:.12,char:'acoustique',drums:['tom','foley','rim','snap'],fm:'drone',tex:{type:'animal',style:'oiseau',preset:'DOVE'},pad:'evolutive',arp:{mode:4,rate:3,oct:2},g:'ATMOSPHÈRE'},
  {id:'cinematique',n:'Cinématique sombre',bpm:70,shuf:0,char:'rond',drums:['kick','foley','tom','metal'],fm:'cloche',tex:{type:'voix',style:'choeur',preset:'WORD CHOIR'},pad:'drone',arp:{mode:5,rate:1,oct:3},g:'ATMOSPHÈRE'},
  {id:'retro8bit',n:'Rétro 8-bit',bpm:130,shuf:0,char:'sec',drums:['kick','metal','snare','hat'],fm:'orgue',tex:{type:'animal',style:'insecte',preset:'CRICKET'},pad:'cristal',arp:{mode:0,rate:5,oct:2},g:'ATMOSPHÈRE'}];
-// id d'une ambiance, ou '' / 'hasard' pour en tirer une ; renvoie l'id appliqué
-function ambiance(id){const A=AMB.find(x=>x.id===id)||(!id||id==='hasard'?pick(AMB):null);if(!A)return null;
- setBpm(A.bpm);S.pat.shuf=A.shuf;
+// applique les sons d'une ambiance ; avecT5 = la piste 5 change aussi de son (motif 8 pistes avec changement des sons).
+// Le tempo et le shuffle ne sont PAS touchés ici : c'est l'appelant qui les règle pour l'ambiance complète.
+function ambianceSons(A,avecT5){
  A.drums.forEach((st,i)=>{if(S.kit.v[i].type!=='drum')setType(i,'drum');randStyleControle(i,st,A.char);});
  if(S.kit.v[5].type!=='fm')setType(5,'fm');randStyleControle(5,A.fm);
  const tt=A.tex.type;if(S.kit.v[6].type!==tt)setType(6,tt);
- const ok=tt==='animal'?presetAnimal(6,A.tex.preset):presetVoix(6,A.tex.preset);if(!ok)randStyleControle(6,A.tex.style);
+ if(avecT5){randStyleControle(6,A.tex.style);}   // variante 8 sons : la texture change aussi, dans son style
+ else{const ok=tt==='animal'?presetAnimal(6,A.tex.preset):presetVoix(6,A.tex.preset);if(!ok)randStyleControle(6,A.tex.style);}
  if(S.kit.v[7].type!=='nappe')setType(7,'nappe');randStyleControle(7,A.pad);
+ if(avecT5)randStyleControle(4,'','',1.35);
  Object.assign(arpCfg(5),A.arp);
  S.kit.amb=A.id;   // [MOTIF DU STYLE] le genre de l'ambiance : c'est lui que reprend le motif du style
  applyParams();emit({type:'ambiance',id:A.id});emit({type:'arp',v:5});return A.id;}
+// id d'une ambiance, ou '' / 'hasard' pour en tirer une ; renvoie l'id appliqué.
+// L'ambiance complète règle le tempo, le shuffle ET les sons (la piste 5 garde son son, comme avant).
+function ambiance(id){const A=AMB.find(x=>x.id===id)||(!id||id==='hasard'?pick(AMB):null);if(!A)return null;
+ setBpm(A.bpm);S.pat.shuf=A.shuf;
+ return ambianceSons(A,false);}
+// [MOTIF 8 PISTES AVEC SONS] variante : change les sons des 8 pistes (T5 comprise) sans toucher au tempo ni au shuffle.
+function ambianceSons8(id){const A=AMB.find(x=>x.id===id)||(!id||id==='hasard'?pick(AMB):null);if(!A)return null;
+ return ambianceSons(A,true);}
+// [MOTIF 8 PISTES AVEC SONS] ambiance complète de ce style (tempo + shuffle + sons des 8 pistes, T5 comprise),
+// sans écrire le motif : ambientMotif s'en charge, dans le même genre.
+function ambiance8(id){const A=AMB.find(x=>x.id===id)||(!id||id==='hasard'?pick(AMB):null);if(!A)return null;
+ setBpm(A.bpm);S.pat.shuf=A.shuf;
+ return ambianceSons(A,true);}
 /* TAMBOUR·5 — moteur · Motif du style : les 8 pistes dans le genre de l'ambiance (four-on-the-floor, breakbeat, rolls trap…).
  * Morceau du moteur : assemblé avec les autres dans www/moteur/moteur.js par « node outils/assembler.js » (voir sources/moteur/LISEZMOI.md).
  */
@@ -18874,7 +18894,10 @@ return{get S(){return S},get ctx(){return ctx},get playing(){return playing},NAM
  arp:{MODES:ARP_MODES,RATES:ARP_RATES.map(r=>r.n),get:i=>clone(arpCfg(i)),set:(i,o)=>act(()=>arpSet(i,o)),held:i=>ARPS[i].held.slice(),running:i=>!!ARPS[i].run},
   // g : section de l'interface (MÉMOIRE › AMBIANCES) ; char : le caractère tiré par l'ambiance
   ambiance:{list:AMB.map(a=>({id:a.id,n:a.n,bpm:a.bpm,g:a.g,char:a.char})),apply:id=>act(()=>ambiance(id)),
-   genre:()=>AMB.some(a=>a.id===S.kit.amb)?S.kit.amb:'',motif:id=>act(()=>ambientMotif(id))},
+   genre:()=>AMB.some(a=>a.id===S.kit.amb)?S.kit.amb:'',motif:id=>act(()=>ambientMotif(id)),
+   // [MOTIF 8 PISTES AVEC SONS] sons seuls (sans tempo ni shuffle), ou ambiance complète du style + motif.
+   sons:id=>act(()=>ambianceSons8(id)),
+   motifSons:id=>act(()=>{const g=ambientMotif(id);ambiance8(g);return g;})},
   devst:DEVST,precharger,dj:{on:DJ_ON,setOn:setDjOn,fx:djFx,setBpm:djSetBpm,tap:djTap,nudge:djNudge,bend:djBend,FX:{get slot(){return PFX.slot},get on(){return PFX.on},get x(){return PFX.x},get hold(){return DJFX.hold},setHold:b=>{DJFX.hold=b?1:0;emit({type:'djfx'});},set:pfxSet,place:pfxPlace,kill:pfxKill},LAUNCH:LAUNCH_N,get launch(){return S.launch==null?2:S.launch},setLaunch:m=>{S.launch=clamp(m|0,0,5);save();emit({type:'dj'});},get hamster(){return DJ.ham},ham:djHam,get kbTrack(){return DJ.kbT},setKbTrack:i=>{DJ.kbT=clamp(i|0,0,7);},LOOPS:DJ_LOOPS,ROLLS:DJ_ROLLS,BPS:DJ_BPS,deck:k=>DJ.d[k],info:djInfo,load:djLoad,play:djPlay,cue:djCue,seek:djSeek,src:djSrc,pitch:djPitch,sync:djSync,follow:djFollow,
   pad:djPad,padMode:djPadMode,cueClear:djCueClear,loopOff:djLoopOff,vol:(k,v)=>{DJ.d[k].vl=clamp(v);djXf();},fxDrag:djFxDrag,scratch:djScratch,stretch:djStretch,
   // [GRILLE] quantisation, marqueur de début, temps fort, interprétation ½/×2 : la grille de chaque platine, éditable
@@ -26053,6 +26076,17 @@ const MEM = (() => {
   const sansDJ = () => { try { return !!(typeof ROLE !== 'undefined' && ROLE.get(ROLE.cur()).sons); } catch (e) { return false; } };
   const LIBT = { kit: ['KIT', 'LES SONS DU KIT'], pattern: ['PATTERN', 'TOUT LE PATTERN EN COURS : SÉQUENCE, 8 SONS, COUCHES, PISTES ACTIVES, EFFETS, TEMPO, LANCEMENT'], song: ['SONG', 'LE PROJET ENTIER : 64 SÉQUENCES AVEC LEURS SONS, TEMPO, MIDI'] };
   let loopBars = 4, tab = 'sons', mode = 0, track = null, delMode = false, confirmK = -1, ambCur = '', kitPistes = 8, motifMode = 0, motifConfirmK = -1;
+  // [DOSSIER EXTERNE] ce que l'export de MÉMOIRE › PROJET emporte : projet, bibliothèques, motifs, boucles.
+  const SEL_EXPORT_KEY = 'tambour5.dossier.selection';
+  let expSel = { projet: true, bibliotheques: true, motifs: true, boucles: true }, expSelLu = false;
+  function selectionExport() {
+    if (!expSelLu) {
+      expSelLu = true;
+      try { const s = STORE.lireJson(SEL_EXPORT_KEY, null); if (s && typeof s === 'object') expSel = { projet: s.projet !== false, bibliotheques: s.bibliotheques !== false, motifs: s.motifs !== false, boucles: s.boucles !== false }; } catch (e) { /* choix par défaut : tout */ }
+    }
+    return expSel;
+  }
+  function enregistrerSelection() { try { STORE.ecrireJson(SEL_EXPORT_KEY, expSel); } catch (e) { /* rien */ } }
   function open(anchor) {
     if (tab === 'boucles' && sansDJ()) tab = 'sons';
     // [PISTE] SONS et MOTIF s'ouvrent sur la piste sélectionnée dans l'application ; KITS sur 4 (batterie) ou 8 pistes.
@@ -26067,6 +26101,44 @@ const MEM = (() => {
       const head = h('div', { class: 'pop-row mem-head' }, h('span', { class: 'pop-t' }, 'MÉMOIRE'),
         seg((sansDJ() ? TABS.filter(([v]) => v !== 'boucles') : TABS).map(([v, n]) => ({ n, v })), tab, (v) => { const prev = tab; tab = v; confirmK = -1; motifConfirmK = -1; if ((v === 'sons' || v === 'motif') && prev !== v) track = ST.sel | 0; draw(); }));
       p.append(head, body);
+      // ---- dossier externe : le choix est mémorisé par le module natif (signet dans le trousseau iOS) ----
+      const extDispo = typeof DOSSIER_MEMOIRE !== 'undefined' && DOSSIER_MEMOIRE.disponible();
+      const extEtat = h('div', { class: 'mem-n' }, extDispo ? 'LECTURE DU DOSSIER MÉMORISÉ…'
+        : 'DISPONIBLE DANS L’APP IPAD AVEC LA PROCHAINE VERSION : ICLOUD DRIVE OU SUR MON IPAD.');
+      const extBloc = h('div', { class: 'mem-ext' }, h('div', { class: 'pop-s' }, 'DOSSIER EXTERNE · HORS DE L’APP'), extEtat);
+      let assurerDossierExt = null, relireExt = null;
+      if (extDispo) {
+        const montrerExt = (r) => {
+          if (!extEtat.isConnected) return;
+          if (!r || !r.choisi) extEtat.textContent = 'AUCUN DOSSIER CHOISI. CHOISISSEZ UN DOSSIER ICLOUD DRIVE OU SUR MON IPAD.';
+          else if (!r.ok) extEtat.textContent = 'ACCÈS PERDU (' + (r.motif || 'DOSSIER INVALIDE') + '). CHOISISSEZ À NOUVEAU LE DOSSIER : VOS FICHIERS SONT INTACTS.';
+          else extEtat.textContent = 'DOSSIER MÉMORISÉ : ' + r.nom + ' · CHOIX GARDÉ DANS LE TROUSSEAU IOS.';
+        };
+        relireExt = () => DOSSIER_MEMOIRE.etat().then(montrerExt).catch((e) => { if (extEtat.isConnected) extEtat.textContent = 'ÉTAT DU DOSSIER INDISPONIBLE : ' + (e && e.message || e); });
+        const choisirExt = async () => {
+          try { const r = await DOSSIER_MEMOIRE.choisir(); await relireExt(); toast('DOSSIER MÉMORISÉ : ' + ((r && r.nom) || '')); return true; }
+          catch (e) { const m = String(e && e.message || e); toast(/ANNUL/i.test(m) ? 'CHOIX DU DOSSIER ANNULÉ' : 'CHOIX IMPOSSIBLE : ' + m); return false; }
+        };
+        assurerDossierExt = async () => { try { const e = await DOSSIER_MEMOIRE.etat(); if (!e || !e.choisi || !e.ok) return choisirExt(); montrerExt(e); return true; } catch (e) { return choisirExt(); } };
+        extBloc.append(h('div', { class: 'pop-row' },
+          pbtn('CHOISIR UN DOSSIER', choisirExt),
+          pbtn('OUBLIER LE DOSSIER', async () => {
+            try { await DOSSIER_MEMOIRE.oublier(); await relireExt(); toast('DOSSIER OUBLIÉ · LES FICHIERS RESTENT DANS CE DOSSIER'); }
+            catch (e) { toast('OUBLI IMPOSSIBLE : ' + (e && e.message || e)); }
+          }),
+          pbtn('TOUT SAUVEGARDER', async () => {
+            try {
+              if (!(await assurerDossierExt())) return;
+              const r = await DOSSIER_MEMOIRE.exporter(ST.projet || 'PROJET', { projet: true, bibliotheques: true, motifs: true, boucles: true });
+              if (!r || !r.ok) { toast((r && r.motif) || 'RIEN À EXPORTER'); return; }
+              toast('SAUVEGARDE COMPLÈTE : ' + r.n + ' FICHIERS DANS ' + r.dossier);
+              relireExt();
+            } catch (e) { toast('SAUVEGARDE IMPOSSIBLE : ' + (e && e.message || e)); }
+          }, 'on')),
+          h('div', { class: 'mem-n' }, 'PROJET · BIBLIOTHÈQUES · MOTIFS DES 8 PISTES · BOUCLES WAV. LE SOUS-DOSSIER PORTE LE NOM DU PROJET ; LES AUTRES FICHIERS DU DOSSIER CHOISI NE SONT PAS TOUCHÉS. LES AMBIANCES SONT DES PRESETS INTÉGRÉS À L’APP.'));
+        relireExt();
+      }
+      p.insertBefore(extBloc, body);
       function draw() {
         body.textContent = ''; sig = ''; msig = ''; cells.length = 0; motifCells.length = 0;
         if (tab === 'sons') drawSons(); else if (tab === 'kits') drawLib('kit'); else if (tab === 'patterns') { drawSeqs(); drawLib('pattern'); } else if (tab === 'motif') drawMotifs(); else if (tab === 'songs') drawLib('song'); else if (tab === 'projet') drawProjet(); else if (tab === 'boucles') drawLoops(); else drawAmb();
@@ -26163,11 +26235,53 @@ const MEM = (() => {
       }
       // ---- projet complet : 8 pistes, fichier .json ----
       function drawProjet() {
+        const sel = selectionExport();
+        const nomInp = h('input', { class: 'mem-in', type: 'text', maxlength: '40', value: ST.projet || '', placeholder: 'NOM DU PROJET', 'aria-label': 'Nom du projet' });
+        const apercu = h('div', { class: 'mem-n' }, '');
+        const nomCourant = () => (nomInp.value || '').trim().toUpperCase().slice(0, 40) || 'SANS NOM';
+        const majApercu = () => {
+          const n = (typeof DOSSIER_MEMOIRE !== 'undefined' && DOSSIER_MEMOIRE.nomProjet) ? DOSSIER_MEMOIRE.nomProjet(nomCourant()) : 'PROJET';
+          apercu.textContent = 'SOUS-DOSSIER CRÉÉ DANS LE DOSSIER EXTERNE : ' + n;
+        };
+        const appliquerNom = (muet) => {
+          const nm = nomCourant();
+          if (ST.projet !== nm) { ST.projet = nm; CTRL.saveSoon(); }
+          majApercu(); if (!muet) toast('PROJET NOMMÉ : ' + nm); return nm;
+        };
+        nomInp.addEventListener('input', () => { ST.projet = nomCourant(); CTRL.saveSoon(); majApercu(); });
+        nomInp.addEventListener('change', () => appliquerNom(true));
+        nomInp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') appliquerNom(false); });
+        majApercu();
+        body.append(h('div', { class: 'pop-s' }, 'NOM DU PROJET · IL NOMME AUSSI LE SOUS-DOSSIER DE SAUVEGARDE'),
+          h('div', { class: 'pop-row' }, nomInp, pbtn('NOMMER', () => appliquerNom(false))), apercu);
         body.append(h('div', { class: 'pop-s' }, 'PROJET COMPLET · 8 PISTES · FICHIER .JSON'),
           h('div', { class: 'pop-row' }, h('span', { class: 'pop-s' }, 'PISTES'), trackPills(8)));
         body.append(h('div', { class: 'pop-row' },
-          pbtn('EXPORTER (.json)', async () => { try { const txt = await CTRL.projectJSON(); download(txt, ((ST.projet || 'projet').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'projet') + '.json'); toast('PROJET EXPORTÉ'); } catch (e) { toast('EXPORT IMPOSSIBLE : ' + e.message); } }),
+          pbtn('EXPORTER (.json)', async () => { try { const nm = appliquerNom(true); const txt = await CTRL.projectJSON(); download(txt, (nm.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'projet') + '.json'); toast('PROJET EXPORTÉ'); } catch (e) { toast('EXPORT IMPOSSIBLE : ' + e.message); } }),
           pbtn('IMPORTER (.json)', () => pickJson(async (t) => { try { await CTRL.loadProject(t); TB.save(); UI.kitRev++; CTRL.emit('state', 'all'); draw(); toast('PROJET CHARGÉ'); } catch (e) { toast('IMPORT IMPOSSIBLE : ' + e.message); } }))));
+        const basculer = (k) => { sel[k] = !sel[k]; enregistrerSelection(); draw(); };
+        const tout = () => { for (const k of ['projet', 'bibliotheques', 'motifs', 'boucles']) sel[k] = true; enregistrerSelection(); draw(); };
+        body.append(h('div', { class: 'pop-s' }, 'EXPORTER DANS LE DOSSIER EXTERNE · CHOISISSEZ CE QUE VOUS VOULEZ'),
+          h('div', { class: 'pop-row' },
+            pbtn('PROJET', () => basculer('projet'), sel.projet ? 'on' : ''),
+            pbtn('BIBLIOTHÈQUES', () => basculer('bibliotheques'), sel.bibliotheques ? 'on' : ''),
+            pbtn('MOTIFS', () => basculer('motifs'), sel.motifs ? 'on' : ''),
+            pbtn('BOUCLES', () => basculer('boucles'), sel.boucles ? 'on' : ''),
+            pbtn('TOUT', tout)),
+          h('div', { class: 'pop-row' },
+            pbtn('EXPORTER DANS LE DOSSIER EXTERNE', async () => {
+              if (!extDispo || !assurerDossierExt) { toast('DANS L’APP IPAD, CHOISISSEZ D’ABORD UN DOSSIER EXTERNE (ICLOUD DRIVE OU SUR MON IPAD)'); return; }
+              const nm = appliquerNom(true);
+              if (!sel.projet && !sel.bibliotheques && !sel.motifs && !sel.boucles) { toast('CHOISISSEZ AU MOINS UNE CATÉGORIE'); return; }
+              try {
+                if (!(await assurerDossierExt())) return;
+                const r = await DOSSIER_MEMOIRE.exporter(nm, { projet: !!sel.projet, bibliotheques: !!sel.bibliotheques, motifs: !!sel.motifs, boucles: !!sel.boucles });
+                if (!r || !r.ok) { toast((r && r.motif) || 'RIEN À EXPORTER'); return; }
+                toast(r.n + ' FICHIERS ÉCRITS DANS ' + r.dossier);
+                if (relireExt) relireExt();
+              } catch (e) { toast('EXPORT IMPOSSIBLE : ' + (e && e.message || e)); }
+            }, 'on')),
+          h('div', { class: 'mem-n' }, 'Le dossier choisi est mémorisé (barre DOSSIER EXTERNE en haut de MÉMOIRE). L’export crée le sous-dossier au nom du projet ; il remplace les fichiers de même nom et ne supprime rien d’autre. BIBLIOTHÈQUES emporte KITS, PATTERNS, SONGS, SONS, RÔLES, CONTRÔLEURS et SKINS ; MOTIFS emporte les 64 mémoires des 8 pistes ; BOUCLES emporte les WAV.'));
         body.append(h('div', { class: 'pop-s' }, 'NOUVEAU PROJET VIDE'), h('div', { class: 'pop-row' },
           pbtn('NOUVEAU PROJET VIDE', () => {
             if (typeof TB.projetVide !== 'function') { toast('NOUVEAU PROJET INDISPONIBLE'); return; }
@@ -26176,7 +26290,7 @@ const MEM = (() => {
             toast('NOUVEAU PROJET VIDE · PISTES, FX GLOBAUX, SONS ET SÉQUENCES RÉINITIALISÉS');
           }, 'warn')),
           h('div', { class: 'mem-n' }, 'Remet tous les réglages de piste, les effets globaux, les sons et les séquences à zéro. Les bibliothèques restent en place ; ↶ ramène le projet d’avant.'));
-        body.append(h('div', { class: 'mem-n' }, 'Le projet complet contient les 8 pistes, les 64 séquences, les sons, les réglages MIDI et les bibliothèques. Charger un projet remplace le projet en cours (↶ pour revenir).'));
+        body.append(h('div', { class: 'mem-n' }, 'Le projet complet contient les 8 pistes, les 64 séquences, les sons, les réglages MIDI et les bibliothèques. Charger un projet remplace le projet en cours (↶ pour revenir). Le dossier externe, lui, garde une copie hors de l’app : elle n’est pas effacée quand l’app est réinstallée.'));
       }
       // ---- ambiances (presets intelligents, voir sources/moteur/22-ambiances.js) ----
       // [SECTIONS] les ambiances sont rangées par famille (moteur : AMB, champ g) : HIP-HOP, CLUB / ÉLECTRO, ROCK,
@@ -26208,6 +26322,18 @@ const MEM = (() => {
             if (a) toast('MOTIF ' + a.n.toUpperCase() + ' · ' + (TB.S.pat.t[0].len | 0) + ' PAS · LES SONS NE CHANGENT PAS');
           })),
           h('div', { class: 'pop-s' }, 'LE MOTIF DU STYLE ÉCRIT LES 8 PISTES (PAS, NOTES, ACCENTS, RAHATS) DANS LE GENRE DE L’AMBIANCE APPLIQUÉE · LES SONS NE CHANGENT PAS · ANNULER ↶ REVIENT AU MOTIF D’AVANT'));
+        // [MOTIF 8 PISTES AVEC SONS] même motif, mais ambiance complète du style : tempo, shuffle et sons des 8 pistes
+        // (T5 comprise). La piste 5 et la texture changent uniquement pour cette variante.
+        body.append(h('div', { class: 'pop-s' }, 'MOTIF 8 PISTES AVEC CHANGEMENT DES SONS'),
+          h('div', { class: 'pop-row' }, pbtn(ga ? 'MOTIF + SONS ' + ga.n.toUpperCase() + ' · 8 PISTES' : 'MOTIF + SONS · 8 PISTES · AU HASARD', () => {
+            if (typeof TB.ambiance.motifSons !== 'function') { toast('MOTIF AVEC SONS INDISPONIBLE'); return; }
+            const g = TB.ambiance.motifSons(''), a = TB.ambiance.list.find((x) => x.id === g);
+            for (let i = 0; i < 8; i++) ST.styles[i] = ETAT.kit.v[i].style || '';
+            for (let i = 0; i < 4; i++) ST.chars[i] = ETAT.kit.v[i].char || '';
+            CTRL.saveSoon(); TB.save(); UI.kitRev++; CTRL.emit('state', 'all'); draw();
+            if (a) toast('MOTIF + SONS ' + a.n.toUpperCase() + ' · ' + (TB.S.pat.t[0].len | 0) + ' PAS · LES 8 SONS, LE MOTIF, LE SHUFFLE ET LE TEMPO ONT CHANGÉ');
+          })),
+          h('div', { class: 'pop-s' }, 'LE MÊME MOTIF 8 PISTES DANS LE GENRE DE L’AMBIANCE, AVEC LES SONS DES 8 PISTES (LA PISTE 5 CHANGE AUSSI), LE TEMPO ET LE SHUFFLE DE CE GENRE · ANNULER ↶ REVIENT AU MOTIF, AUX SONS ET AU SHUFFLE D’AVANT (LE TEMPO RESTE CELUI DU STYLE)'));
         body.append(h('div', { class: 'pop-s' }, 'L’ARPÈGE DE LA PISTE 6 (FM) EST PRÉPARÉ POUR CHAQUE AMBIANCE : ALLUMEZ-LE DANS CLAVIER › ARPÈGE.'),
           h('div', { class: 'pop-s' }, 'LES SECTIONS HIP-HOP, CLUB / ÉLECTRO ET ROCK TIRENT LEURS BATTERIES DANS LES STYLES DE GENRE (TECHNO KICK, TRAP 808, DNB SNARE…) : CES STYLES SONT AUSSI DANS STYLE (ÉCRAN D’ÉDITION), OÙ SON DANS LE STYLE EN TIRE UN AUTRE DU MÊME GENRE.'));
       }
@@ -39507,6 +39633,148 @@ const DOSSIER = (() => {
     return n;
   }
   return { exportAll, importAll, get available() { return !!FS(); } };
+})();
+
+/* DOSSIER_MEMOIRE — dossier choisi par l'utilisateur, HORS du dossier TAMBOUR de l'app (iCloud Drive, Sur mon iPad…).
+ * Le choix est un signet de sécurité rangé dans le trousseau par le module natif TambourNatif : il est retrouvé
+ * au prochain lancement et, dans la mesure où iPadOS le conserve, après une réinstallation.
+ * L'export crée un sous-dossier au nom du projet et n'écrit que la sélection demandée :
+ *   PROJET          projet.json
+ *   BIBLIOTHÈQUES   SONGS/ KITS/ PATTERNS/ SONS/ ROLES/ CONTROLEURS/ SKINS/   (un .json par élément)
+ *   BOUCLES         BOUCLES/*.wav
+ *   manifeste.json  la liste de ce qui a été écrit, le nom du projet et la date.
+ * Aucun fichier du dossier choisi n'est supprimé : les fichiers de même chemin sont remplacés, les autres restent.
+ */
+const DOSSIER_MEMOIRE = (() => {
+  'use strict';
+  const NATIF = () => {
+    const P = window.Capacitor && window.Capacitor.Plugins;
+    return (P && P.TambourNatif) || window.TAMBOUR_DOSSIER_ESSAI || null;
+  };
+  const DIR = { song: 'SONGS', kit: 'KITS', pattern: 'PATTERNS' };
+  const DOC = { sons: 'SONS', roles: 'ROLES', interfaces: 'ROLES', controleurs: 'CONTROLEURS', skins: 'SKINS' };
+  const safe = (n) => String(n == null ? '' : n).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 60).replace(/[.\s]+$/g, '');
+  const nomProjet = (n) => safe(String(n == null ? '' : n).trim().toUpperCase()) || 'PROJET';
+  function b64(buf) {
+    const u = new Uint8Array(buf); let s = '';
+    for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+  async function base64Wav(wav) {
+    if (!wav) return null;
+    let ab = null;
+    if (Object.prototype.toString.call(wav) === '[object ArrayBuffer]') ab = wav;
+    else if (ArrayBuffer.isView(wav)) ab = wav.buffer.slice(wav.byteOffset, wav.byteOffset + wav.byteLength);
+    else if (typeof Blob !== 'undefined' && wav instanceof Blob) ab = await wav.arrayBuffer();
+    else if (wav.buffer && Object.prototype.toString.call(wav.buffer) === '[object ArrayBuffer]') ab = wav.buffer;
+    return ab ? b64(ab) : null;
+  }
+  function cheminUnique(utilises, dossier, base, ext) {
+    let nom = base, i = 1;
+    const cle = (n) => (dossier + '/' + n + ext).toLowerCase();
+    while (utilises.has(cle(nom))) { i++; nom = base + ' ' + i; }
+    utilises.add(cle(nom));
+    return dossier + '/' + nom + ext;
+  }
+  const disponible = () => {
+    const P = NATIF();
+    return !!(P && typeof P.dossierChoisir === 'function' && typeof P.dossierEtat === 'function' && typeof P.dossierEcrire === 'function');
+  };
+  async function etat() {
+    const P = NATIF(); if (!P || typeof P.dossierEtat !== 'function') return { ok: false, choisi: false, motif: 'DOSSIER MÉMOIRE INDISPONIBLE' };
+    return P.dossierEtat();
+  }
+  async function choisir() {
+    const P = NATIF(); if (!P || typeof P.dossierChoisir !== 'function') throw new Error('DOSSIER MÉMOIRE INDISPONIBLE DANS CETTE VERSION');
+    return P.dossierChoisir();
+  }
+  async function oublier() {
+    const P = NATIF(); if (!P || typeof P.dossierOublier !== 'function') throw new Error('DOSSIER MÉMOIRE INDISPONIBLE DANS CETTE VERSION');
+    return P.dossierOublier();
+  }
+  async function ecrire(chemin, data, base64) {
+    const P = NATIF(); if (!P || typeof P.dossierEcrire !== 'function') throw new Error('DOSSIER MÉMOIRE INDISPONIBLE DANS CETTE VERSION');
+    return P.dossierEcrire({ chemin, data: String(data), base64: !!base64 });
+  }
+  async function lire(chemin, base64) {
+    const P = NATIF(); if (!P || typeof P.dossierLire !== 'function') throw new Error('DOSSIER MÉMOIRE INDISPONIBLE DANS CETTE VERSION');
+    return P.dossierLire({ chemin, base64: !!base64 });
+  }
+  // Prépare la liste des fichiers sans rien écrire : utilisé par l'export et par les tests.
+  async function preparer(nom, selection) {
+    const N = nomProjet(nom), sel = selection || {};
+    const fichiers = [], utilises = new Set();
+    if (sel.projet) fichiers.push({ chemin: 'projet.json', data: await CTRL.projectJSON(), base64: false });
+    let lib = null;
+    if (sel.bibliotheques) {
+      lib = { items: [] };
+      try { lib = JSON.parse(await TB.lib.export()); } catch (e) { throw new Error('BIBLIOTHÈQUE ILLISIBLE : ' + (e && e.message ? e.message : e)); }
+      for (const it of (lib.items || [])) {
+        if (!it || !it.name || typeof it !== 'object') continue;
+        if (it.kind === 'doc' && it.name === 'sons') continue;   // la bibliothèque des SONS est écrite ci-dessous, dans son format d'import
+        const d = it.kind === 'doc' ? DOC[it.name] : DIR[it.kind];
+        if (!d) continue;
+        const base = safe(it.name) || 'SANS-NOM';
+        const chemin = cheminUnique(utilises, d, base, '.json');
+        fichiers.push({ chemin, data: JSON.stringify({ format: 'tambour5-lib', version: 1, items: [it] }), base64: false });
+      }
+      // La bibliothèque des SONS est un document à part (ui-memoire.js) : fichier lisible par MÉMOIRE › SONS › IMPORTER.
+      if (typeof MEM !== 'undefined' && MEM.lib) {
+        try {
+          fichiers.push({
+            chemin: cheminUnique(utilises, 'SONS', 'bibliotheque-sons', '.json'),
+            data: JSON.stringify({ format: 'tambour5-sons', version: 1, date: Date.now(), sons: MEM.lib() }), base64: false
+          });
+        } catch (e) { /* bibliothèque des sons indisponible : le reste est exporté */ }
+      }
+      fichiers.push({ chemin: cheminUnique(utilises, 'BIBLIOTHEQUE', 'bibliotheque', '.json'), data: JSON.stringify(lib), base64: false });
+    }
+    if (sel.motifs) {
+      for (let i = 0; i < 8; i++) {
+        try {
+          fichiers.push({
+            chemin: cheminUnique(utilises, 'MOTIFS', 'motifs-t' + (i + 1), '.json'),
+            data: JSON.stringify({ format: 'tambour5-motifs', version: 1, piste: i + 1, nom: TB.NAMES[i], date: Date.now(), slots: TB.motif.dump(i) }),
+            base64: false
+          });
+        } catch (e) { /* une piste sans motif n'empêche pas les autres */ }
+      }
+    }
+    if (sel.boucles) {
+      let L = [];
+      try { L = await TB.boucles.list(); } catch (e) { L = []; }
+      for (const b of L) {
+        try {
+          const r = await TB.boucles.get(b.id);
+          const wav = r && (r.wav || r.data);
+          const data = await base64Wav(wav);
+          if (!data) continue;
+          const base = safe(b.name) || 'BOUCLE';
+          fichiers.push({ chemin: cheminUnique(utilises, 'BOUCLES', base, '.wav'), data, base64: true });
+        } catch (e) { /* une boucle illisible n'empêche pas les autres */ }
+      }
+    }
+    if (fichiers.length) {
+      fichiers.push({
+        chemin: 'manifeste.json',
+        data: JSON.stringify({
+          format: 'tambour5-dossier', version: 1, application: 'TAMBOUR BATTERIE', nom: N, date: new Date().toISOString(),
+          selection: { projet: !!sel.projet, bibliotheques: !!sel.bibliotheques, motifs: !!sel.motifs, boucles: !!sel.boucles },
+          fichiers: fichiers.map((f) => f.chemin)
+        }, null, 1),
+        base64: false
+      });
+    }
+    return { nom: N, fichiers };
+  }
+  async function exporter(nom, selection) {
+    if (!disponible()) throw new Error('DANS L’APP IPAD, CHOISISSEZ D’ABORD UN DOSSIER (ICLOUD DRIVE OU SUR MON IPAD)');
+    const { nom: N, fichiers } = await preparer(nom, selection);
+    if (!fichiers.length) return { ok: false, motif: 'RIEN À EXPORTER', n: 0, dossier: N };
+    for (const f of fichiers) await ecrire(N + '/' + f.chemin, f.data, f.base64);
+    return { ok: true, dossier: N, n: fichiers.length, fichiers: fichiers.map((f) => f.chemin) };
+  }
+  return { disponible, etat, choisir, oublier, ecrire, lire, preparer, exporter, safe, nomProjet };
 })();
 
 </script>

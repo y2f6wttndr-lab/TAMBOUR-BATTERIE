@@ -12,6 +12,6 @@ Pod::Spec.new do |s|
   s.dependency 'Capacitor'
   s.swift_version = '5.9'
   s.vendored_frameworks = 'LinkKit.xcframework'
-  s.frameworks = 'CoreMIDI', 'AudioToolbox', 'GameController'
+  s.frameworks = 'CoreMIDI', 'AudioToolbox', 'GameController', 'Security', 'UniformTypeIdentifiers'
   s.libraries = 'c++'
 end

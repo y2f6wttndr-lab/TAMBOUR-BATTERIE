@@ -12,7 +12,10 @@ return{get S(){return S},get ctx(){return ctx},get playing(){return playing},NAM
  arp:{MODES:ARP_MODES,RATES:ARP_RATES.map(r=>r.n),get:i=>clone(arpCfg(i)),set:(i,o)=>act(()=>arpSet(i,o)),held:i=>ARPS[i].held.slice(),running:i=>!!ARPS[i].run},
   // g : section de l'interface (MÉMOIRE › AMBIANCES) ; char : le caractère tiré par l'ambiance
   ambiance:{list:AMB.map(a=>({id:a.id,n:a.n,bpm:a.bpm,g:a.g,char:a.char})),apply:id=>act(()=>ambiance(id)),
-   genre:()=>AMB.some(a=>a.id===S.kit.amb)?S.kit.amb:'',motif:id=>act(()=>ambientMotif(id))},
+   genre:()=>AMB.some(a=>a.id===S.kit.amb)?S.kit.amb:'',motif:id=>act(()=>ambientMotif(id)),
+   // [MOTIF 8 PISTES AVEC SONS] sons seuls (sans tempo ni shuffle), ou ambiance complète du style + motif.
+   sons:id=>act(()=>ambianceSons8(id)),
+   motifSons:id=>act(()=>{const g=ambientMotif(id);ambiance8(g);return g;})},
   devst:DEVST,precharger,dj:{on:DJ_ON,setOn:setDjOn,fx:djFx,setBpm:djSetBpm,tap:djTap,nudge:djNudge,bend:djBend,FX:{get slot(){return PFX.slot},get on(){return PFX.on},get x(){return PFX.x},get hold(){return DJFX.hold},setHold:b=>{DJFX.hold=b?1:0;emit({type:'djfx'});},set:pfxSet,place:pfxPlace,kill:pfxKill},LAUNCH:LAUNCH_N,get launch(){return S.launch==null?2:S.launch},setLaunch:m=>{S.launch=clamp(m|0,0,5);save();emit({type:'dj'});},get hamster(){return DJ.ham},ham:djHam,get kbTrack(){return DJ.kbT},setKbTrack:i=>{DJ.kbT=clamp(i|0,0,7);},LOOPS:DJ_LOOPS,ROLLS:DJ_ROLLS,BPS:DJ_BPS,deck:k=>DJ.d[k],info:djInfo,load:djLoad,play:djPlay,cue:djCue,seek:djSeek,src:djSrc,pitch:djPitch,sync:djSync,follow:djFollow,
   pad:djPad,padMode:djPadMode,cueClear:djCueClear,loopOff:djLoopOff,vol:(k,v)=>{DJ.d[k].vl=clamp(v);djXf();},fxDrag:djFxDrag,scratch:djScratch,stretch:djStretch,
   // [GRILLE] quantisation, marqueur de début, temps fort, interprétation ½/×2 : la grille de chaque platine, éditable

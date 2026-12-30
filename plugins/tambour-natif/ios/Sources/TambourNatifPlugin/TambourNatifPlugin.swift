@@ -17,9 +17,11 @@ import GameController
 import LinkKit
 import MixfaderPont
 import TBNoyauAtomique
+import Security
+import UniformTypeIdentifiers
 
 @objc(TambourNatifPlugin)
-public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin {
+public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate {
     public let identifier = "TambourNatifPlugin"
     public let jsName = "TambourNatif"
     public let pluginMethods: [CAPPluginMethod] = [
@@ -62,10 +64,21 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "micStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "ttsVoix", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "ttsRendre", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "veille", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "veille", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "dossierChoisir", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "dossierEtat", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "dossierEcrire", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "dossierLire", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "dossierOublier", returnType: CAPPluginReturnPromise)
     ]
 
     private var link: ABLLinkRef?
+    // [DOSSIER MÉMOIRE] dossier choisi hors de l'app (iCloud Drive, Sur mon iPad).
+    // Le signet est rangé dans le trousseau iOS : il survit à la fermeture de l'app
+    // et, dans la mesure où iPadOS le conserve, à une réinstallation de même identifiant.
+    private let dossierService = "com.symphonikla.tambourbatterie.dossier.memoire"
+    private let dossierCompte = "signet"
+    private var dossierCall: CAPPluginCall?
     // Bonjour + UDP unicast : synchronisation TAMBOUR-sans-Ableton, sans droit multicast Apple.
     private let localLink = TambourLinkLocal()
     private var quantum: Double = 4
@@ -1696,6 +1709,198 @@ final class TCDecoder {
         pos = pp
         v = tc; hz = fh; lev = el + er; q = qq
         publier()
+    }
+
+    // ============ [DOSSIER MÉMOIRE] dossier choisi par l'utilisateur, hors du dossier TAMBOUR de l'app ============
+    // Le dossier est désigné par un signet de sécurité rangé dans le trousseau (et non par un chemin :
+    // le conteneur de l'app change, et le signet seul autorise l'écriture dans iCloud Drive / Sur mon iPad).
+    // L'interface (interface/ui-dossier.js, DOSSIER_MEMOIRE) décide de ce qui est exporté ; ici on ne fait
+    // qu'ouvrir le sélecteur, mémoriser le signet et écrire/lire un fichier relatif au dossier choisi.
+
+    private func erreurDossier(_ message: String) -> NSError {
+        return NSError(domain: "TambourNatif", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
+    private func lireSignet() -> Data? {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: dossierService,
+            kSecAttrAccount as String: dossierCompte,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var resultat: CFTypeRef?
+        let statut = SecItemCopyMatching(q as CFDictionary, &resultat)
+        if statut == errSecSuccess { return resultat as? Data }
+        return nil
+    }
+
+    private func ecrireSignet(_ data: Data) throws {
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: dossierService,
+            kSecAttrAccount as String: dossierCompte
+        ]
+        SecItemDelete(base as CFDictionary)
+        var ajout = base
+        ajout[kSecValueData as String] = data
+        ajout[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        let statut = SecItemAdd(ajout as CFDictionary, nil)
+        if statut != errSecSuccess { throw erreurDossier("TROUSSEAU REFUSÉ (\(statut))") }
+    }
+
+    private func resoudreDossier() throws -> URL {
+        guard let data = lireSignet() else { throw erreurDossier("AUCUN DOSSIER CHOISI") }
+        var perime = false
+        let url = try URL(resolvingBookmarkData: data, options: [.withoutUI], relativeTo: nil, bookmarkDataIsStale: &perime)
+        if perime, let frais = try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil) {
+            try? ecrireSignet(frais)
+        }
+        return url
+    }
+
+    private func estDansApp(_ url: URL) -> Bool {
+        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return false }
+        let racine = documents.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path
+        let cible = url.standardizedFileURL.resolvingSymlinksInPath().path
+        return cible == racine || cible.hasPrefix(racine + "/")
+    }
+
+    private func partiesChemin(_ chemin: String) throws -> [String] {
+        let c = chemin.replacingOccurrences(of: "\\", with: "/")
+        if c.isEmpty || c.hasPrefix("/") || c.contains("\0") { throw erreurDossier("CHEMIN INVALIDE") }
+        let parties = c.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        for p in parties {
+            if p.isEmpty || p == "." || p == ".." || p.count > 200 { throw erreurDossier("CHEMIN INVALIDE") }
+        }
+        return parties
+    }
+
+    @objc func dossierChoisir(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            if self.dossierCall != nil { call.reject("SÉLECTION DE DOSSIER DÉJÀ EN COURS"); return }
+            guard let vc = self.bridge?.viewController else { call.reject("FENÊTRE DE L’APP INTROUVABLE"); return }
+            self.dossierCall = call
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.folder], asCopy: false)
+            picker.delegate = self
+            picker.allowsMultipleSelection = false
+            vc.present(picker, animated: true)
+        }
+    }
+
+    public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        let call = dossierCall
+        dossierCall = nil
+        guard let call = call else { return }
+        guard let url = urls.first else { call.reject("AUCUN DOSSIER CHOISI"); return }
+        do {
+            if estDansApp(url) {
+                throw erreurDossier("CHOISISSEZ UN DOSSIER HORS DE L’APP : ICLOUD DRIVE OU SUR MON IPAD")
+            }
+            let acces = url.startAccessingSecurityScopedResource()
+            defer { if acces { url.stopAccessingSecurityScopedResource() } }
+            let signet = try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+            try ecrireSignet(signet)
+            call.resolve(["ok": true, "nom": url.lastPathComponent])
+        } catch {
+            call.reject(error.localizedDescription)
+        }
+    }
+
+    public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        let call = dossierCall
+        dossierCall = nil
+        call?.reject("CHOIX DU DOSSIER ANNULÉ")
+    }
+
+    @objc func dossierEtat(_ call: CAPPluginCall) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard self.lireSignet() != nil else {
+                DispatchQueue.main.async { call.resolve(["ok": true, "choisi": false]) }
+                return
+            }
+            do {
+                let url = try self.resoudreDossier()
+                let acces = url.startAccessingSecurityScopedResource()
+                defer { if acces { url.stopAccessingSecurityScopedResource() } }
+                let joignable = try url.checkResourceIsReachable()
+                if joignable {
+                    DispatchQueue.main.async { call.resolve(["ok": true, "choisi": true, "nom": url.lastPathComponent]) }
+                } else {
+                    DispatchQueue.main.async { call.resolve(["ok": false, "choisi": true, "motif": "DOSSIER INTROUVABLE"]) }
+                }
+            } catch {
+                DispatchQueue.main.async { call.resolve(["ok": false, "choisi": true, "motif": error.localizedDescription]) }
+            }
+        }
+    }
+
+    @objc func dossierEcrire(_ call: CAPPluginCall) {
+        guard let chemin = call.getString("chemin"), !chemin.isEmpty else { call.reject("CHEMIN MANQUANT"); return }
+        guard let brut = call.getString("data") else { call.reject("DONNÉES MANQUANTES"); return }
+        let base64 = call.getBool("base64") ?? false
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let url = try self.resoudreDossier()
+                let parties = try self.partiesChemin(chemin)
+                let acces = url.startAccessingSecurityScopedResource()
+                defer { if acces { url.stopAccessingSecurityScopedResource() } }
+                var dest = url
+                for p in parties { dest.appendPathComponent(p) }
+                let donnees: Data
+                if base64 {
+                    guard let d = Data(base64Encoded: brut) else { throw self.erreurDossier("DONNÉES BASE64 INVALIDES") }
+                    donnees = d
+                } else {
+                    donnees = Data(brut.utf8)
+                }
+                try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: nil)
+                try donnees.write(to: dest, options: .atomic)
+                DispatchQueue.main.async {
+                    call.resolve(["ok": true, "chemin": chemin, "octets": donnees.count, "nom": url.lastPathComponent])
+                }
+            } catch {
+                DispatchQueue.main.async { call.reject(error.localizedDescription) }
+            }
+        }
+    }
+
+    @objc func dossierLire(_ call: CAPPluginCall) {
+        guard let chemin = call.getString("chemin"), !chemin.isEmpty else { call.reject("CHEMIN MANQUANT"); return }
+        let base64 = call.getBool("base64") ?? false
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let url = try self.resoudreDossier()
+                let parties = try self.partiesChemin(chemin)
+                let acces = url.startAccessingSecurityScopedResource()
+                defer { if acces { url.stopAccessingSecurityScopedResource() } }
+                var src = url
+                for p in parties { src.appendPathComponent(p) }
+                let donnees = try Data(contentsOf: src)
+                if base64 {
+                    DispatchQueue.main.async { call.resolve(["ok": true, "data": donnees.base64EncodedString(), "base64": true]) }
+                } else {
+                    guard let texte = String(data: donnees, encoding: .utf8) else { throw self.erreurDossier("FICHIER NON TEXTE") }
+                    DispatchQueue.main.async { call.resolve(["ok": true, "data": texte, "base64": false]) }
+                }
+            } catch {
+                DispatchQueue.main.async { call.reject(error.localizedDescription) }
+            }
+        }
+    }
+
+    @objc func dossierOublier(_ call: CAPPluginCall) {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: dossierService,
+            kSecAttrAccount as String: dossierCompte
+        ]
+        let statut = SecItemDelete(q as CFDictionary)
+        if statut == errSecSuccess || statut == errSecItemNotFound {
+            call.resolve(["ok": true])
+        } else {
+            call.reject("OUBLI IMPOSSIBLE (\(statut))")
+        }
     }
 }
 

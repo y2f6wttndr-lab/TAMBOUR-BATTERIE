@@ -348,6 +348,28 @@ const reset = () => { TB.load(defauts()); TB.commit(); };
   TB.load(avecMemoire);
   assert.strictEqual(REP.anneau('drum', 0).length, 1, 'mémoire anti-répétition non relue');
 
+  // [MOTIF 8 PISTES AVEC SONS] le motif, les 8 sons, le tempo et le shuffle du style changent ensemble,
+  // et une seule annulation remet le motif, les sons et le shuffle d'avant (le tempo n'est pas dans l'historique).
+  reset();
+  TB.random.seed(424242);
+  TB.ambiance.apply('techno');
+  TB.setBpm(137); TB.S.pat.shuf = 0.42; TB.commit();
+  const shufAvant = TB.S.pat.shuf;
+  const sonsAvant = TB.S.kit.v.map((v) => JSON.stringify(v));
+  const motifAvant = TB.S.pat.t.map((T) => JSON.stringify(T));
+  assert.strictEqual(TB.ambiance.motifSons('techno'), 'techno');
+  assert.strictEqual(TB.S.bpm, 132, 'motifSons doit prendre le tempo du style (techno = 132 BPM)');
+  assert.strictEqual(TB.S.pat.shuf, 0, 'motifSons doit prendre le shuffle du style (techno = 0)');
+  for (let i = 0; i < 8; i++) assert.notStrictEqual(JSON.stringify(TB.S.kit.v[i]), sonsAvant[i], 'le son de la piste ' + (i + 1) + ' doit changer');
+  assert.notStrictEqual(JSON.stringify(TB.S.pat.t[0]), motifAvant[0], 'le motif de la piste 1 doit changer');
+  assert.strictEqual(TB.undo(), true);
+  assert.strictEqual(TB.S.bpm, 132, 'le tempo du style reste après annulation (le tempo n’est pas dans l’historique)');
+  assert.strictEqual(TB.S.pat.shuf, shufAvant, 'une annulation doit remettre le shuffle d’avant');
+  for (let i = 0; i < 8; i++) {
+    assert.strictEqual(JSON.stringify(TB.S.kit.v[i]), sonsAvant[i], 'une annulation doit remettre le son de la piste ' + (i + 1));
+    assert.strictEqual(JSON.stringify(TB.S.pat.t[i]), motifAvant[i], 'une annulation doit remettre le motif de la piste ' + (i + 1));
+  }
+
   console.log('✓ tests mémoire : toutes les vérifications ont réussi');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

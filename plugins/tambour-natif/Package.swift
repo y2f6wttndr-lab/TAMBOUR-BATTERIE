@@ -44,7 +44,9 @@ let package = Package(
                 .linkedFramework("CoreMIDI"),
                 .linkedFramework("AudioToolbox"),
                 .linkedFramework("AVKit"),
-                .linkedFramework("GameController")
+                .linkedFramework("GameController"),
+                .linkedFramework("Security"),
+                .linkedFramework("UniformTypeIdentifiers")
             ]
         )
     ]

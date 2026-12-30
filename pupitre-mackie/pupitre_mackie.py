@@ -263,6 +263,10 @@ class PupitreMackie(BASE.Pupitre):
             # La page EFFETS suit la banque jouée : A -> STRAWBERRY (0),
             # B -> VANILLA (1), pour que la barre de l'effet soit visible.
             self.nrpn_piste(slot, "pfxpage:%d" % (0 if k < 8 else 1), 1.0)
+            if k in (1, 4, 12):
+                # PITCH, FILTER et VIBROFLANGE sont bipolaires : neutre = 0,5.
+                # Ils repartent du centre à chaque appui, puis le joystick les règle.
+                self.nrpn_piste(slot, "pfxx:%d" % k, 0.5)
             self.nrpn_piste(slot, "pfx:%d" % k, 1.0)
             self.mpk_effets_tenus[cle] = (k, slot)
             self.mpk_effets_ordre.append((k, slot))

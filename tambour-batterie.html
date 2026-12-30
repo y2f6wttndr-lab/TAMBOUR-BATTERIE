@@ -642,12 +642,16 @@ if (typeof module !== 'undefined' && module.exports) module.exports = ETAT;
       for (var j = 0; j < opened.length; j++) {
         if (opened[j].state === 'connected' && opened[j]._hasMidiListener() && opened[j].index === d) { target = opened[j]; break; }
       }
-      if (!target) return;       // source identifiée mais non écoutée : ne pas attribuer à un autre appareil
-    } else {
+    }
+    // Repli : si le numéro fourni par le natif ne correspond à aucun port ouvert (ou si un ancien
+    // plugin natif n'envoie pas « device »), remettre au dernier port ouvert comme avant le fork.
+    // Ne jamais laisser un message tomber dans le vide : c'est ce qui rendait l'iPad 6 muet.
+    if (!target) {
       for (var i = opened.length - 1; i >= 0; i--) {
         if (opened[i].state === 'connected' && opened[i]._hasMidiListener()) { target = opened[i]; break; }
       }
     }
+    if (!target) return;
     if (!target) return;
     target.dispatchEvent({ type: 'midimessage', data: bytes, timeStamp: performance.now(), receivedTime: performance.now() });
   }

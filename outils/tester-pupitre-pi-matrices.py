@@ -270,19 +270,23 @@ assert libelles, "les libellés des modules doivent être dessinés"
 assert not any("SONG iPAD" in t or "miroir" in t.lower() for t in vus)
 print("Choix des modules d'origine OK")
 
-# 10. Pads MPK banque A (notes 44..51) : selection de piste sur l'iPad cible, aucune note jouee.
+# 10. Pads MPK (banques A et B) : aucun mapping actif, aucun envoi, aucune note jouee.
 from mido import Message
 p = base()
 p.mpk_notes = {}
 appels = []
 p.nrpn_piste = lambda i, nom, v: appels.append((i, nom, round(v, 3))) or True
+assert m.MPK_PADS_BANQUE_A == tuple(range(44, 52))
+assert m.MPK_PADS_BANQUE_B == tuple(range(32, 40))
 for k in range(8):
     p.jouer_note_mpk(Message("note_on", note=44 + k, velocity=100, channel=0, time=0))
-assert appels == [(0, "sel:%d" % k, 1.0) for k in range(8)], appels
+    p.jouer_note_mpk(Message("note_on", note=32 + k, velocity=100, channel=0, time=0))
+assert appels == [], "les pads ne doivent plus rien envoyer (plus de selection de piste)"
 assert p.mpk_notes == {}, "les pads ne doivent pas etre mémorisés comme notes tenues"
 appels.clear()
 for k in range(8):
     p.jouer_note_mpk(Message("note_off", note=44 + k, velocity=0, channel=0, time=0))
+    p.jouer_note_mpk(Message("note_off", note=32 + k, velocity=0, channel=0, time=0))
 assert appels == [], "les note-off des pads ne doivent rien envoyer"
 # Un vrai clavier (note 60) joue toujours normalement.
 p.jouer_note_mpk(Message("note_on", note=60, velocity=100, channel=0, time=0))
@@ -290,25 +294,10 @@ assert appels == [(0, "mpk:60", 0.787)], appels
 appels.clear()
 p.jouer_note_mpk(Message("note_off", note=60, velocity=0, channel=0, time=0))
 assert appels == [(0, "mpk:60", 0.0)], appels
-# Le pad suit la cible choisie par la barre CLAVIER MPK du MIXEUR, pas une MATRICE.
 p.ipad_sel = 1
-p.matrice_ipads = [0, 2, 1]
 appels.clear()
 p.jouer_note_mpk(Message("note_on", note=51, velocity=90, channel=0, time=0))
-assert appels == [(1, "sel:7", 1.0)], appels
-print("Pads MPK banque A -> selection de piste sur l'iPad cible OK")
-
-# 11. Pads MPK banque B (notes 32..39) : memorises, reserves, sans effet pour l'instant.
-assert m.MPK_PADS_BANQUE_A == tuple(range(44, 52))
-assert m.MPK_PADS_BANQUE_B == tuple(range(32, 40))
-appels.clear()
-p.ipad_sel = 0
-p.mpk_notes = {}
-for k in range(8):
-    p.jouer_note_mpk(Message("note_on", note=32 + k, velocity=100, channel=0, time=0))
-    p.jouer_note_mpk(Message("note_off", note=32 + k, velocity=0, channel=0, time=0))
 assert appels == [], appels
-assert p.mpk_notes == {}
-print("Pads MPK banque B -> notes 32..39 reservees, sans effet OK")
+print("Pads MPK A et B -> notes reservees, aucun mapping actif OK")
 
 print("TOUS LES TESTS DES MATRICES MULTIPLES PASSENT")

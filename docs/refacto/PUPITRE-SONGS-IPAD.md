@@ -80,11 +80,11 @@ iPAD C en SONG. La migration de l'ancienne disposition
   (ce sont les groupes du crossfader).
 - Les A–D d'une MATRICE ne changent QUE l'affichage de cette MATRICE. Le clavier
   MPK vise uniquement l'iPad choisi dans la barre `CLAVIER MPK → iPAD` du MIXEUR.
-- Pads du MPK Mini Mk II relevés sur le Pi : **banque A = notes 44..51** →
-  sélectionnent les pistes 1..8 sur l'iPad cible du clavier (`sel:0..7`), sans
-  jouer de note ni enregistrer. **Banque B = notes 32..39** → mémorisées,
-  réservées, sans effet pour l'instant. Le clavier (notes 60+) joue toujours la
-  piste sélectionnée via `mpk:<note>`.
+- Pads du MPK Mini Mk II relevés sur le Pi : **banque A = notes 44..51**,
+  **banque B = notes 32..39**. **Aucun mapping actif** : le mapping de sélection
+  de piste (`sel:0..7`) a été retiré ; les pads sont réservés pour une future
+  fonction, ne jouent pas de note et ne lancent rien. Le clavier (notes 60+)
+  joue toujours la piste sélectionnée via `mpk:<note>`.
 - Côté application iPad (`interface/ui-reseau.js`), le gestionnaire `mpk:` a
   été débarrassé de tout appel `CTRL.record` / `recordEnd` : une note du clavier
   MPK ne peut plus écrire dans le motif ni lancer la lecture, même avec REC armé.
@@ -102,10 +102,10 @@ iPAD C en SONG. La migration de l'ancienne disposition
   droite B, boutons `SONG` actifs et A/B/C/D visibles. Les cartes affichent
   `MIROIR EN ATTENTE…` : les iPads ne répondaient pas encore à `miroir:songs`
   au moment de la capture ; le Pi réessaie toutes les 3 s sans redémarrage.
-- Code installé : SHA-256 `fb3ab680002acedbc2ba34b51c7cac30e905fc29d6e6aafe76ba22aeea15364c`.
-- Pads MPK ajoutés à `outils/tester-pupitre-pi-matrices.py` : banque A 44..51
-  → `sel:0..7` sur l'iPad cible, note-off ignoré, clavier `mpk:60` inchangé ;
-  banque B 32..39 → aucun envoi.
+- Code installé : SHA-256 `ad11f6d01d72bd2db115863e66a99daaf9d3ec010461c34eaedee45a8eaf09ae`.
+- Pads MPK vérifiés dans `outils/tester-pupitre-pi-matrices.py` : notes banque A
+  44..51 et banque B 32..39 → aucun envoi (plus de `sel:`), note-off ignoré,
+  clavier `mpk:60` inchangé.
 - Sauvegardes Pi : `pupitre_tambour.py.avant-matrices-multi-instances-20261230`,
   `.tambour_pupitre.json.avant-matrices-multi-instances-20261230`,
   `.tambour_disposition.json.avant-matrices-multi-instances-20261230`

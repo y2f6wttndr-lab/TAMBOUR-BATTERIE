@@ -260,6 +260,9 @@ class PupitreMackie(BASE.Pupitre):
                 self.nrpn_piste(old_slot, "pfx:%d" % old_k, 0.0)
                 self.mpk_effets_ordre = [x for x in self.mpk_effets_ordre if x != (old_k, old_slot)]
             slot = self.ipad_sel
+            # La page EFFETS suit la banque jouée : A -> STRAWBERRY (0),
+            # B -> VANILLA (1), pour que la barre de l'effet soit visible.
+            self.nrpn_piste(slot, "pfxpage:%d" % (0 if k < 8 else 1), 1.0)
             self.nrpn_piste(slot, "pfx:%d" % k, 1.0)
             self.mpk_effets_tenus[cle] = (k, slot)
             self.mpk_effets_ordre.append((k, slot))

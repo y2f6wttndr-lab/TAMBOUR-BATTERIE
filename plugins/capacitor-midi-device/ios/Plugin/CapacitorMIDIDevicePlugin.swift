@@ -126,30 +126,21 @@ public class CapacitorMIDIDevicePlugin: CAPPlugin, CAPBridgedPlugin {
       bytes.append(UInt8(value))
     }
 
-    // [TAMBOUR MULTI-ENTRÉES] la sortie est choisie par son NOM (les sources et les
-    // destinations CoreMIDI ne sont pas forcément dans le même ordre quand plusieurs
-    // appareils coexistent). Repli sur l'ancien indice si aucun nom ne correspond.
-    var destination: MIDIEndpointRef = 0
-    if let targetName = call.getString("deviceName"), !targetName.isEmpty {
-      for candidate in listAvailableDestinations() where getSourceName(candidate) == targetName {
-        destination = candidate
-        break
-      }
+    // Le routage des sorties revient à l'indice d'origine : c'est lui qui pilotait correctement
+    // les voyants SMC avant le fork. L'adressage par nom essayé pour le multi-entrées pouvait
+    // envoyer les retours de LED au mauvais boîtier quand deux appareils partagent un nom.
+    let requestedDeviceNumber = call.getInt("deviceNumber")
+    let targetDeviceNumber = requestedDeviceNumber ?? activeDeviceNumber
+    guard let targetDeviceNumber = targetDeviceNumber else {
+      call.reject("No MIDI output device selected")
+      return
     }
-    if destination == 0 {
-      let requestedDeviceNumber = call.getInt("deviceNumber")
-      let targetDeviceNumber = requestedDeviceNumber ?? activeDeviceNumber
-      guard let targetDeviceNumber = targetDeviceNumber else {
-        call.reject("No MIDI output device selected")
-        return
-      }
-      let destinations = listAvailableDestinations()
-      guard destinations.indices.contains(targetDeviceNumber) else {
-        call.reject("Invalid output deviceNumber")
-        return
-      }
-      destination = destinations[targetDeviceNumber]
+    let destinations = listAvailableDestinations()
+    guard destinations.indices.contains(targetDeviceNumber) else {
+      call.reject("Invalid output deviceNumber")
+      return
     }
+    let destination = destinations[targetDeviceNumber]
     var packetList = MIDIPacketList()
     var sendStatus: OSStatus = -1
 

@@ -13,7 +13,7 @@ const ROOT = path.resolve(__dirname, '..');
 const lire = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
 function contexteMidi(avecWebMidi, modePont) {
-  const appels = { hit: 0, on: 0, off: 0, follow: 0, sync: 0, pulse: 0 };
+  const appels = { hit: 0, on: 0, off: 0, follow: 0, sync: 0, pulse: 0, start: 0, cont: 0, stop: 0 };
   const navigator = {};
   if (avecWebMidi) {
     navigator.requestMIDIAccess = async () => ({ inputs: new Map(), outputs: new Map(), addEventListener() {} });
@@ -26,7 +26,10 @@ function contexteMidi(avecWebMidi, modePont) {
     ctx: { currentTime: 0 }, KIND: ['drum', 'fm'],
     hit() { appels.hit++; }, noteOn() { appels.on++; }, noteOff() { appels.off++; },
     ctl() {}, allOff() {},
-    ext: { follow() { appels.follow++; }, pulse() { appels.pulse++; } },
+    ext: {
+      follow() { appels.follow++; }, pulse() { appels.pulse++; },
+      start() { appels.start++; }, cont() { appels.cont++; }, stop() { appels.stop++; }
+    },
     sync: { set() { appels.sync++; } }
   };
   const ST = { clockIn: 2, smcNames: {}, learnMode: false, ledMode: 'notes', autoSmc: true, smcSwap: false, smcProfile: true };
@@ -77,6 +80,16 @@ dispo.ST.clockIn = 0;
 dispo.MIDI.test.onMsg([0xF8], {}, 0);
 assert.strictEqual(dispo.appels.follow, 2);
 assert.strictEqual(dispo.appels.sync, 2);
+
+/* transport : quand HORLOGE RECEIVE est actif, FA/FB/FC doivent piloter le moteur */
+dispo.ST.clockIn = 2;
+dispo.MIDI.test.onMsg([0xFA], {}, 0);
+assert.strictEqual(dispo.appels.start, 1, 'FA reçu : TB.ext.start()');
+dispo.MIDI.test.onMsg([0xFB], {}, 0);
+assert.strictEqual(dispo.appels.cont, 1, 'FB reçu : TB.ext.cont()');
+dispo.MIDI.test.onMsg([0xFC], {}, 0);
+assert.strictEqual(dispo.appels.stop, 1, 'FC reçu : TB.ext.stop()');
+dispo.ST.clockIn = 0;
 
 /* moniteur : rien n'est formaté ni empilé tant qu'il est fermé */
 assert.strictEqual(dispo.MIDI.monRev, 0);

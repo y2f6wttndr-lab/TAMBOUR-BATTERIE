@@ -322,16 +322,75 @@
 
   // Le module ne dit pas de quelle entrée vient le message : on le remet
   // UNE seule fois, à la dernière entrée ouverte qui a un écouteur.
-  function onNativeMessage(m) {
-    var bytes = toBytes(m);
-    if (!bytes) return;
-    T.received = (T.received || 0) + 1;
+  //
+  // Un paquet CoreMIDI peut contenir PLUSIEURS messages : surtout le flux
+  // d'horloge (F8 F8 …), avec le FA/FC (départ/arrêt) glissé dans le même
+  // paquet. Web MIDI délivre toujours UN message par événement ; sans ce
+  // découpage, midi.js ne lisait que le premier octet (F8) et perdait le
+  // START/STOP qui suivait. On refait donc le travail d'un parseur MIDI.
+  var paquet = { enCours: null, attendus: 0, dernier: 0, sysex: false };
+
+  function viderMessage() { paquet.enCours = null; paquet.attendus = 0; }
+
+  function emettreMessage(bytes) {
     var target = null;
     for (var i = opened.length - 1; i >= 0; i--) {
       if (opened[i].state === 'connected' && opened[i]._hasMidiListener()) { target = opened[i]; break; }
     }
     if (!target) return;
     target.dispatchEvent({ type: 'midimessage', data: bytes, timeStamp: performance.now(), receivedTime: performance.now() });
+  }
+
+  function longueurMessage(status) {
+    if (status >= 0xF0) {
+      if (status === 0xF1 || status === 0xF3) return 1;
+      if (status === 0xF2) return 2;
+      return 0;                       // F6 et les statuts sans donnée sont émis seuls
+    }
+    var h = status & 0xF0;
+    return (h === 0xC0 || h === 0xD0) ? 1 : 2;
+  }
+
+  // Octet par octet, comme le veut la norme MIDI : un message réel (F8…FF) peut
+  // s'intercaler entre le statut et les données d'un message de canal, et un
+  // message peut continuer dans le paquet suivant.
+  function decoderOctets(bytes) {
+    for (var i = 0; i < bytes.length; i++) {
+      var b = bytes[i];
+      // horloge, FA, FB, FC… : un octet, toujours entier, même au milieu d'un autre message
+      if (b >= 0xF8) { emettreMessage(Uint8Array.of(b)); continue; }
+      if (paquet.sysex) { if (b === 0xF7) paquet.sysex = false; continue; }   // SysEx ignoré (le pont ne le demande pas)
+      if (b === 0xF0) { paquet.sysex = true; viderMessage(); paquet.dernier = 0; continue; }
+      if (b >= 0x80) {
+        if (b >= 0xF0) paquet.dernier = 0;           // un statut système commun annule le running status
+        else paquet.dernier = b;
+        var len = longueurMessage(b);
+        if (!len) {
+          paquet.enCours = null; paquet.attendus = 0;
+          if (b === 0xF6) emettreMessage(Uint8Array.of(b));
+          continue;
+        }
+        paquet.enCours = [b]; paquet.attendus = len + 1; continue;
+      }
+      // octet de données
+      if (!paquet.enCours) {
+        if (!paquet.dernier) continue;               // donnée orpheline : rien à qui l'attacher
+        paquet.enCours = [paquet.dernier];
+        paquet.attendus = longueurMessage(paquet.dernier) + 1;
+      }
+      paquet.enCours.push(b);
+      if (paquet.enCours.length >= paquet.attendus) {
+        emettreMessage(Uint8Array.from(paquet.enCours));
+        paquet.enCours = null; paquet.attendus = 0;
+      }
+    }
+  }
+
+  function onNativeMessage(m) {
+    var bytes = toBytes(m);
+    if (!bytes) return;
+    T.received = (T.received || 0) + 1;
+    decoderOctets(bytes);
   }
 
   /* ---------- Démarrage ---------- */

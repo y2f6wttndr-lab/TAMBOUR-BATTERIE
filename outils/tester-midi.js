@@ -34,7 +34,7 @@ function contexteMidi(avecWebMidi, modePont, ports) {
     },
     sync: { set() { appels.sync++; } }
   };
-  const ST = { clockIn: 2, smcNames: {}, learnMode: false, ledMode: 'notes', autoSmc: true, smcSwap: false, smcProfile: true };
+  const ST = { clockIn: 2, smcNames: {}, learnMode: false, ledMode: 'notes', autoSmc: true, smcSwap: false, smcProfile: true, flash: new Array(8).fill(-1e9) };
   const ctx = vm.createContext({
     console, performance: { now: () => 0 },
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
@@ -42,6 +42,7 @@ function contexteMidi(avecWebMidi, modePont, ports) {
     navigator, window: modePont ? { TambourMIDI: { mode: modePont } } : {},
     ST,
     UI: { toast() {}, closePop() {} }, TB,
+    PAGES: { cur: () => 'mix', leds: () => new Array(32).fill(false), navLed: () => false, modeOn: () => false, D: {}, LIST: [], name: () => '', go() {}, stopClavKeys() {} },
     CTRL: { emit() {}, record() { return 0; }, recordEnd() {}, label: (x) => x, fire() {} }
   });
   for (const f of ['interface/outils-communs.js', 'interface/etat.js', 'interface/midi.js']) {
@@ -172,4 +173,23 @@ for (const attendu of ['.midi-appareils', '.midi-appareil.actif', '.midi-led', '
   assert(d && d.rxN === 0 && d.txN === 0, 'rebrancher un appareil doit repartir de compteurs à zéro');
 
   console.log('✓ tests MIDI : façade, notes simulées, désabonnement, absence d’accès direct et activité par appareil');
+})().catch((e) => { console.error(e); process.exitCode = 1; });
+
+/* Deux boîtiers SMC-Mixer distincts portent le même nom exact : l'application doit les
+ * garder comme deux appareils (le second reçoit la clé « SMC-Mixer #2 »), pas les fusionner. */
+(async () => {
+  const a = { id: 'in-SMC-Mixer#0', name: 'SMC-Mixer', state: 'connected' };
+  const b = { id: 'in-SMC-Mixer#1', name: 'SMC-Mixer', state: 'connected' };
+  const oa = { id: 'out-SMC-Mixer#0', name: 'SMC-Mixer', state: 'connected', send() {} };
+  const ob = { id: 'out-SMC-Mixer#1', name: 'SMC-Mixer', state: 'connected', send() {} };
+  const t = contexteMidi(true, 'natif', {
+    inputs: new Map([[a.id, a], [b.id, b]]),
+    outputs: new Map([[oa.id, oa], [ob.id, ob]])
+  });
+  await t.MIDI.setEnabled(true);
+  const smcs = t.MIDI.devices.filter((d) => d.smc);
+  assert.strictEqual(smcs.length, 2, 'deux SMC-Mixer de même nom doivent rester deux appareils');
+  assert.notStrictEqual(smcs[0].key, smcs[1].key, 'les deux SMC doivent avoir des clés distinctes');
+  assert(smcs.some((d) => /#2$/.test(d.key)), 'le second SMC doit être distingué par #2');
+  console.log('✓ MIDI : deux SMC-Mixer de même nom restent deux appareils distincts dans l’application');
 })().catch((e) => { console.error(e); process.exitCode = 1; });

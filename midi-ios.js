@@ -144,9 +144,13 @@
 
   /* ---------- Ports ---------- */
 
+  // Identifiant unique par source/destination : deux SMC-Mixer distincts portent le même nom
+  // (les deux s'appellent « SMC-Mixer ») mais ont deux indices natifs différents. C'est l'app
+  // qui sépare ensuite les doublons par leur nom (« SMC-Mixer #2 »).
+  function portKey(kind, name, index) { return kind + '-' + name + '#' + index; }
   function makeInput(name, index) {
     var port = new Emitter();
-    port.id = 'in-' + name;
+    port.id = portKey('in', name, index);
     port.name = name;
     port.manufacturer = '';
     port.version = '';
@@ -168,7 +172,7 @@
 
   function makeOutput(name, index) {
     var port = new Emitter();
-    port.id = 'out-' + name;
+    port.id = portKey('out', name, index);
     port.name = name;
     port.manufacturer = '';
     port.version = '';
@@ -253,10 +257,11 @@
   function syncPorts(names) {
     names = names || [];
     var changed = [];
-    var seen = {};
+    var wanted = Object.create(null);
     names.forEach(function (name, i) {
-      seen[name] = true;
-      var inp = access.inputs.get('in-' + name);
+      var inId = portKey('in', name, i);
+      wanted[inId] = true;
+      var inp = access.inputs.get(inId);
       if (!inp) {
         inp = makeInput(name, i);
         access.inputs.set(inp.id, inp);
@@ -266,7 +271,9 @@
         if (inp.state !== 'connected') { inp.state = 'connected'; changed.push(inp); }
       }
       if (T.outputsMirrorInputs !== false) {
-        var out = access.outputs.get('out-' + name);
+        var outId = portKey('out', name, i);
+        wanted[outId] = true;
+        var out = access.outputs.get(outId);
         if (!out) {
           out = makeOutput(name, i);
           access.outputs.set(out.id, out);
@@ -279,7 +286,7 @@
     });
     [access.inputs, access.outputs].forEach(function (map) {
       Array.from(map.values()).forEach(function (p) {
-        if (!seen[p.name]) {
+        if (!wanted[p.id]) {
           p.state = 'disconnected';
           p.connection = 'closed';
           map.delete(p.id);

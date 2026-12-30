@@ -346,12 +346,55 @@ const REG = (() => {
     midi() {
       const st = h('span', { class: 'rtxt' });
       live.push(() => { st.textContent = MIDI.status; });
+      // [APPAREILS MIDI] un appareil par ligne, avec ce qui a réellement circulé depuis son branchement.
+      // Les diodes sont alimentées par MIDI.devices (rxDernier / txDernier), relevé sur le flux brut dans midi.js :
+      // une trame NRPN du Pi ou une horloge allume donc aussi « REÇU », même si elle n'est pas un contrôle joué.
+      const liste = h('div', { class: 'midi-appareils' });
+      const lignes = new Map();
+      const D = (MIDI.devices || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'fr'));
+      if (!D.length) liste.append(h('div', { class: 'rnote midi-vide' }, MIDI.actif ? 'AUCUN APPAREIL MIDI CONNECTÉ.' : 'MIDI ÉTEINT · ACTIVEZ MIDI POUR VOIR LES APPAREILS CONNECTÉS.'));
+      else liste.append(h('div', { class: 'midi-entete' }, h('span', {}, 'APPAREIL CONNECTÉ'), h('span', {}, 'MESSAGES REÇUS'), h('span', {}, 'MESSAGES ENVOYÉS')));
+      D.forEach((d) => {
+        const diodeRx = h('i', { class: 'led midi-led', 'aria-hidden': 'true' });
+        const diodeTx = h('i', { class: 'led midi-led', 'aria-hidden': 'true' });
+        const nbRx = h('span', { class: 'midi-nb' }, '0');
+        const nbTx = h('span', { class: 'midi-nb' }, '0');
+        const roles = [];
+        if (d.ins) roles.push('ENTRÉE');
+        if (d.outs) roles.push('SORTIE');
+        if (d.smc) roles.push('SMC');
+        if (d.virtuel) roles.push('VIRTUEL');
+        const ligne = h('div', { class: 'midi-appareil' },
+          h('div', { class: 'midi-app-nom' }, h('b', {}, d.name), h('span', { class: 'rnote midi-meta' }, roles.join(' · ') || 'MIDI')),
+          h('span', { class: 'midi-act', title: 'La diode s’allume à chaque message MIDI reçu de cet appareil' }, diodeRx, nbRx),
+          h('span', { class: 'midi-act', title: 'La diode s’allume à chaque message MIDI envoyé à cet appareil' }, diodeTx, nbTx));
+        lignes.set(d.key, { d, diodeRx, diodeTx, nbRx, nbTx, ligne });
+        liste.append(ligne);
+      });
+      live.push(() => {
+        const C = MIDI.devices || [];
+        if (C.length !== lignes.size) { rev = -1; return; }   // un appareil est arrivé ou parti : la page se redessine au tour suivant
+        const now = performance.now();
+        for (const d of C) {
+          const l = lignes.get(d.key);
+          if (!l) { rev = -1; continue; }
+          const rx = d.rxDernier == null ? -1e9 : d.rxDernier, tx = d.txDernier == null ? -1e9 : d.txDernier;
+          const rxOn = now - rx < 180, txOn = now - tx < 180;
+          l.diodeRx.classList.toggle('on', rxOn); l.diodeTx.classList.toggle('on', txOn);
+          l.ligne.classList.toggle('actif', rxOn || txOn);
+          const nrx = String(d.rxN || 0), ntx = String(d.txN || 0);
+          if (l.nbRx.textContent !== nrx) l.nbRx.textContent = nrx;
+          if (l.nbTx.textContent !== ntx) l.nbTx.textContent = ntx;
+        }
+      });
       return [
         line('MIDI', seg(['OFF', 'ON'], MIDI.actif ? 1 : 0, async (v) => {
           try { STORE.ecrireTexte('tambour5.midi', v ? 'oui' : 'non'); } catch (e) { /* stockage absent */ }
           await MIDI.setEnabled(!!v);
           open('midi');
         }), st),
+        line('APPAREILS CONNECTÉS', h('span', { class: 'rnote' }, 'La diode s’allume à chaque message MIDI. Les compteurs repartent à zéro quand l’appareil est débranché ou l’app rechargée.')),
+        liste,
         h('p', { class: 'rpara' }, 'Un appareil MIDI branché est reconnu automatiquement. Le SMC-Mixer est pris en charge en mode Mackie automatique.')
       ];
     },

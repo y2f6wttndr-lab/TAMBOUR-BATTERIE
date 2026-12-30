@@ -29,6 +29,10 @@ const MIDI = (() => {
     acc: null, ok: false, status: navigator.requestMIDIAccess ? 'MIDI inactif · touchez ACTIVER' : 'Web MIDI indisponible sur ce navigateur (Safari, iPad, iPhone). Tout reste jouable au doigt.',
     ins: [], outs: [], maps: [], learn: null, tail: null, mon: [], monRev: 0, clock: 0, act: {}, smcSeen: false, navLearn: null, clkSrc: '', monOn: false, off: false
   };
+  // [ACTIVITÉ MIDI] compteurs et date du dernier message par appareil, relevés avant routage (M.act reste réservé au jeu).
+  const TRAFIC = new Map();
+  function trafic(pk) { let t = TRAFIC.get(pk); if (!t) { t = { rx: -1e9, tx: -1e9, rxN: 0, txN: 0 }; TRAFIC.set(pk, t); } return t; }
+  function noterTrafic(pk, sens) { const t = trafic(pk); t[sens] = performance.now(); t[sens + 'N']++; }
   const CK = { on: false, n: 0 };
   let clockTimer = 0;
   let followCache = null;
@@ -110,7 +114,7 @@ const MIDI = (() => {
       cfg(x.phys); dev(x); seen.add(x.phys);
       x.port.onmidimessage = (e) => onMsg(e.data, x, e.timeStamp);
     }
-    for (const k of [...devs.keys()]) if (!seen.has(k) && !devs.get(k).virtuel) devs.delete(k);   // appareils virtuels gardés
+    for (const k of [...devs.keys()]) if (!seen.has(k) && !devs.get(k).virtuel) { devs.delete(k); TRAFIC.delete(k); }   // appareils virtuels gardés
     for (const d of devs.values()) {
       d.ins = M.ins.filter((x) => x.phys === d.key); d.outs = M.outs.filter((o) => o.phys === d.key);
       d.smc = isSmcDev(d.key); d.own.clear(); d.leds.clear();
@@ -141,6 +145,7 @@ const MIDI = (() => {
   // ---------- réception ----------
   function onMsg(data, x, ts) {
     if (M.off) return;
+    noterTrafic(kOf(x), 'rx');   // avant tout routage : l'indicateur voit aussi les messages absorbés par NET.recv et les horloges
     const s = data[0];
     // horloge : mode 2 (TEMPO + POSITION) = le moteur suit le tempo et la position ; mode 1 = départ/arrêt seulement
     const follow = (ST.clockIn | 0) >= 2;
@@ -233,7 +238,7 @@ const MIDI = (() => {
   function removeVirtual(key) {
     const d = devs.get(key);
     if (!d || !d.virtuel) return false;
-    devs.delete(key); CTRL.emit('midi'); return true;
+    devs.delete(key); TRAFIC.delete(key); CTRL.emit('midi'); return true;
   }
 
   function perform(ev) {
@@ -515,7 +520,9 @@ const MIDI = (() => {
     return d;
   }
   const nomDe = (d) => { const n = String(cfg(d.key).nom || '').trim(); return n || d.name; };
-  function devList() { return [...devs.values()].map((d) => { const smc = isSmcDev(d.key); return { key: d.key, name: nomDe(d), port: d.name, virtuel: !!d.virtuel, kind: d.kind || '', smc, role: smc ? roleOf(d.key) : null, page: smc ? pageOf(d.key) : null, ins: d.ins.length, outs: d.outs.length }; }); }
+  function devList() {
+    return [...devs.values()].map((d) => { const smc = isSmcDev(d.key), t = trafic(d.key); return { key: d.key, name: nomDe(d), port: d.name, virtuel: !!d.virtuel, kind: d.kind || '', smc, role: smc ? roleOf(d.key) : null, page: smc ? pageOf(d.key) : null, ins: d.ins.length, outs: d.outs.length, rxDernier: t.rx, txDernier: t.tx, rxN: t.rxN, txN: t.txN }; });
+  }
 
   // ---------- SMC-Mixer (protocole Mackie Control, mode DAW du boîtier) ----------
   // Table vérifiée sur deux relevés faits avec le boîtier (MIDI learn « M-Wave SMC-Mixer Broadcast Mapping » et
@@ -582,7 +589,7 @@ const MIDI = (() => {
   // ---------- voyants ----------
   // Boutons : note-on vers TOUTES les sorties de l'appareil (127 = allumé, 0 = éteint ; le SMC ignore les note-off).
   // Appelé à chaque image : seul ce qui a changé est envoyé ; les boutons sont tous renvoyés toutes les 3 s (SMC rebranché…).
-  const send = (d, msg) => { for (const o of d.outs) { try { o.port.send(msg); } catch (e) { /* sortie fermée */ } } };
+  const send = (d, msg) => { let ok = false; for (const o of d.outs) { try { o.port.send(msg); ok = true; } catch (e) { /* sortie fermée */ } } if (ok) noterTrafic(d.key, 'tx'); };
   // ---------- horloge de sortie (ST.clockOut) : TAMBOUR envoie départ, impulsions (24 par noire) et arrêt aux appareils qui ne sont pas le SMC ----------
   // Les impulsions sont calées sur l'horloge audio (ctx.currentTime) et envoyées AVEC un horodatage Web MIDI (base performance.now) :
   // le port les émet à l'instant juste (Chrome), le pont midi-ios.js les planifie, au lieu de la gigue du setInterval.
@@ -592,8 +599,8 @@ const MIDI = (() => {
     if (!outs.length) { CK.on = false; return; }
     // repli sans horodatage si une sortie refuse le second argument (ou est déjà fermée)
     const all = (msg, ts) => outs.forEach((o) => {
-      try { if (ts != null) o.port.send(msg, ts); else o.port.send(msg); }
-      catch (e) { try { o.port.send(msg); } catch (e2) { /* sortie fermée */ } }
+      try { if (ts != null) o.port.send(msg, ts); else o.port.send(msg); noterTrafic(o.phys, 'tx'); }
+      catch (e) { try { o.port.send(msg); noterTrafic(o.phys, 'tx'); } catch (e2) { /* sortie fermée */ } }
     });
     const ctx = TB.ctx, b = TB.transport.beat(), play = !!TB.playing && !!ctx && b != null;
     // départ : FA tout de suite ; la première impulsion sera le temps 0 (si déjà en lecture, on repart de la position)
@@ -638,7 +645,7 @@ const MIDI = (() => {
   // ts : heure performance.now() de l'envoi (le séquenceur programme à l'avance) ; rend le nombre de sorties qui ont reçu le message
   function envoyer(dev, msg, ts) {
     if (!M.acc || M.off) return 0; let n = 0;
-    for (const o of M.outs) { if (dev ? o.key !== dev : isSmcDev(o.phys)) continue; try { if (ts != null) o.port.send(msg, ts); else o.port.send(msg); n++; } catch (e) { /* sortie fermée */ } }
+    for (const o of M.outs) { if (dev ? o.key !== dev : isSmcDev(o.phys)) continue; try { if (ts != null) o.port.send(msg, ts); else o.port.send(msg); n++; noterTrafic(o.phys, 'tx'); } catch (e) { /* sortie fermée */ } }
     return n;
   }
   const LIT = 130;   // durée (ms) du voyant de piste après une note

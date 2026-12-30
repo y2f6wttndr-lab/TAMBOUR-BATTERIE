@@ -274,6 +274,21 @@ canvas.spark { flex: 1 1 auto; min-width: 0; height: 14px; position: relative; f
 .led.on { background: var(--amb); box-shadow: 0 0 6px var(--amb); }
 .pn { font: 400 13px var(--lcd); color: var(--amb); min-width: 280px; }
 .mon { font: 400 12px/1.38 var(--lcd); color: var(--amb); text-shadow: 0 0 4px rgba(var(--amb-rgb), .6); background: var(--fond-dalle); border: 1px solid rgba(var(--amb-rgb), .3); padding: 8px 10px; height: 168px; overflow: hidden; margin: 0; white-space: pre; }
+/* [APPAREILS MIDI] liste et diodes d'activité de RÉGLAGES › MIDI */
+.midi-appareils { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 6px; max-width: 920px; }
+.midi-entete, .midi-appareil { display: grid; grid-template-columns: minmax(0, 1fr) 150px 150px; gap: 12px; align-items: center; }
+.midi-entete { padding: 0 12px 4px; font: 700 11px var(--lbl); letter-spacing: .1em; color: #F2C27A; }
+.midi-entete span:not(:first-child) { text-align: right; }
+.midi-appareil { min-height: 46px; padding: 7px 12px; border: 1px solid rgba(var(--amb-rgb), .22); border-radius: 4px; background: rgba(var(--amb-rgb), .035); box-sizing: border-box; }
+.midi-appareil.actif { border-color: rgba(var(--amb-rgb), .7); background: rgba(var(--amb-rgb), .1); box-shadow: 0 0 10px rgba(var(--amb-rgb), .12); }
+.midi-app-nom { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.midi-app-nom b { font: 700 14px var(--lbl); letter-spacing: .04em; color: var(--amb); overflow-wrap: anywhere; }
+.midi-meta { letter-spacing: .06em; text-transform: uppercase; }
+.midi-act { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+.midi-led { width: 13px; height: 13px; }
+.midi-appareil .midi-led.on { background: var(--amb); box-shadow: 0 0 9px var(--amb); }
+.midi-nb { min-width: 44px; text-align: right; font: 400 14px var(--lcd); color: var(--amb); text-shadow: 0 0 5px rgba(var(--amb-rgb), .55); }
+.midi-vide { padding: 10px 12px; border: 1px dashed rgba(var(--amb-rgb), .25); border-radius: 4px; }
 .maps { display: flex; flex-direction: column; margin-top: 8px; }
 .mrow { display: grid; grid-template-columns: 250px 1fr 104px 96px 64px 40px; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(var(--amb-rgb),.12); font: 400 12px var(--lcd); color: var(--amb); }
 .mrow.mh { font: 700 11px var(--lbl); color: #F2C27A; letter-spacing: .1em; }
@@ -1149,6 +1164,14 @@ html.p4 .p4-reg-box .scr.reg .rnote { font-size: 8px; line-height: 1.2; }
 html.p4 .p4-reg-box .scr.reg .sbtn { min-height: 22px; font-size: 9px; padding: 3px 6px; }
 html.p4 .p4-reg-box .scr.reg .seg { gap: 0; }
 html.p4 .p4-reg-box .scr.reg .rscreen { overflow: hidden; }
+html.p4 .p4-reg-box .midi-entete, html.p4 .p4-reg-box .midi-appareil { grid-template-columns: minmax(0, 1fr) 48px 48px; gap: 4px; }
+html.p4 .p4-reg-box .midi-entete { padding: 0 4px 2px; font-size: 7px; }
+html.p4 .p4-reg-box .midi-appareil { min-height: 0; padding: 2px 4px; }
+html.p4 .p4-reg-box .midi-app-nom b { font-size: 9px; }
+html.p4 .p4-reg-box .midi-meta { font-size: 7px; }
+html.p4 .p4-reg-box .midi-nb { min-width: 20px; font-size: 9px; }
+html.p4 .p4-reg-box .midi-led { width: 7px; height: 7px; }
+html.p4 .p4-reg-box .midi-act { gap: 3px; }
 /* page ÉDITION en portrait : la forme d'onde et les automatisations prennent l'écran de la matrice */
 .p4-edit-box, .p4-fx-box { display: none; position: relative; flex: 1; min-height: 0; }
 html.p4 .scr.pistes.pg-edit .p4-edit-box { display: block; }

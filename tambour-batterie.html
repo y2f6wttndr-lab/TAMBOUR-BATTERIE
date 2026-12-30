@@ -1156,6 +1156,21 @@ canvas.spark { flex: 1 1 auto; min-width: 0; height: 14px; position: relative; f
 .led.on { background: var(--amb); box-shadow: 0 0 6px var(--amb); }
 .pn { font: 400 13px var(--lcd); color: var(--amb); min-width: 280px; }
 .mon { font: 400 12px/1.38 var(--lcd); color: var(--amb); text-shadow: 0 0 4px rgba(var(--amb-rgb), .6); background: var(--fond-dalle); border: 1px solid rgba(var(--amb-rgb), .3); padding: 8px 10px; height: 168px; overflow: hidden; margin: 0; white-space: pre; }
+/* [APPAREILS MIDI] liste et diodes d'activité de RÉGLAGES › MIDI */
+.midi-appareils { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 6px; max-width: 920px; }
+.midi-entete, .midi-appareil { display: grid; grid-template-columns: minmax(0, 1fr) 150px 150px; gap: 12px; align-items: center; }
+.midi-entete { padding: 0 12px 4px; font: 700 11px var(--lbl); letter-spacing: .1em; color: #F2C27A; }
+.midi-entete span:not(:first-child) { text-align: right; }
+.midi-appareil { min-height: 46px; padding: 7px 12px; border: 1px solid rgba(var(--amb-rgb), .22); border-radius: 4px; background: rgba(var(--amb-rgb), .035); box-sizing: border-box; }
+.midi-appareil.actif { border-color: rgba(var(--amb-rgb), .7); background: rgba(var(--amb-rgb), .1); box-shadow: 0 0 10px rgba(var(--amb-rgb), .12); }
+.midi-app-nom { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.midi-app-nom b { font: 700 14px var(--lbl); letter-spacing: .04em; color: var(--amb); overflow-wrap: anywhere; }
+.midi-meta { letter-spacing: .06em; text-transform: uppercase; }
+.midi-act { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+.midi-led { width: 13px; height: 13px; }
+.midi-appareil .midi-led.on { background: var(--amb); box-shadow: 0 0 9px var(--amb); }
+.midi-nb { min-width: 44px; text-align: right; font: 400 14px var(--lcd); color: var(--amb); text-shadow: 0 0 5px rgba(var(--amb-rgb), .55); }
+.midi-vide { padding: 10px 12px; border: 1px dashed rgba(var(--amb-rgb), .25); border-radius: 4px; }
 .maps { display: flex; flex-direction: column; margin-top: 8px; }
 .mrow { display: grid; grid-template-columns: 250px 1fr 104px 96px 64px 40px; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(var(--amb-rgb),.12); font: 400 12px var(--lcd); color: var(--amb); }
 .mrow.mh { font: 700 11px var(--lbl); color: #F2C27A; letter-spacing: .1em; }
@@ -2031,6 +2046,14 @@ html.p4 .p4-reg-box .scr.reg .rnote { font-size: 8px; line-height: 1.2; }
 html.p4 .p4-reg-box .scr.reg .sbtn { min-height: 22px; font-size: 9px; padding: 3px 6px; }
 html.p4 .p4-reg-box .scr.reg .seg { gap: 0; }
 html.p4 .p4-reg-box .scr.reg .rscreen { overflow: hidden; }
+html.p4 .p4-reg-box .midi-entete, html.p4 .p4-reg-box .midi-appareil { grid-template-columns: minmax(0, 1fr) 48px 48px; gap: 4px; }
+html.p4 .p4-reg-box .midi-entete { padding: 0 4px 2px; font-size: 7px; }
+html.p4 .p4-reg-box .midi-appareil { min-height: 0; padding: 2px 4px; }
+html.p4 .p4-reg-box .midi-app-nom b { font-size: 9px; }
+html.p4 .p4-reg-box .midi-meta { font-size: 7px; }
+html.p4 .p4-reg-box .midi-nb { min-width: 20px; font-size: 9px; }
+html.p4 .p4-reg-box .midi-led { width: 7px; height: 7px; }
+html.p4 .p4-reg-box .midi-act { gap: 3px; }
 /* page ÉDITION en portrait : la forme d'onde et les automatisations prennent l'écran de la matrice */
 .p4-edit-box, .p4-fx-box { display: none; position: relative; flex: 1; min-height: 0; }
 html.p4 .scr.pistes.pg-edit .p4-edit-box { display: block; }
@@ -23078,6 +23101,10 @@ const MIDI = (() => {
     acc: null, ok: false, status: navigator.requestMIDIAccess ? 'MIDI inactif · touchez ACTIVER' : 'Web MIDI indisponible sur ce navigateur (Safari, iPad, iPhone). Tout reste jouable au doigt.',
     ins: [], outs: [], maps: [], learn: null, tail: null, mon: [], monRev: 0, clock: 0, act: {}, smcSeen: false, navLearn: null, clkSrc: '', monOn: false, off: false
   };
+  // [ACTIVITÉ MIDI] compteurs et date du dernier message par appareil, relevés avant routage (M.act reste réservé au jeu).
+  const TRAFIC = new Map();
+  function trafic(pk) { let t = TRAFIC.get(pk); if (!t) { t = { rx: -1e9, tx: -1e9, rxN: 0, txN: 0 }; TRAFIC.set(pk, t); } return t; }
+  function noterTrafic(pk, sens) { const t = trafic(pk); t[sens] = performance.now(); t[sens + 'N']++; }
   const CK = { on: false, n: 0 };
   let clockTimer = 0;
   let followCache = null;
@@ -23159,7 +23186,7 @@ const MIDI = (() => {
       cfg(x.phys); dev(x); seen.add(x.phys);
       x.port.onmidimessage = (e) => onMsg(e.data, x, e.timeStamp);
     }
-    for (const k of [...devs.keys()]) if (!seen.has(k) && !devs.get(k).virtuel) devs.delete(k);   // appareils virtuels gardés
+    for (const k of [...devs.keys()]) if (!seen.has(k) && !devs.get(k).virtuel) { devs.delete(k); TRAFIC.delete(k); }   // appareils virtuels gardés
     for (const d of devs.values()) {
       d.ins = M.ins.filter((x) => x.phys === d.key); d.outs = M.outs.filter((o) => o.phys === d.key);
       d.smc = isSmcDev(d.key); d.own.clear(); d.leds.clear();
@@ -23190,6 +23217,7 @@ const MIDI = (() => {
   // ---------- réception ----------
   function onMsg(data, x, ts) {
     if (M.off) return;
+    noterTrafic(kOf(x), 'rx');   // avant tout routage : l'indicateur voit aussi les messages absorbés par NET.recv et les horloges
     const s = data[0];
     // horloge : mode 2 (TEMPO + POSITION) = le moteur suit le tempo et la position ; mode 1 = départ/arrêt seulement
     const follow = (ST.clockIn | 0) >= 2;
@@ -23282,7 +23310,7 @@ const MIDI = (() => {
   function removeVirtual(key) {
     const d = devs.get(key);
     if (!d || !d.virtuel) return false;
-    devs.delete(key); CTRL.emit('midi'); return true;
+    devs.delete(key); TRAFIC.delete(key); CTRL.emit('midi'); return true;
   }
 
   function perform(ev) {
@@ -23564,7 +23592,9 @@ const MIDI = (() => {
     return d;
   }
   const nomDe = (d) => { const n = String(cfg(d.key).nom || '').trim(); return n || d.name; };
-  function devList() { return [...devs.values()].map((d) => { const smc = isSmcDev(d.key); return { key: d.key, name: nomDe(d), port: d.name, virtuel: !!d.virtuel, kind: d.kind || '', smc, role: smc ? roleOf(d.key) : null, page: smc ? pageOf(d.key) : null, ins: d.ins.length, outs: d.outs.length }; }); }
+  function devList() {
+    return [...devs.values()].map((d) => { const smc = isSmcDev(d.key), t = trafic(d.key); return { key: d.key, name: nomDe(d), port: d.name, virtuel: !!d.virtuel, kind: d.kind || '', smc, role: smc ? roleOf(d.key) : null, page: smc ? pageOf(d.key) : null, ins: d.ins.length, outs: d.outs.length, rxDernier: t.rx, txDernier: t.tx, rxN: t.rxN, txN: t.txN }; });
+  }
 
   // ---------- SMC-Mixer (protocole Mackie Control, mode DAW du boîtier) ----------
   // Table vérifiée sur deux relevés faits avec le boîtier (MIDI learn « M-Wave SMC-Mixer Broadcast Mapping » et
@@ -23631,7 +23661,7 @@ const MIDI = (() => {
   // ---------- voyants ----------
   // Boutons : note-on vers TOUTES les sorties de l'appareil (127 = allumé, 0 = éteint ; le SMC ignore les note-off).
   // Appelé à chaque image : seul ce qui a changé est envoyé ; les boutons sont tous renvoyés toutes les 3 s (SMC rebranché…).
-  const send = (d, msg) => { for (const o of d.outs) { try { o.port.send(msg); } catch (e) { /* sortie fermée */ } } };
+  const send = (d, msg) => { let ok = false; for (const o of d.outs) { try { o.port.send(msg); ok = true; } catch (e) { /* sortie fermée */ } } if (ok) noterTrafic(d.key, 'tx'); };
   // ---------- horloge de sortie (ST.clockOut) : TAMBOUR envoie départ, impulsions (24 par noire) et arrêt aux appareils qui ne sont pas le SMC ----------
   // Les impulsions sont calées sur l'horloge audio (ctx.currentTime) et envoyées AVEC un horodatage Web MIDI (base performance.now) :
   // le port les émet à l'instant juste (Chrome), le pont midi-ios.js les planifie, au lieu de la gigue du setInterval.
@@ -23641,8 +23671,8 @@ const MIDI = (() => {
     if (!outs.length) { CK.on = false; return; }
     // repli sans horodatage si une sortie refuse le second argument (ou est déjà fermée)
     const all = (msg, ts) => outs.forEach((o) => {
-      try { if (ts != null) o.port.send(msg, ts); else o.port.send(msg); }
-      catch (e) { try { o.port.send(msg); } catch (e2) { /* sortie fermée */ } }
+      try { if (ts != null) o.port.send(msg, ts); else o.port.send(msg); noterTrafic(o.phys, 'tx'); }
+      catch (e) { try { o.port.send(msg); noterTrafic(o.phys, 'tx'); } catch (e2) { /* sortie fermée */ } }
     });
     const ctx = TB.ctx, b = TB.transport.beat(), play = !!TB.playing && !!ctx && b != null;
     // départ : FA tout de suite ; la première impulsion sera le temps 0 (si déjà en lecture, on repart de la position)
@@ -23687,7 +23717,7 @@ const MIDI = (() => {
   // ts : heure performance.now() de l'envoi (le séquenceur programme à l'avance) ; rend le nombre de sorties qui ont reçu le message
   function envoyer(dev, msg, ts) {
     if (!M.acc || M.off) return 0; let n = 0;
-    for (const o of M.outs) { if (dev ? o.key !== dev : isSmcDev(o.phys)) continue; try { if (ts != null) o.port.send(msg, ts); else o.port.send(msg); n++; } catch (e) { /* sortie fermée */ } }
+    for (const o of M.outs) { if (dev ? o.key !== dev : isSmcDev(o.phys)) continue; try { if (ts != null) o.port.send(msg, ts); else o.port.send(msg); n++; noterTrafic(o.phys, 'tx'); } catch (e) { /* sortie fermée */ } }
     return n;
   }
   const LIT = 130;   // durée (ms) du voyant de piste après une note
@@ -32474,12 +32504,55 @@ const REG = (() => {
     midi() {
       const st = h('span', { class: 'rtxt' });
       live.push(() => { st.textContent = MIDI.status; });
+      // [APPAREILS MIDI] un appareil par ligne, avec ce qui a réellement circulé depuis son branchement.
+      // Les diodes sont alimentées par MIDI.devices (rxDernier / txDernier), relevé sur le flux brut dans midi.js :
+      // une trame NRPN du Pi ou une horloge allume donc aussi « REÇU », même si elle n'est pas un contrôle joué.
+      const liste = h('div', { class: 'midi-appareils' });
+      const lignes = new Map();
+      const D = (MIDI.devices || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'fr'));
+      if (!D.length) liste.append(h('div', { class: 'rnote midi-vide' }, MIDI.actif ? 'AUCUN APPAREIL MIDI CONNECTÉ.' : 'MIDI ÉTEINT · ACTIVEZ MIDI POUR VOIR LES APPAREILS CONNECTÉS.'));
+      else liste.append(h('div', { class: 'midi-entete' }, h('span', {}, 'APPAREIL CONNECTÉ'), h('span', {}, 'MESSAGES REÇUS'), h('span', {}, 'MESSAGES ENVOYÉS')));
+      D.forEach((d) => {
+        const diodeRx = h('i', { class: 'led midi-led', 'aria-hidden': 'true' });
+        const diodeTx = h('i', { class: 'led midi-led', 'aria-hidden': 'true' });
+        const nbRx = h('span', { class: 'midi-nb' }, '0');
+        const nbTx = h('span', { class: 'midi-nb' }, '0');
+        const roles = [];
+        if (d.ins) roles.push('ENTRÉE');
+        if (d.outs) roles.push('SORTIE');
+        if (d.smc) roles.push('SMC');
+        if (d.virtuel) roles.push('VIRTUEL');
+        const ligne = h('div', { class: 'midi-appareil' },
+          h('div', { class: 'midi-app-nom' }, h('b', {}, d.name), h('span', { class: 'rnote midi-meta' }, roles.join(' · ') || 'MIDI')),
+          h('span', { class: 'midi-act', title: 'La diode s’allume à chaque message MIDI reçu de cet appareil' }, diodeRx, nbRx),
+          h('span', { class: 'midi-act', title: 'La diode s’allume à chaque message MIDI envoyé à cet appareil' }, diodeTx, nbTx));
+        lignes.set(d.key, { d, diodeRx, diodeTx, nbRx, nbTx, ligne });
+        liste.append(ligne);
+      });
+      live.push(() => {
+        const C = MIDI.devices || [];
+        if (C.length !== lignes.size) { rev = -1; return; }   // un appareil est arrivé ou parti : la page se redessine au tour suivant
+        const now = performance.now();
+        for (const d of C) {
+          const l = lignes.get(d.key);
+          if (!l) { rev = -1; continue; }
+          const rx = d.rxDernier == null ? -1e9 : d.rxDernier, tx = d.txDernier == null ? -1e9 : d.txDernier;
+          const rxOn = now - rx < 180, txOn = now - tx < 180;
+          l.diodeRx.classList.toggle('on', rxOn); l.diodeTx.classList.toggle('on', txOn);
+          l.ligne.classList.toggle('actif', rxOn || txOn);
+          const nrx = String(d.rxN || 0), ntx = String(d.txN || 0);
+          if (l.nbRx.textContent !== nrx) l.nbRx.textContent = nrx;
+          if (l.nbTx.textContent !== ntx) l.nbTx.textContent = ntx;
+        }
+      });
       return [
         line('MIDI', seg(['OFF', 'ON'], MIDI.actif ? 1 : 0, async (v) => {
           try { STORE.ecrireTexte('tambour5.midi', v ? 'oui' : 'non'); } catch (e) { /* stockage absent */ }
           await MIDI.setEnabled(!!v);
           open('midi');
         }), st),
+        line('APPAREILS CONNECTÉS', h('span', { class: 'rnote' }, 'La diode s’allume à chaque message MIDI. Les compteurs repartent à zéro quand l’appareil est débranché ou l’app rechargée.')),
+        liste,
         h('p', { class: 'rpara' }, 'Un appareil MIDI branché est reconnu automatiquement. Le SMC-Mixer est pris en charge en mode Mackie automatique.')
       ];
     },

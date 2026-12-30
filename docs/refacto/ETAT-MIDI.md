@@ -56,3 +56,41 @@ entrée dans les deux cas.
 - ESLint : 0 erreur.
 - Chargement headless Edge : DOM rendu, aucune erreur JavaScript.
 - Aucun test sur port MIDI physique ni sur iPad dans ce lot.
+
+## Appareils connectés et activité MIDI (30/12/2026)
+
+RÉGLAGES › MIDI affiche maintenant un appareil par ligne : nom, type (ENTRÉE,
+SORTIE, SMC, VIRTUEL), deux diodes **REÇU** et **ENVOYÉ** et leurs compteurs.
+
+- `MIDI.devices` expose `rxDernier`, `txDernier`, `rxN`, `txN`.
+- `onMsg` compte le message brut reçu avant le routage : une horloge F8 et une
+  trame NRPN absorbée par `NET.recv` allument donc aussi REÇU. M.act, lui, ne
+  retient toujours que les messages routés vers le jeu.
+- Les envois qui comptent : `send` (voyants, faders), `envoyer` (notes du
+  sampler) et l'horloge de sortie. Un appareil retiré par `bind()` ou
+  `removeVirtual()` perd son compteur.
+- Chaque diode s'allume 180 ms à chaque message. Les compteurs repartent à
+  zéro au débranchement ou au rechargement de l'application.
+- `midi-ios.js` avec `@eugabrielsilva/capacitor-midi-device` 8.0.1 : le module
+  iOS n'a qu'un `connectedSource` et `openDevice` déconnecte le précédent. Le
+  pont continue d'ouvrir les sources virtuelles d'abord ; les appareils restent
+  tous listés, mais sur iPad seule la dernière source ouverte peut allumer son
+  indicateur. C'est une limite du module natif, pas un état inventé par la page.
+
+### Vérifications
+
+- `outils/tester-midi.js` : compteurs RX (horloge F8 et trame NRPN), compteur
+  TX sur une sortie Web MIDI simulée, remise à zéro au débranchement.
+- Chrome headless, application réelle, deux entrées/sorties simulées
+  (`SMC-Mixer`, `Réseau iPad 1`) : diodes REÇU et ENVOYÉ, compteurs et rendu
+  contrôlés dans le DOM ; capture `.dsh-tmp/midi-page.png`.
+- Robustesse des messages du Pi : 24 751 messages injectés par l'entrée simulée
+  (trames NRPN réelles, noms inconnus jusqu'à 300 caractères, valeurs extrêmes,
+  canaux et temps réels variés, horloge intercalée) : aucune exception, app
+  toujours réactive, réponse `miroir:songs` émise.
+
+Le Pi ne parle pas Mackie Control : son pupitre émet les NRPN TAMBOUR du canal
+15 et la table fixe du canal 16. Le SMC-Mixer, lui, est reconnu par son nom et
+traite le pitch bend des canaux 1–8, les CC 16–23 et les notes Mackie. Les
+deux sources restent séparées par appareil ; forcer le Pi en `smc` sans changer
+son protocole ferait au contraire ignorer ses commandes.

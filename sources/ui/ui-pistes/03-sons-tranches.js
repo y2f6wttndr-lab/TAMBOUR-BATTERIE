@@ -7,6 +7,7 @@
     const ed = sonsBox.closest && sonsBox.closest('.edit'); if (ed) ed.classList.remove('sons');
     sonsI = -1;
   }
+  SONS.close = closeSons;   // [BANQUES → PAD] « ÉDITER · PAD » referme le panneau SONS avant d'ouvrir l'écran sampler
   // cut : couper les notes en cours (ouverture du panneau ou changement de piste) ; les redessins
   // qui suivent un choix (moteur, preset, banque) ne coupent PAS l'essai sonore lancé par l'appelant.
   function renderSons(i, cut) {
@@ -22,6 +23,7 @@
     // moteur de la piste (modules compris) et banques d'échantillons (ui-sons.js)
     // rouvrir sans perdre l'endroit où l'on était (listes de presets longues)
     const reopen = () => { const y = sonsBox.scrollTop; setTimeout(() => { if (sonsI !== i) return; renderSons(i); sonsBox.scrollTop = y; }, 30); };
+    SONS._reopen = reopen;   // [BANQUES] après import/nommage, ui-sons peut redessiner le panneau (nouvelle banque visible à gauche)
     // [TTS] Text to speech : le panneau SONS accueille la vue TTS complète (langues, voix, clavier, écoute,
     // enregistrement) et la matrice des pads (4 banques × 16), chaque pad gardant sa phrase figée, sa langue et sa voix.
     if (kv.type === 'tts' && i >= 4 && typeof PAROLE !== 'undefined' && PAROLE.panneauSons) {
@@ -47,21 +49,25 @@
     cols.append(colL, colR);
     sonsBox.append(cols);
     SONS.engineRow(colL, i, reopen); SONS.bankUI(colL, i, reopen);
-    const formations = (typeof SMARTFORM !== 'undefined') ? SMARTFORM.liste().filter((f) => SMARTFORM.estPossible(i, f.id)) : [];
+    if (kv.type === 'sample' && SONS.bankContentUI) SONS.bankContentUI(colR, i, reopen);   // [BANQUES] contenu du menu déroulant, à droite
+    // [ÉCHANTILLONS] ni styles, ni presets de synthèse, ni générateur DnB, ni actions « SON DANS LE STYLE » : la page
+    // ne garde que ce qui sert au sample (banque, JEU, DÉCOUPE, dossier SAMPLES).
+    const normaux = kv.type !== 'sample';
+    const formations = (normaux && typeof SMARTFORM !== 'undefined') ? SMARTFORM.liste().filter((f) => SMARTFORM.estPossible(i, f.id)) : [];
     const idsFormation = new Set(formations.map((f) => f.id));
     const styleCourant = ST.styles[i] || '';
-    if (st.styles.length) colL.append(h('div', { class: 'pop-s' }, 'STYLE'), seg([{ n: 'TOUS', v: '' }].concat(st.styles.map((x) => ({ n: x.n.toUpperCase(), v: x.id }))), idsFormation.has(styleCourant) ? '' : styleCourant, (v) => { ST.styles[i] = v; CTRL.saveSoon(); }));
+    if (normaux && st.styles.length) colL.append(h('div', { class: 'pop-s' }, 'STYLE'), seg([{ n: 'TOUS', v: '' }].concat(st.styles.map((x) => ({ n: x.n.toUpperCase(), v: x.id }))), idsFormation.has(styleCourant) ? '' : styleCourant, (v) => { ST.styles[i] = v; CTRL.saveSoon(); }));
     // [STYLES INTELLIGENTS] formations son + motif de l'ÉDITION : le bouton SON DANS LE STYLE les génère
-    if (formations.length) {
+    if (normaux && formations.length) {
       colL.append(h('div', { class: 'pop-s' }, 'STYLES INTELLIGENTS · SON + MOTIF'),
         seg([{ n: 'AUCUN', v: '' }].concat(formations.map((f) => ({ n: f.n, v: f.id }))), idsFormation.has(styleCourant) ? styleCourant : '', (v) => { ST.styles[i] = v; CTRL.saveSoon(); }));
     }
-    if (st.caracteres) {
+    if (normaux && st.caracteres) {
       colR.append(h('div', { class: 'pop-s' }, 'CARACTÈRE'));
       colR.append(seg([{ n: 'LIBRE', v: '' }].concat(st.caracteres.map((x) => ({ n: x.n.toUpperCase(), v: x.id }))), ST.chars[i] || '', (v) => { ST.chars[i] = v; CTRL.saveSoon(); }));
     }
-    const list = TB.preset.list(kv.type);
-    if (list.length) {
+    const list = normaux ? TB.preset.list(kv.type) : [];
+    if (normaux && list.length) {
       // le style du preset s'affiche à côté de PRESETS : c'est lui que reprend « SON DANS LE STYLE »
       const sl = st.styles.find((x) => x.id === kv.style), pTitle = 'PRESETS' + (sl ? ' · ' + sl.n.toUpperCase() : '');
       colR.append(h('div', { class: 'pop-s' }, pTitle));
@@ -72,22 +78,22 @@
         CTRL.audition(i); UI.kitRev++; reopen();
       }));
     }
-    // [SAMPLES] en mode ÉCHANTILLONS : arborescence du dossier TAMBOUR/SAMPLES + PRÉCOUTER (ui-sons.js)
-    if (SONS.samplesUI && kv.type === 'sample') SONS.samplesUI(colR, i, reopen);
     // [SONS DnB] générateur de basses Drum & Bass (ui-sons.js) : sous-genre + GÉNÉRER, le preset
     // créé entre dans PRESETS (ci-dessus) et répond à PRESET ◀ ▶ (controle.js : TB.preset.list)
-    if (SONS.dnbUI) SONS.dnbUI(colR, i, reopen);
+    if (normaux && SONS.dnbUI) SONS.dnbUI(colR, i, reopen);
     if (kv.type === 'voix' || kv.type === 'tts') {
       const inp = h('input', { class: 'txt', type: 'text', value: kv.p.text || '', placeholder: kv.type === 'tts' ? 'texte dit par la voix (PHRASE = TEXTE LIBRE)' : 'texte chanté (langue FR / EN US / ES / JA, paroles = TEXTE)', maxlength: 120 });
       inp.addEventListener('change', () => { TB.setParam(i, 'text', inp.value); TB.commit(); TB.save(); });
       colR.append(h('div', { class: 'pop-s' }, 'TEXTE'), inp);
     }
-    const row = h('div', { class: 'pop-row' });
-    // [PISTE] enregistrer d'un coup le son ET le motif de cette piste (rappelés ensemble depuis MÉMOIRE › SONS)
-    colR.append(h('div', { class: 'pop-row' }, pbtn('ENREGISTRER SON + MOTIF', () => { const s = ST.sel | 0; const nm = MEM.freeName ? MEM.freeName(s) : 'T' + (s + 1); if (MEM.saveSound(s, nm, true)) toast('SON + MOTIF ENREGISTRÉS : ' + nm + ' · T' + (s + 1)); })));
-    row.append(pbtn('SON DANS LE STYLE', () => { CTRL.fire('rstyle:' + i); UI.kitRev++; reopen(); }), pbtn('TOUT ALÉATOIRE', () => { CTRL.fire('rfull:' + i); UI.kitRev++; }),
-      pbtn('◀ PRESET', () => { CTRL.fire('preset:' + i + ':-1'); UI.kitRev++; }), pbtn('PRESET ▶', () => { CTRL.fire('preset:' + i + ':+1'); UI.kitRev++; }));
-    colR.append(row);
+    if (normaux) {
+      const row = h('div', { class: 'pop-row' });
+      // [PISTE] enregistrer d'un coup le son ET le motif de cette piste (rappelés ensemble depuis MÉMOIRE › SONS)
+      colR.append(h('div', { class: 'pop-row' }, pbtn('ENREGISTRER SON + MOTIF', () => { const s = ST.sel | 0; const nm = MEM.freeName ? MEM.freeName(s) : 'T' + (s + 1); if (MEM.saveSound(s, nm, true)) toast('SON + MOTIF ENREGISTRÉS : ' + nm + ' · T' + (s + 1)); })));
+      row.append(pbtn('SON DANS LE STYLE', () => { CTRL.fire('rstyle:' + i); UI.kitRev++; reopen(); }), pbtn('TOUT ALÉATOIRE', () => { CTRL.fire('rfull:' + i); UI.kitRev++; }),
+        pbtn('◀ PRESET', () => { CTRL.fire('preset:' + i + ':-1'); UI.kitRev++; }), pbtn('PRESET ▶', () => { CTRL.fire('preset:' + i + ':+1'); UI.kitRev++; }));
+      colR.append(row);
+    }
     sonsBox.classList.add('on');
     if (sonsBox.parentNode) sonsBox.parentNode.classList.add('sons');
     const ed = sonsBox.closest && sonsBox.closest('.edit'); if (ed) ed.classList.add('sons');
@@ -157,9 +163,14 @@
     const sval = h('div', { class: 'sval' }, plab, pgauge, pnum);
     // [COULEURS ÉCRANS] jauge en vert, libellé et valeur en bleu : voir interface/colors.css (--cube-vert, --cube-bleu)
     const oled = h('div', { class: 'oled small2', role: 'button', 'aria-label': 'Choisir T' + (i + 1) }, spark, sval, h('div', { class: 'pix' }));
-    // [PETIT GRAPH] toucher le graphique d'une tranche choisit la piste ET rend les 8 potentiomètres
-    // aux paramètres du son de cette piste (même si les molettes étaient sur la matrice ou les effets).
-    press(oled, { tap: () => { CTRL.fire('sel:' + i); if (E && E.reglagesSon) E.reglagesSon(true); } });
+    // [PETITS ÉCRANS · MOLETTE / TACTILE] le réglage affiché se règle directement sur le petit écran :
+    // molette de la souris (2 % par cran, 0,5 % avec Maj ; une valeur pour une liste ou un entier)
+    // ou glisser vertical au doigt (Maj ou 2e doigt = fin). La cible est relue à chaque geste : elle suit
+    // la page en cours, exactement comme le V-pot SMC de même rang (PAGES.vpotInfo).
+    // L'appui simple garde son rôle : toucher le graphique d'une tranche choisit la piste ET rend les
+    // 8 potentiomètres aux paramètres du son de cette piste (même si les molettes étaient sur la matrice
+    // ou les effets). tapEmpty : un petit écran sans réglage (case de séquenceur vide) reste sélectionnable.
+    drag(oled, () => { const pi = PAGES.vpotInfo(PAGES.cur(), i); return pi && pi.id; }, { range: 150, axis: 'y', tapEmpty: true, tap: () => { CTRL.fire('sel:' + i); if (E && E.reglagesSon) E.reglagesSon(true); } });
     // [MIXEUR] plus de bouton FILTRE sous les faders : la tranche s'arrête à la plaque du fader
     const el = h('div', { class: 'strip ecran' }, oled, h('div', { class: 'sfader' }, fz, h('div', { class: 'ksmc' }, kM, kS, kR, kE)));
     let last = '', lastVal = '', lastDmq = '', lastVu = '', sel = null, vuLvl = 0, wf = new Float32Array(128), grapheOn = true;

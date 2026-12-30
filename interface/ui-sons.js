@@ -14,6 +14,7 @@ const SONS = (() => {
   const toast = (t) => UI.toast(t);
   const mb = (b) => (b / 1048576 < 0.1 ? '<0,1' : (b / 1048576).toFixed(1).replace('.', ',')) + ' Mo';
   let busy = false;
+  let contenuOuvert = false;   // [BANQUES] le menu CONTENU (à droite) reste déployé après qu'une banque / un sample est choisi
   // [SAMPLE → PADS] découpe du sample sélectionné (bouton LOAD, ou CLAVIER pour un loop) : AUTO = points de coupe
   // analysés, 1/2 à 1/64 = nombre de morceaux égaux (2 à 64), répartis sur les pads du sampler.
   const DECOUPES = [{ n: 'AUTO', v: 'auto' }, { n: '1/2', v: 2 }, { n: '1/4', v: 4 }, { n: '1/8', v: 8 }, { n: '1/16', v: 16 }, { n: '1/32', v: 32 }, { n: '1/64', v: 64 }];
@@ -53,13 +54,47 @@ const SONS = (() => {
     });
   }
 
+  // [BANQUES] nom proposé pour une importation : le dossier choisi, sinon le nom du fichier.
+  function nomDeBanque(files) {
+    const f = files && files[0]; if (!f) return 'MA BANQUE';
+    const parts = String(f.webkitRelativePath || f.name || '').split('/').filter(Boolean);
+    let nm = parts.length > 1 ? parts[0] : (parts[0] || 'MA BANQUE').replace(/\.[^.]+$/, '');
+    if (!(parts.length > 1) && files.length > 1) nm = 'MA BANQUE';
+    nm = nm.replace(/[^A-Za-z0-9À-ÿ _-]/g, ' ').replace(/\s+/g, ' ').trim();
+    return (nm || 'MA BANQUE').toUpperCase().slice(0, 36);
+  }
+  // [BANQUES] demande de nom (création, renommage, importation) : rend le nom en MAJUSCULES, ou null si annulé.
+  function demandeNom(titre, defaut, label) {
+    return new Promise((res) => {
+      let fini = false; const fin = (v) => { if (fini) return; fini = true; res(v); };
+      UI.pop(null, (p) => {
+        const inp = UI.h('input', { class: 'txt', type: 'text', maxlength: 40, value: defaut || '', placeholder: 'NOM DE LA BANQUE', 'aria-label': 'Nom de la banque' });
+        const val = () => {
+          const v = String(inp.value || '').trim().toUpperCase().slice(0, 40);
+          if (!v) { try { inp.focus(); } catch (e) { /* rien */ } return; }
+          fin(v); UI.closePop();
+        };
+        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); val(); } });
+        p.append(UI.h('div', { class: 'pop-t' }, titre), UI.h('div', { class: 'pop-row' }, inp),
+          UI.h('div', { class: 'pop-row' }, UI.pbtn(label || 'VALIDER', val), UI.pbtn('ANNULER', () => { fin(null); UI.closePop(); })));
+        setTimeout(() => { try { inp.focus(); inp.select(); } catch (e) { /* rien */ } }, 50);
+      }, { onClose: () => fin(null) });
+    });
+  }
   // ---------- importer puis mettre sur une piste ----------
-  async function importTo(files, i) {
+  async function importTo(files, i, nom) {
+    if (busy) { toast('IMPORT EN COURS…'); return null; }
+    // [BANQUES] samples audio importés : on demande le nom de la banque maintenant (un dossier propose son nom).
+    if (nom == null && files.length && files.every((f) => AUDIO.test(f.name || ''))) {
+      nom = await demandeNom('NOUVELLE BANQUE · NOM', nomDeBanque(files), 'IMPORTER');
+      if (nom == null) return null;
+    }
     if (busy) { toast('IMPORT EN COURS…'); return null; }
     busy = true;
     try {
-      const out = await SMP.importFiles(files, { progress: (t) => toast(t), onPreset: presetPicker });
+      const out = await SMP.importFiles(files, { progress: (t) => toast(t), onPreset: presetPicker, name: nom || undefined });
       const B = out[0]; if (i != null && B) assign(i, B);
+      if (i != null && typeof SONS !== 'undefined' && SONS._reopen) SONS._reopen();   // [BANQUES] montre la nouvelle banque dans le menu
       toast(out.length > 1 ? out.length + ' BANQUES IMPORTÉES' : 'BANQUE « ' + B.name.toUpperCase() + ' » · ' + B.zones.length + ' SON' + (B.zones.length > 1 ? 'S' : '') + (i != null ? ' → T' + (i + 1) : ''));
       return out;
     } catch (e) { toast('IMPORT IMPOSSIBLE : ' + String(e.message || e).toUpperCase()); console.warn(e); return null; }
@@ -76,6 +111,7 @@ const SONS = (() => {
   // déjà découpée ou multi-zones garde le jeu normal des zones de la banque.
   // LOAD : charge toujours le sample sélectionné (zone choisie), même dans une banque multi-zones.
   function setClavier(i, v, reopen) {
+    try { TB.allOff(); } catch (e) { /* rien */ }   // [ÉCOUTE] choisir une action coupe l'essai du sample
     TB.setParam(i, 'map', v);
     if (v && estLoop(SMP.get(ETAT.kit.v[i].p.bank))) { TB.setParam(i, 'smp', 0); }
     TB.commit(); TB.save(); UI.kitRev++; CTRL.emit('state', 'kit');
@@ -83,6 +119,7 @@ const SONS = (() => {
   }
   async function clavierLoop(i, B, reopen, ziChoisi) {
     if (sliceBusy) return;
+    try { TB.allOff(); } catch (e) { /* rien */ }   // [ÉCOUTE] LOAD coupe l'essai du sample ; aucun rejeu automatique après
     const zi = ziChoisi == null ? zoneSel(i, B) : ziChoisi, z = B.zones[zi];
     if (zi < 0 || !z || !B.samples[z.smp] || typeof PADS === 'undefined' || !PADS.ensure || typeof SMP.padSliceTo !== 'function') { setClavier(i, 1, reopen); return; }
     sliceBusy = true;
@@ -126,16 +163,17 @@ const SONS = (() => {
       TB.commit(); TB.save(); UI.kitRev++; CTRL.emit('state', 'kit');
       // le sampler montre la banque qui vient de recevoir les tranches, premier pad de la découpe choisi
       if (es) { es.bank = target; es.sel = target * 16 + Math.min(15, start); if (i >= 4) es.track = i; }
-      CTRL.saveSoon(); CTRL.audition(i);
+      CTRL.saveSoon();
     } catch (e) { console.warn('DÉCOUPE DU SAMPLE → PADS', e); setClavier(i, 1, null); }
     finally { sliceBusy = false; reopen(); }
   }
   // KIT → pistes 1–4 : grosse caisse, tom, caisse claire, charleston d'après les noms
   function kitToDrums(B) { const ord = SMP.kitOrder(B); for (let t = 0; t < 4; t++) assign(t, B, ord[t]); toast('KIT « ' + B.name.toUpperCase() + ' » SUR LES PISTES 1–4'); }
-  function pick(dir, i) {
+  function pick(dir, i, nom) {
+    try { TB.allOff(); } catch (e) { /* rien */ }   // [ÉCOUTE] ouvrir une importation coupe l'essai du sample
     const inp = UI.h('input', { type: 'file', multiple: true, accept: dir ? null : ACCEPT, style: 'display:none' });
     if (dir) { inp.webkitdirectory = true; inp.setAttribute('webkitdirectory', ''); }
-    inp.addEventListener('change', () => { const f = [...inp.files]; inp.remove(); if (f.length) importTo(f, i); });
+    inp.addEventListener('change', () => { const f = [...inp.files]; inp.remove(); if (f.length) importTo(f, i, nom); });
     document.body.append(inp); inp.click();
   }
   const canDir = () => 'webkitdirectory' in document.createElement('input') && !/iPad|iPhone|iPod/.test(navigator.userAgent);
@@ -145,12 +183,74 @@ const SONS = (() => {
     const kv = ETAT.kit.v[i], T = TB.types(i);
     p.append(UI.h('div', { class: 'pop-s' }, 'MOTEUR'), UI.seg(T.map((t) => ({ n: t.n, v: t.id })), kv.type, (v) => { if (v === ETAT.kit.v[i].type) return; TB.setType(i, v); UI.kitRev++; CTRL.emit('state', 'kit'); CTRL.audition(i); reopen(); }));
   }
+  // [BANQUES] efface une banque (après confirmation) et répare les pistes qui l'utilisaient.
+  function effacerBanque(i, B, reopen) {
+    if (!B || B.pads) { toast('BANQUE DE PADS : EFFACEMENT NON PERMIS ICI'); return; }
+    const users = []; for (let t = 0; t < 8; t++) { const q = ETAT.kit.v[t]; if (q && q.type === 'sample' && q.p && q.p.bank === B.id) users.push(t + 1); }
+    UI.pop(null, (p) => {
+      p.append(UI.h('div', { class: 'pop-t' }, 'EFFACER LA BANQUE « ' + B.name.toUpperCase() + ' » ?'),
+        UI.h('div', { class: 'pop-v' }, 'SUPPRIME ' + B.samples.length + ' SON(S)' + (users.length ? ' · UTILISÉE PAR T' + users.join(', T') : '') + '. ACTION DÉFINITIVE.'),
+        UI.h('div', { class: 'pop-row' }, UI.pbtn('EFFACER', async () => {
+          UI.closePop();
+          try { await SMP.remove(B.id); } catch (e) { /* rien */ }
+          for (let t = 0; t < 8; t++) {
+            const kv = ETAT.kit.v[t]; if (!kv || kv.type !== 'sample' || kv.p.bank !== B.id) continue;
+            const L = SMP.list();
+            if (L.length) assign(t, L[0]);
+            else { TB.setParam(t, 'bank', ''); TB.setParam(t, 'smp', 0); TB.commit(); }
+          }
+          if (ST.ech && ST.ech.loopEdit && ST.ech.loopEdit.bank === B.id) delete ST.ech.loopEdit;
+          contenuOuvert = false; UI.kitRev++; CTRL.emit('state', 'kit'); TB.save();
+          if (reopen) reopen();
+        }, 'warn'), UI.pbtn('ANNULER', UI.closePop)));
+    });
+  }
   function bankUI(p, i, reopen) {
     const kv = ETAT.kit.v[i]; if (kv.type !== 'sample') return;
     const L = SMP.list(), B = SMP.get(kv.p.bank);
     p.append(UI.h('div', { class: 'pop-s' }, 'BANQUE'));
-    if (L.length) p.append(UI.seg(L.map((b) => ({ n: b.name.toUpperCase().slice(0, 22) + ' · ' + b.zones.length, v: b.id })), kv.p.bank || '', (v) => { assign(i, SMP.get(v)); CTRL.audition(i); reopen(); }));
+    if (L.length) {
+      // [BANQUES · CASES] sous BANQUE, une case par banque créée (nom seul), dans une liste compacte défilante.
+      const cases = UI.h('div', { class: 'sons-bank-cases' });
+      for (const b of L) {
+        const it = UI.h('button', { class: 'sons-bank-case' + (b.id === kv.p.bank ? ' on' : ''), title: b.name + ' · ' + b.zones.length + ' SON' + (b.zones.length > 1 ? 'S' : '') }, String(b.name || 'BANQUE').toUpperCase().slice(0, 28));
+        UI.press(it, { tap: () => { contenuOuvert = true; try { TB.allOff(); } catch (e) { /* rien */ } assign(i, b); reopen(); } });
+        cases.append(it);
+      }
+      p.append(cases);
+    }
     else p.append(UI.h('div', { class: 'pop-v' }, 'Aucune banque. Importez des sons (WAV, AIFF, MP3, OGG, FLAC, M4A…), une SoundFont (.sf2), un SFZ ou un ZIP — ou glissez-les sur l’écran.'));
+    p.append(UI.h('div', { class: 'pop-row' },
+      UI.pbtn('NOUVELLE BANQUE', async () => {
+        try { TB.allOff(); } catch (e) { /* rien */ }
+        const nm = await demandeNom('NOUVELLE BANQUE · NOM', 'MA BANQUE', 'CHOISIR LES SAMPLES');
+        if (!nm) return; UI.closePop(); pick(false, i, nm);
+      }),
+      B ? UI.pbtn('RENOMMER', async () => {
+        try { TB.allOff(); } catch (e) { /* rien */ }
+        const nm = await demandeNom('RENOMMER LA BANQUE', B.name.toUpperCase(), 'VALIDER');
+        if (!nm) return; await SMP.rename(B.id, nm); UI.kitRev++; reopen();
+      }) : null,
+      B && !B.pads ? UI.pbtn('EFFACER BANQUE', () => effacerBanque(i, B, reopen)) : null,
+      B ? UI.pbtn('ÉDITER · PAD', async () => {
+        try { TB.allOff(); } catch (e) { /* rien */ }
+        try { if (typeof PADS !== 'undefined' && PADS.ensure) await PADS.ensure(); } catch (e) { /* rien */ }
+        const pb = (typeof PADS !== 'undefined' && PADS.banks) ? PADS.banks : null;
+        const bi = pb ? pb.findIndex((x) => x && x.id === kv.p.bank) : -1;
+        const zi0 = zoneSel(i, B); if (zi0 < 0) { toast('BANQUE VIDE'); return; }
+        const e = ST.ech && typeof ST.ech === 'object' ? ST.ech : (ST.ech = {});
+        e.vue = 2; e.track = i; if (e.n == null) e.n = 8;
+        if (bi >= 0) {
+          e.bank = bi; e.sel = bi * 16 + Math.max(0, Math.min(15, kv.p.smp | 0)); delete e.loopEdit;
+          CTRL.saveSoon();
+          if (typeof SONS !== 'undefined' && SONS.close) SONS.close();
+        } else {
+          // [BOUCLE] banque simple : éditeur du sample entier dans la page PAD (forme d'onde, DÉBUT/FIN, boucle, SAVE).
+          // Le panneau SONS reste ouvert derrière : après SAUVEGARDER on y revient pour choisir LOAD AUTO.
+          e.loopEdit = { bank: kv.p.bank, zone: zi0, i };
+        }
+        UI.show('sampler');
+      }) : null));
     p.append(UI.h('div', { class: 'pop-row' }, UI.pbtn('IMPORTER DES FICHIERS…', () => { UI.closePop(); pick(false, i); }), canDir() ? UI.pbtn('IMPORTER UN DOSSIER…', () => { UI.closePop(); pick(true, i); }) : null,
       B && B.kind === 'kit' && B.zones.length > 1 ? UI.pbtn('KIT → PISTES 1–4', () => { kitToDrums(B); reopen(); }) : null));
     if (B && B.pack) p.append(UI.h('div', { class: 'pop-v' }, 'SOUNDBANK · ' + B.packNom.toUpperCase() + (B.cat ? ' · ' + B.cat : '') + ' · ' + B.zones.length + ' SON' + (B.zones.length > 1 ? 'S' : '')));
@@ -166,12 +266,28 @@ const SONS = (() => {
         p.append(UI.h('div', { class: 'pop-s' }, 'DÉCOUPE DU SAMPLE'), UI.seg(DECOUPES, decoupe(), (v) => { ST.sonsDecoupe = v; CTRL.saveSoon(); }));
       }
     }
-    if (B.zones.length > 1 && !(i >= 4 && kv.p.map === 1)) {
-      p.append(UI.h('div', { class: 'pop-s' }, 'ÉCHANTILLON'));
-      const g = UI.h('div', { class: 'pk-g smpl' });
-      B.zones.slice(0, 128).forEach((z, k) => { const b = UI.pbtn(z.n.toUpperCase().slice(0, 18), () => { TB.setParam(i, 'smp', k); TB.commit(); UI.kitRev++; CTRL.audition(i); [...g.children].forEach((c, j) => c.classList.toggle('on', j === k)); }); b.classList.toggle('on', (kv.p.smp | 0) === k); g.append(b); });
-      p.append(g);
+  }
+
+  // [BANQUES · CONTENU À DROITE] menu déroulant de la banque sélectionnée : ses sons / tranches ; un clic choisit la zone.
+  function bankContentUI(p, i, reopen) {
+    const kv = ETAT.kit.v[i], B = SMP.get(kv.p.bank); if (!B) return;
+    // [BANQUES] le seul menu déroulant (à droite) n'apparaît qu'après un clic sur une case banque à gauche.
+    if (!contenuOuvert) return;
+    const zones = B.zones.map((z, k) => ({ z, k })).filter((x) => x.z && x.z.smp >= 0);
+    const det = UI.h('details', { class: 'sons-dd bank-content' });
+    det.append(UI.h('summary', { class: 'sons-dd-sum' }, 'CONTENU · ' + (B.name || '').toUpperCase().slice(0, 24) + ' · ' + zones.length));
+    const menu = UI.h('div', { class: 'sons-dd-menu' });
+    if (!zones.length) menu.append(UI.h('div', { class: 'sm-v' }, 'BANQUE VIDE'));
+    for (const x of zones) {
+      const b = UI.h('button', { class: 'sons-dd-i' + (x.k === (kv.p.smp | 0) ? ' on' : ''), title: x.z.n || 'SON' }, 'P' + (x.k + 1) + ' · ' + String(x.z.n || 'SON').toUpperCase().slice(0, 30));
+      // [ÉCOUTE · TRIGGER] un clic sur un sample coupe l'écoute précédente avant de déclencher le nouveau (pas de superposition).
+      UI.press(b, { tap: () => { TB.setParam(i, 'smp', x.k); TB.commit(); UI.kitRev++; try { TB.allOff(); } catch (e) { /* rien */ } CTRL.audition(i); reopen(); } });
+      menu.append(b);
     }
+    det.append(menu);
+    det.open = contenuOuvert;   // [BANQUES] ouvert seulement après le choix d'une banque dans le menu de gauche
+    det.addEventListener('toggle', () => { contenuOuvert = det.open; });
+    p.append(det);
   }
 
   // ---------- [SAMPLES] arborescence du dossier TAMBOUR/SAMPLES + PRÉCOUTER ----------
@@ -259,8 +375,11 @@ const SONS = (() => {
       let B = smImported.has(cle) ? SMP.get(smImported.get(cle)) : null;
       if (!B) {
         toast('LECTURE · ' + rel.toUpperCase());
+        // [BANQUES] nommer la banque au moment de l'importation (proposé : le nom du fichier).
+        const nm = await demandeNom('NOUVELLE BANQUE · NOM', nomDeBanque([{ name: rel.split('/').pop() }]), 'IMPORTER');
+        if (nm == null) return;
         const data = await prov.get(rel);
-        const out = await SMP.importFiles([{ name: rel, get: async () => data }], { progress: (t) => toast(t) });
+        const out = await SMP.importFiles([{ name: rel, get: async () => data }], { progress: (t) => toast(t), name: nm });
         B = out && out[0]; if (!B) throw new Error('aucun son lisible');
         smImported.set(cle, B.id);
       }
@@ -377,5 +496,5 @@ const SONS = (() => {
     };
     draw(); return { el: box, frame: draw };
   }
-  return { engineRow, bankUI, dnbUI, samplesUI, importTo, assign, kitToDrums, pick, dropZone, manager, presetPicker };
+  return { engineRow, bankUI, bankContentUI, dnbUI, samplesUI, importTo, assign, kitToDrums, pick, dropZone, manager, presetPicker, demandeNom };
 })();

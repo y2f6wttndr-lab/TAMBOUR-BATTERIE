@@ -489,6 +489,7 @@
     }
     // redessinée seulement quand un pas, la longueur ou la tête de lecture change
     function drawPat() {
+      lpMaj();   // [BOUCLE BPM] boutons LOOP / PITCH|TIME de l'en-tête (visibles seulement sur une piste ÉCHANTILLONS)
       const gm = ST.edGrid | 0;
       // [MOTIF ×2] le bouton ×2 n'a de sens que sur le motif / la séquence de la piste
       patX2.style.display = gm === 0 || gm === 1 ? '' : 'none';

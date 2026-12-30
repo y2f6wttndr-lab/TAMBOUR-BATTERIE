@@ -155,6 +155,7 @@
         "sources/ui/ui-pistes/01-edition.js",
         "sources/ui/ui-pistes/01a-cube-visualiseur.js",
         "sources/ui/ui-pistes/01b-cube-morph.js",
+        "sources/ui/ui-pistes/01c-boucle-bpm.js",
         "sources/ui/ui-pistes/02-matrice.js",
         "sources/ui/ui-pistes/03-sons-tranches.js"
       ]

@@ -26,9 +26,11 @@ function contexte(storeInit, midi) {
     fxMode: false, seqPots: false, edGrid: 0, ledMode: 'notes', tab: 'pistes', clavSeq: 0, clavSeqPage: 0,
     kbPin: 0, listeners: [], pfxPage: 0, p4pads: 0, layer: 'mix'
   };
+  let transposeVal = 0;
   const TB = {
     S: { pat: { t: [] }, midi: { mode: 0, target: 0 }, bpm: 120 }, playing: false,
-    pfx: { on: new Array(16).fill(0), name: (k) => 'FX ' + (k + 1) }, commit() {}, save() {}
+    pfx: { on: new Array(16).fill(0), name: (k) => 'FX ' + (k + 1) }, commit() {}, save() {},
+    transpose: { get: () => transposeVal, by: (d) => { transposeVal += d; } }
   };
   const ETAT = { kit: { v: [], pfxs: new Array(9).fill(0) }, abonner: () => () => {} };
   const STORE = {
@@ -47,6 +49,7 @@ function contexte(storeInit, midi) {
   };
   const pgs = { mix: 'MIXEUR', edit: 'ÉDITION', clav: 'CLAVIER', fx: 'EFFETS', morph: 'MORPHING', reg: 'RÉGLAGES' };
   const state = {};
+  const EXT = Object.create(null);
   for (const k of Object.keys(params)) state[k] = 0.5;
   function resolve(id) {
     if (!id || typeof id !== 'string') return null;
@@ -57,8 +60,10 @@ function contexte(storeInit, midi) {
   }
   const CTRL = {
     resolve, isAction: (id) => { const r = resolve(id); return !!r && r.kind === 'act'; },
-    meta: (id) => (params[id] ? { type: 'lin', min: 0, max: 1, lbl: params[id] } : null),
+    meta: (id) => (params[id] ? { type: 'lin', min: 0, max: 1, lbl: params[id] }
+      : EXT[String(id).split(':')[0]] ? EXT[String(id).split(':')[0]].meta(String(id).split(':')[0]) : null),
     label: (id) => {
+      const ex = EXT[String(id).split(':')[0]]; if (ex) return ex.meta(String(id).split(':')).lbl;
       const r = resolve(id); if (!r) return '—';
       if (r.kind === 'p') return params[id];
       if (r.name === 'pg') return 'PAGE ' + (pgs[r.arg] || r.arg);
@@ -80,6 +85,7 @@ function contexte(storeInit, midi) {
       else if (r.name === 'pg') ST.mpage = r.arg;
     },
     emit: (what, id) => log.emit.push([what, id]),
+    ext: (prefix, def) => { EXT[prefix] = def; },
     seqPotActive: () => false, saveSoon() {}, saveUI() {}, loadUI() {}
   };
   const ctx = vm.createContext({
@@ -90,7 +96,7 @@ function contexte(storeInit, midi) {
     MACRO: { name: () => 'MACRO' }, MORPH: {}, KEYS: {}, PFXC: {}, MODES: {}
   });
   for (const f of ['interface/pages.js', 'interface/ui-mapping.js']) vm.runInContext(lire(f), ctx, { filename: f });
-  return { ctx, PAGES: vm.runInContext('PAGES', ctx), MAPPING: vm.runInContext('MAPPING', ctx), ST, store, log };
+  return { ctx, PAGES: vm.runInContext('PAGES', ctx), MAPPING: vm.runInContext('MAPPING', ctx), ST, store, log, EXT };
 }
 
 /* ---------------------------------------------------------------------------
@@ -338,5 +344,18 @@ const c6 = contexte({ [KEY]: JSON.stringify(Object.assign({}, v2, { boot: false,
 c6.MAPPING.boot();
 c6.MAPPING.afterBoot();
 assert.strictEqual(c6.ST.mpage, 'mix', 'DÉMARRAGE = PAGE DU RÔLE : la page de départ du rôle reste active');
+
+/* TRANSPOSER : cible continue exposée pour la molette / le toucher du petit écran ; le V-pot SMC reste relatif. */
+const cReg = contexte({});
+const infosTransp = cReg.PAGES.vpotInfo('reg', 7);
+assert.strictEqual(infosTransp.id, 'transpui', 'le petit écran 8 de RÉGLAGES a une cible réglable');
+assert.strictEqual(infosTransp.l, 'TRANSPOSER');
+assert.strictEqual(infosTransp.v, '0');
+assert.strictEqual(infosTransp.x, 0.5, 'la jauge de TRANSPOSER est centrée à 0 demi-ton');
+assert.deepStrictEqual(
+  ['type', 'min', 'max', 'lbl', 'def'].map((k) => cReg.ctx.CTRL.meta('transpui')[k]),
+  ['int', -24, 24, 'TRANSPOSER', 0]);
+assert.strictEqual(cReg.PAGES.vpot('reg', 7, -1), null, 'le V-pot SMC garde son réglage relatif par crans');
+assert.strictEqual(cReg.PAGES.ring('reg', 7), 0.5);
 
 console.log('✓ tests mapping SMC : migration, boot, couches NORMAL/SHIFT, mode par défaut et repli');

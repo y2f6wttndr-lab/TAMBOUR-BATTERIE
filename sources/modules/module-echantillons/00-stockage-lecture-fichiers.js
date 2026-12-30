@@ -405,3 +405,11 @@ const SMP = (() => {
   // kit → pistes 1–4 : on cherche dans les noms grosse caisse, tom, caisse claire, charleston
   const KITRX = [/kick|bd|bass ?drum|grosse|kik/i, /tom|perc|conga|bongo|low|rim/i, /snare|sd|clap|caisse|rim|snr/i, /hat|hh|cym|ride|shak|tamb|crash/i];
   function kitOrder(B) { const used = new Set(), r = []; for (let t = 0; t < 4; t++) { let k = B.zones.findIndex((z, j) => !used.has(j) && KITRX[t].test(z.n)); if (k < 0) k = B.zones.findIndex((z, j) => !used.has(j)); if (k < 0) k = t % B.zones.length; used.add(k); r.push(k); } return r; }
+  // [BOUCLE BPM] mode TIME : tampons étirés ou coupés à la fenêtre du motif, préparés par l'interface.
+  // i → Map(index de zone du pad → AudioBuffer). Seules les tranches dont la fenêtre diffère de la durée
+  // d'origine sont dedans ; une case absente = lecture normale de l'échantillon (SMP.loopSetBufs).
+  const LPBUFS = new Map();
+  function loopSetBufs(i, m) { if (m) LPBUFS.set(i, m); else LPBUFS.delete(i); }
+  // [BOUCLE BPM] mode PITCH : taux par zone pour qu'une tranche tienne dans son pas (Map index de zone → playbackRate).
+  const LPRATES = new Map();
+  function loopSetRates(i, m) { if (m) LPRATES.set(i, m); else LPRATES.delete(i); }

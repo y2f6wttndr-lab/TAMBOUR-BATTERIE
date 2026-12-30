@@ -199,13 +199,27 @@ if(MODS)for(const k in MODS){try{KINDS[k]=MODS[k]({SR,TP,CR,clamp,rnd,st2r,blep,
 // [interface] chaque note est comptée : un note-off du séquenceur ne coupe plus une note tenue au clavier (même numéro).
 // [stabilité] constantes des calculs de contrôle (avant : recréées toutes les 16 échantillons)
 const LFOD=[-1,0,1,3,4,5,6],KTRK=[0,.5,1,1],MDI=Object.assign(Object.create(null),{pitch:0,cut:1,res:2,amp:3,A:4,B:5,pan:6});
+// [PLAFOND GLOBAL] budget partagé par tous les synthés du même AudioContext. Les voix restent locales à chaque
+// piste ; quand le budget est plein, la voix active la plus ancienne (gage le plus petit), toutes pistes confondues,
+// est libérée avant d'en démarrer une nouvelle. max=0 désactive le budget (comportement historique).
+const GPOLY={max:0,tracks:new Set(),seq:0};
+function gpNombre(sans){let n=0;for(const tr of GPOLY.tracks){for(let i=0;i<tr.v.length;i++){const v=tr.v[i];if(v.act&&v!==sans)n++;}}return n;}
+function gpCouper(v){v.act=0;v.gate=0;v.env.s=0;v.env.v=0;v.env2.s=0;v.env2.v=0;v.pend=0;v.fade=0;v.relDelay=0;v.relT=0;v.relCourt=0;v.cs=0;}
+function gpReserver(tr,v){
+ if(!GPOLY.max)return;
+ if(!v.act&&gpNombre(v)>=GPOLY.max){let a=null;for(const t of GPOLY.tracks){for(let i=0;i<t.v.length;i++){const x=t.v[i];if(x.act&&x!==v&&(!a||x.gage<a.gage))a=x;}}if(a)gpCouper(a);}
+ v.gage=++GPOLY.seq;
+}
+function gpPlafond(n){n=Math.max(0,Math.min(8,n|0));GPOLY.max=n;if(!n)return;
+ for(let k=gpNombre(null);k>n;k--){let a=null;for(const t of GPOLY.tracks){for(let i=0;i<t.v.length;i++){const x=t.v[i];if(x.act&&(!a||x.gage<a.gage))a=x;}}if(!a)break;gpCouper(a);}
+}
 function chRd(B,N,w,d){let r=w-d;while(r<0)r+=N;const i0=r|0,u=r-i0;return B[i0%N]+(B[(i0+1)%N]-B[i0%N])*u;}
 class Voice{constructor(tr,i){this.tr=tr;this.i=i;this.act=0;this.gate=0;this.note=60;this.vel=1;this.age=0;this.env=new ADSR();this.env2=new ADSR();
- this.fl=new Filt();this.fr=new Filt();this.lfo={ph:0,st:{}};this.cs=0;this.pan=0;this.det=0;this.vt=0;this.semi=60;this.from=60;this.gt=0;this.gd=0;this.gliding=0;this.m=null;this.rnd=0;this.oL=0;this.oR=0;this.mA=0;this.mB=0;this.cutMod=0;this.fade=0;this.pend=null;this.relDelay=0;this.relCourt=0;}}
+ this.fl=new Filt();this.fr=new Filt();this.lfo={ph:0,st:{}};this.cs=0;this.pan=0;this.det=0;this.vt=0;this.semi=60;this.from=60;this.gt=0;this.gd=0;this.gliding=0;this.m=null;this.rnd=0;this.oL=0;this.oR=0;this.mA=0;this.mB=0;this.cutMod=0;this.fade=0;this.pend=null;this.relDelay=0;this.relCourt=0;this.gage=0;}}
 class Track{
  constructor(kind,p){this.kind=kind;this.K=KINDS[kind]||KINDS.fm;this.p=p;this.v=Array.from({length:8},(_,i)=>new Voice(this,i));this.stack=[];this.sus=0;this.held=new Set();this.cnt=new Map();this.pb=0;this.mw=0;
   this.lfo={ph:0,st:{}};this.img=1;this.mx=1;this.pmode=p.mode;this.syl=null;this.sylKey='';this.sylI=-1;this.sylT=-1;this.age=0;
-  this.ch={b:new Float32Array(Math.ceil(SR*.05)),w:0,ph:0};this.src=new Float64Array(7);this.md=new Float64Array(7);}
+  this.ch={b:new Float32Array(Math.ceil(SR*.05)),w:0,ph:0};this.src=new Float64Array(7);this.md=new Float64Array(7);GPOLY.tracks.add(this);}
  setP(k,v){const ks=k.split('.');if(ks.length==2){const m=ks[0].match(/^op(\d)$/);if(m){this.p.ops[+m[1]-1][ks[1]]=v;return;}}
   if(k=='mode'&&this.kind=='animal'&&v!==this.p.mode){this.pmode=this.p.mode;this.mx=0;}
   this.p[k]=v;}
@@ -223,7 +237,7 @@ class Track{
   for(let i=0;i<n;i++){const v=this.v[i];if(!v.act)return v;}
   for(let i=0;i<n;i++){const v=this.v[i];if(!v.gate&&(!best||v.age<best.age||best.gate))best=v;}
   if(best)return best;for(let i=0;i<n;i++){const v=this.v[i];if(!best||v.age<best.age)best=v;}return best;}
- start(v,note,vel,t,leg,det=0,pan=0){const p=this.p;this.age++;
+ start(v,note,vel,t,leg,det=0,pan=0){const p=this.p;gpReserver(this,v);this.age++;
   v.age=this.age;v.note=note;v.vel=vel;v.gate=1;v.det=det;v.pan=pan;v.t0=t;v.relDelay=0;v.relCourt=0;
   const gl=p.glide>0&&v.act&&(leg||p.vmode==1),voxLeg=this.kind=='voix'&&p.lang>0&&leg&&v.act;
   if(gl||voxLeg){v.from=v.semi;v.gt=0;v.gd=Math.max(gl?p.glide:0,voxLeg?.06:0);v.gliding=1;}else{v.semi=note;v.from=note;v.gd=0;v.gliding=0;}
@@ -300,7 +314,7 @@ class Track{
     L[i]+=chRd(B,N,c.w,d1)*mx*.7;R[i]+=chRd(B,N,c.w,d2)*mx*.7;c.w=(c.w+1)%N;}}}}
 /* =================================== PROCESSEUR =================================== */
 class TBSynth extends AudioWorkletProcessor{
- constructor(o){super();const op=o.processorOptions||{};this.tr=new Track(op.kind,op.params);if(op.eco)this.tr.maxPoly=4;if(op.maxPoly)this.tr.maxPoly=op.maxPoly;this.pw=Math.pow(10,-1.8);this.lg=1;this.tr.img=op.params.img==null?1:op.params.img;this.ev=[];
+ constructor(o){super();const op=o.processorOptions||{};this.tr=new Track(op.kind,op.params);if(op.eco)this.tr.maxPoly=4;if(op.maxPoly)this.tr.maxPoly=op.maxPoly;if(op.globalPoly)gpPlafond(op.globalPoly);this.pw=Math.pow(10,-1.8);this.lg=1;this.tr.img=op.params.img==null?1:op.params.img;this.ev=[];
   (op.events||[]).forEach(e=>this.ev.push(e));this.ev.sort((a,b)=>a.t-b.t);this.cnt=0;
   this.port.onmessage=e=>{const d=e.data,arr=Array.isArray(d)?d:[d];for(const m of arr){if(m.t!=null)this.ev.push(m);else this.apply(m);}this.ev.sort((a,b)=>a.t-b.t);};}
  apply(m){const T=this.tr;switch(m.y){
@@ -312,6 +326,7 @@ class TBSynth extends AudioWorkletProcessor{
   case 'sus':if(m.v)T.sus=1;else T.susOff();break;
   case 'all':T.allOff(m.hard?0:undefined);break;
   case 'mp':T.maxPoly=m.v>0?Math.min(8,m.v|0):0;break;   // [RÉGULATEUR] plafond de voix réglable ; 0 = plafond d'origine (éco 4, moyenne 8)
+  case 'gp':gpPlafond(m.v);break;   // [RÉGULATEUR · AIR 2] budget global des synthés ; 0 = désactivé
   case 'syl':T.sylI=(m.i|0)-1;T.sylT=-1;break;
   case 'sleep':this.sleep=!!m.v;if(this.sleep)T.allOff(0);break;}}
  process(ins,outs){if(this.sleep){this.ev.length=0;const O=outs[0];if(O){O[0].fill(0);if(O[1])O[1].fill(0);}return true;}const out=outs[0],L=out[0],R=out[1]||out[0],n=L.length,t0=currentTime,dtb=n/SR;
@@ -354,12 +369,13 @@ class TBDyn extends AudioWorkletProcessor{
 registerProcessor('tb-dyn',TBDyn);
 /* =========================== OUTILS DE FILTRAGE (insert de piste et effets de jeu) =========================== */
 // biquad RBJ : 0 = plateau grave, 1 = cloche, 2 = plateau aigu → [b0, b1, b2, a1, a2]
-function bqc(t,f,q,g){const w=2*Math.PI*Math.min(Math.max(f,10),SR*.45)/SR,cs=Math.cos(w),sn=Math.sin(w),A=Math.pow(10,g/40);let b0,b1,b2,a0,a1,a2;
+// Le tableau « o » facultatif reçoit les coefficients sans allocation (chemin temps réel du mixeur).
+function bqc(t,f,q,g,o){const w=2*Math.PI*Math.min(Math.max(f,10),SR*.45)/SR,cs=Math.cos(w),sn=Math.sin(w),A=Math.pow(10,g/40);let b0,b1,b2,a0,a1,a2;
  if(t==1){const al=sn/(2*q);b0=1+al*A;b1=-2*cs;b2=1-al*A;a0=1+al/A;a1=-2*cs;a2=1-al/A;}
  else{const al=sn/2*Math.SQRT2,sq=2*Math.sqrt(A)*al;
   if(t==0){b0=A*((A+1)-(A-1)*cs+sq);b1=2*A*((A-1)-(A+1)*cs);b2=A*((A+1)-(A-1)*cs-sq);a0=(A+1)+(A-1)*cs+sq;a1=-2*((A-1)+(A+1)*cs);a2=(A+1)+(A-1)*cs-sq;}
   else{b0=A*((A+1)+(A-1)*cs+sq);b1=-2*A*((A-1)+(A+1)*cs);b2=A*((A+1)+(A-1)*cs-sq);a0=(A+1)-(A-1)*cs+sq;a1=2*((A-1)-(A+1)*cs);a2=(A+1)-(A-1)*cs-sq;}}
- return[b0/a0,b1/a0,b2/a0,a1/a0,a2/a0];}
+ if(o){o[0]=b0/a0;o[1]=b1/a0;o[2]=b2/a0;o[3]=a1/a0;o[4]=a2/a0;return o;}return[b0/a0,b1/a0,b2/a0,a1/a0,a2/a0];}
 // filtre à variables d'état (TPT) : modulable sans craquement ; s = [ic1, ic2]
 class SVF{constructor(){this.a=0;this.b=0;this.g=.1;this.k=1;this.a1=0;this.a2=0;this.a3=0;}
  set(f,q){const g=Math.tan(Math.PI*Math.min(Math.max(f,15),SR*.46)/SR),k=1/Math.max(.5,q);this.g=g;this.k=k;this.a1=1/(1+g*(g+k));this.a2=g*this.a1;this.a3=g*this.a2;}
@@ -377,7 +393,6 @@ class Dly{constructor(n){this.n=1;while(this.n<n)this.n<<=1;this.m=this.n-1;this
 const sdb=(x)=>x>1e-6?20*Math.log10(x):-120;
 // écrêtage doux au-dessus de 0,9
 const sc=(y)=>{const a=y<0?-y:y;return a<.9?y:(y<0?-1:1)*(.9+.1*Math.tanh((a-.9)/.1));};
-
 /* ================ INSERT DE PISTE : EQ 3 bandes → filtre + LFO → grain (échantillonnage, bits) → drive → compresseur → sortie ================
  * Réglages 0..1 (ou −1..1) envoyés par le moteur : lo mid mf hi · flt res lfr lfd · sr bits · drv · cmp crel · out.
  * Tout réglage au neutre est contourné (aucun calcul). Aucune anticipation : latence nulle. */
@@ -441,6 +456,9 @@ class TBMix extends AudioWorkletProcessor{
   this.flv=Math.max(0,Math.min(1,this.p.flt==null?.5:+this.p.flt));   // position du filtre (0,5 = neutre), lissée
   this.alpha=1-Math.exp(-1/(.018*SR));
   this.z=new Float64Array(8);       // 2 plateaux × 2 canaux × 2 états
+  this.cL=new Float64Array(5);      // coefficients du plateau grave, réutilisés
+  this.cH=new Float64Array(5);      // coefficients du plateau aigu, réutilisés
+  this.cg=0;this.ct=0;             // dernier gain et type de coefficients calculés (0 aucun, 1 grave, 2 aigu)
   this.f1=[new SVF(),new SVF()];     // 1re section du filtre
   this.f2=[new SVF(),new SVF()];     // 2e section → 24 dB/oct au total
   for(const f of this.f1) f.set(20000,.6);
@@ -463,7 +481,9 @@ class TBMix extends AudioWorkletProcessor{
    const g=this.g,fv=Math.max(0,Math.min(1,this.flv));
    let cL=null,cH=null;
    // EQ tilt passif : aucune bande n'est amplifiée. Vers AIGU (g>0) on baisse le grave ; vers BASS (g<0) on baisse l'aigu.
-   if(g>1e-4)cL=bqc(0,MX_BASS_HZ,.7,-g);else if(g<-1e-4)cH=bqc(2,MX_TREBLE_HZ,.7,g);
+   // Les coefficients sont écrits dans deux tableaux réutilisés et recalculés seulement quand le gain lissé change.
+   if(g>1e-4){if(this.ct!==1||Math.abs(g-this.cg)>1e-5){bqc(0,MX_BASS_HZ,.7,-g,this.cL);this.cg=g;this.ct=1;}cL=this.cL;}
+   else if(g<-1e-4){if(this.ct!==2||Math.abs(g-this.cg)>1e-5){bqc(2,MX_TREBLE_HZ,.7,g,this.cH);this.cg=g;this.ct=2;}cH=this.cH;}
    // FILTER STRAWBERRY : milieu = NEUTRE ; d<0 = passe-bas (grave à gauche), d>0 = passe-haut (aigu à droite).
    const d=(fv-.5)*2,m=Math.abs(d)<.04?0:(Math.abs(d)-.04)/.96,hp=d>0,w=Math.min(1,m*25);
    if(m>0){
@@ -495,7 +515,7 @@ class TBMix extends AudioWorkletProcessor{
    }
    if(!ok)break;
   }
-  if(!ok){oL.fill(0);oR.fill(0);this.z.fill(0);this.g=gT;this.flv=flCible;for(const f of this.f1.concat(this.f2))f.a=f.b=0;}
+  if(!ok){oL.fill(0);oR.fill(0);this.z.fill(0);this.g=gT;this.flv=flCible;this.cg=0;this.ct=0;for(const f of this.f1.concat(this.f2))f.a=f.b=0;}
   return true;
  }
 }
@@ -545,7 +565,7 @@ class TBPfx extends AudioWorkletProcessor{
   this.cr={ph:0,l:0,r:0,lpL:0,lpR:0,d:0x1234567};this.ps=[new Dly(8192),new Dly(8192)];this.pp=0;
   this.fdn=new FDN();this.pre=new Dly(4096);
   this.st={s0:0,L:1,k:-1,a:0,fr:Math.max(64,Math.round(.008*SR)),f:new Float32Array(256),p:new Float64Array(256),fa:0,fn:0,fi:0,filled:0,ck:-1};this.rl={s0:0,L:1,k:-1,a:0};this.rs={s0:0,L:1};this.fl=[new SVF(),new SVF()];this.fl2=[new SVF(),new SVF()];this.dy={e:0,t:1};this.cb=[new Dly(2048),new Dly(2048)];this.rg=0;this.cg=1;
-  this.dir={u:[0,0],t:[0,0]};this.gt={env:0,o:0,h:0,g:1};this.sl={k:-1,on:0,L:0,s0:0,a:0};this.cu={k:-1,t:0};this.dq=[{x1:0,x2:0,y1:0,y2:0},{x1:0,x2:0,y1:0,y2:0}];
+  this.dir={u:[0,0],t:[0,0]};this.dpe=new Float64Array(5);this.dpx=NaN;this.gt={env:0,o:0,h:0,g:1};this.sl={k:-1,on:0,L:0,s0:0,a:0};this.cu={k:-1,t:0};this.dq=[{x1:0,x2:0,y1:0,y2:0},{x1:0,x2:0,y1:0,y2:0}];
   this.tk=[[new SVF(),new SVF(),new SVF()],[new SVF(),new SVF(),new SVF()]];this.tkb=new SVF();this.tkn=0x2468ace1;this.vf=[new Dly(2048),new Dly(2048)];this.vph=0;this.vfb=[0,0];
   this.db=[new Dly(1<<17),new Dly(1<<17)];this.dt=0;this.dlp=[0,0];this.dhp=[0,0];this.tdl=[new Dly(1<<17),new Dly(1<<17)];this.tdt=0;this.wt=0;this.tlp=[0,0];this.thp=[0,0];
   this._gapLast=-1;this._gapCount=0;this._gapBlocks=0;
@@ -636,7 +656,8 @@ class TBPfx extends AudioWorkletProcessor{
      for(let i=0;i<n;i++){const s=s0+i;if(s>=S.s0+S.L){S.s0=s;S.L=Ls;}const off=s-S.s0,src=S.s0-1-off,F=Math.min(240+Math.round(hum*900),S.L>>2);let g=1;if(off<F)g=off/F;else if(off>S.L-F)g=(S.L-off)/F;
       const w=A[i];L[i]+=(T[0][src&M]*g*tr3-L[i])*w;R[i]+=(T[1][src&M]*g*tr3-R[i])*w;}break;}
     case 6:{// DIRTY : saturation tanh sans repliement (ADAA), passe-bas puis cloche post-saturation
-     const g=1+xs*39,k2=.2+.4/Math.sqrt(g),tc=1-Math.exp(-2*Math.PI*(14000-xs*8000)/SR),D=this.dir,pe=bqc(1,3500,.7,-3*xs);
+     const g=1+xs*39,k2=.2+.4/Math.sqrt(g),tc=1-Math.exp(-2*Math.PI*(14000-xs*8000)/SR),D=this.dir,pe=this.dpe;
+     if(!(Math.abs(xs-this.dpx)<1e-5)){bqc(1,3500,.7,-3*xs,pe);this.dpx=xs;}
      for(let i=0;i<n;i++){const w=A[i];for(let ch=0;ch<2;ch++){const X=ch?R:L,u=X[i]*g,u1=D.u[ch],du=u-u1,y=(du<1e-4&&du>-1e-4)?Math.tanh((u+u1)*.5):(lch(u)-lch(u1))/du;
        D.u[ch]=u;D.t[ch]+=(y*k2-D.t[ch])*tc;const Q=this.dq[ch],xin=D.t[ch],yo=pe[0]*xin+pe[1]*Q.x1+pe[2]*Q.x2-pe[3]*Q.y1-pe[4]*Q.y2;
        Q.x2=Q.x1;Q.x1=xin;Q.y2=Q.y1;Q.y1=yo;X[i]+=(yo*tr3-X[i])*w;}}break;}

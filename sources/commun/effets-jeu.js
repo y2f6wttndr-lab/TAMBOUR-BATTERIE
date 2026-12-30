@@ -43,7 +43,7 @@ class TBPfx extends AudioWorkletProcessor{
   this.cr={ph:0,l:0,r:0,lpL:0,lpR:0,d:0x1234567};this.ps=[new Dly(8192),new Dly(8192)];this.pp=0;
   this.fdn=new FDN();this.pre=new Dly(4096);
   this.st={s0:0,L:1,k:-1,a:0,fr:Math.max(64,Math.round(.008*SR)),f:new Float32Array(256),p:new Float64Array(256),fa:0,fn:0,fi:0,filled:0,ck:-1};this.rl={s0:0,L:1,k:-1,a:0};this.rs={s0:0,L:1};this.fl=[new SVF(),new SVF()];this.fl2=[new SVF(),new SVF()];this.dy={e:0,t:1};this.cb=[new Dly(2048),new Dly(2048)];this.rg=0;this.cg=1;
-  this.dir={u:[0,0],t:[0,0]};this.gt={env:0,o:0,h:0,g:1};this.sl={k:-1,on:0,L:0,s0:0,a:0};this.cu={k:-1,t:0};this.dq=[{x1:0,x2:0,y1:0,y2:0},{x1:0,x2:0,y1:0,y2:0}];
+  this.dir={u:[0,0],t:[0,0]};this.dpe=new Float64Array(5);this.dpx=NaN;this.gt={env:0,o:0,h:0,g:1};this.sl={k:-1,on:0,L:0,s0:0,a:0};this.cu={k:-1,t:0};this.dq=[{x1:0,x2:0,y1:0,y2:0},{x1:0,x2:0,y1:0,y2:0}];
   this.tk=[[new SVF(),new SVF(),new SVF()],[new SVF(),new SVF(),new SVF()]];this.tkb=new SVF();this.tkn=0x2468ace1;this.vf=[new Dly(2048),new Dly(2048)];this.vph=0;this.vfb=[0,0];
   this.db=[new Dly(1<<17),new Dly(1<<17)];this.dt=0;this.dlp=[0,0];this.dhp=[0,0];this.tdl=[new Dly(1<<17),new Dly(1<<17)];this.tdt=0;this.wt=0;this.tlp=[0,0];this.thp=[0,0];
   this._gapLast=-1;this._gapCount=0;this._gapBlocks=0;
@@ -134,7 +134,8 @@ class TBPfx extends AudioWorkletProcessor{
      for(let i=0;i<n;i++){const s=s0+i;if(s>=S.s0+S.L){S.s0=s;S.L=Ls;}const off=s-S.s0,src=S.s0-1-off,F=Math.min(240+Math.round(hum*900),S.L>>2);let g=1;if(off<F)g=off/F;else if(off>S.L-F)g=(S.L-off)/F;
       const w=A[i];L[i]+=(T[0][src&M]*g*tr3-L[i])*w;R[i]+=(T[1][src&M]*g*tr3-R[i])*w;}break;}
     case 6:{// DIRTY : saturation tanh sans repliement (ADAA), passe-bas puis cloche post-saturation
-     const g=1+xs*39,k2=.2+.4/Math.sqrt(g),tc=1-Math.exp(-2*Math.PI*(14000-xs*8000)/SR),D=this.dir,pe=bqc(1,3500,.7,-3*xs);
+     const g=1+xs*39,k2=.2+.4/Math.sqrt(g),tc=1-Math.exp(-2*Math.PI*(14000-xs*8000)/SR),D=this.dir,pe=this.dpe;
+     if(!(Math.abs(xs-this.dpx)<1e-5)){bqc(1,3500,.7,-3*xs,pe);this.dpx=xs;}
      for(let i=0;i<n;i++){const w=A[i];for(let ch=0;ch<2;ch++){const X=ch?R:L,u=X[i]*g,u1=D.u[ch],du=u-u1,y=(du<1e-4&&du>-1e-4)?Math.tanh((u+u1)*.5):(lch(u)-lch(u1))/du;
        D.u[ch]=u;D.t[ch]+=(y*k2-D.t[ch])*tc;const Q=this.dq[ch],xin=D.t[ch],yo=pe[0]*xin+pe[1]*Q.x1+pe[2]*Q.x2-pe[3]*Q.y1-pe[4]*Q.y2;
        Q.x2=Q.x1;Q.x1=xin;Q.y2=Q.y1;Q.y1=yo;X[i]+=(yo*tr3-X[i])*w;}}break;}

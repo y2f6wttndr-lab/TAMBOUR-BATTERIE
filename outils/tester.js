@@ -14,6 +14,7 @@ const ROOT = path.resolve(__dirname, '..');
 const suites = [
   ['assemblage', ['outils/assembler.js', '--check']],
   ['socle', ['outils/tester-socle.js']],
+  ['auto-slice (LOAD · transitoires, zero-crossing, fondu, DC)', ['outils/tester-auto-slice.js']],
   ['session audio iOS (sans coupure WebKit)', ['outils/tester-session-audio.js']],
   ['audio arrière-plan iOS (horloge worklet, veille média)', ['outils/tester-audio-arriere-plan.js']],
   ['LINK TAMBOUR local (trois iPad, tempo, lecture/arrêt, phase)', ['outils/tester-link-tambour.js']],
@@ -21,6 +22,7 @@ const suites = [
   ['LINK TAMBOUR — position audible du moteur (blocs, sortie, getOutputTimestamp)', ['outils/tester-link-horloge.js']],
   ['surveillance tactile', ['outils/tester-tactile.js']],
   ['voix et régulateur', ['outils/tester-voix.js']],
+  ['correctifs iPad Air 2 (ÉCO, graphe, B7)', ['outils/tester-correctifs-ipad.js']],
   ['mixeur console (EQ · filtre)', ['outils/tester-mixeur.js']],
   ['matrice PAD XY', ['outils/tester-padxy.js']],
   ['miroir SONG du Pi', ['outils/tester-miroir-song.js']],
@@ -35,6 +37,7 @@ const suites = [
   ['pont MIDI iOS (paquets CoreMIDI, START/STOP avec l’horloge)', ['outils/tester-midi-ios.js']],
   ['timecode DJ par MIDI', ['outils/tester-dj-midi.js']],
   ['mapping SMC', ['outils/tester-smc-mapping.js']],
+  ['petits écrans (molette + tactile)', ['outils/tester-petits-ecrans.js']],
   ['mémoire', ['outils/tester-memoire.js']],
   ['rôles RYTHME / SYNTHÉ (bundle)', ['outils/tester-roles.js']],
   ['aléatoire', ['outils/tester-aleatoire.js']],

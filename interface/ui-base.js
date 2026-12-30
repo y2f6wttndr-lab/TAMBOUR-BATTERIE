@@ -115,6 +115,16 @@ const UI = (() => {
     });
   }
   // réglage continu : glisser (vertical par défaut), 2e doigt ou Maj = réglage fin, double tap = valeur par défaut, appui long = menu
+  // [MOLETTE] un cran = 2 % de la course (0,5 % avec Maj) ; pour une liste ou un entier, un cran = une valeur.
+  // Sans ce pas propre aux réglages discrets (MODE, TEMPO…), un cran de 2 % restait sous le seuil et ne changeait rien.
+  function cranMolette(id, dir, fine) {
+    const r = CTRL.resolve(id); if (!r || r.kind === 'act') return;
+    if (r.kind === 'sq') { CTRL.step(id, dir); return; }
+    const m = CTRL.meta(id); if (!m) return;
+    let pas = fine ? 0.005 : 0.02;
+    if (m.type === 'enum' || m.type === 'int') { const n = PARAMS.count(m); if (n > 1) pas = 1 / (n - 1); }
+    CTRL.set01(id, clamp(CTRL.get01(id) + dir * pas, 0, 1), 'ui');
+  }
   function drag(el, getId, o = {}) {
     const range = o.range || 160;
     if (!el._tip) el._tip = () => { const id = getId(); return id ? knobTip(id) : null; };
@@ -124,12 +134,12 @@ const UI = (() => {
       e.preventDefault(); e.stopPropagation();
       try { el.setPointerCapture(e.pointerId); } catch (x) { /* rien */ }
       // geste précédent jamais terminé (doigt perdu par le système) : on le termine au lieu de bloquer le potard
-      if (st && st.pid !== e.pointerId && !(el.hasPointerCapture && el.hasPointerCapture(st.pid))) { clearTimeout(lt); el.classList.remove('touch'); const s0 = st; st = null; fingers = 0; if (s0.moved) CTRL.gestureEnd(); }
+      if (st && st.pid !== e.pointerId && !(el.hasPointerCapture && el.hasPointerCapture(st.pid))) { clearTimeout(lt); el.classList.remove('touch'); const s0 = st; st = null; fingers = 0; if (s0.moved && s0.id) CTRL.gestureEnd(); }
       fingers++;
       if (st) { st.fine = true; return; }
-      const id = getId(); if (!id) return;
-      if (ST.learnMode) { fingers = Math.max(0, fingers - 1); MIDI.learnStart(id); return; }
-      st = { pid: e.pointerId, id, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, v0: CTRL.get01(id), acc: 0, moved: false, fine: e.shiftKey };
+      const id = getId(); if (!id && !o.tapEmpty) return;   // [ÉCRANS] tapEmpty : un écran sans réglage garde son appui simple (choisir la piste)
+      if (id && ST.learnMode) { fingers = Math.max(0, fingers - 1); MIDI.learnStart(id); return; }
+      st = { pid: e.pointerId, id, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, v0: id ? CTRL.get01(id) : 0, acc: 0, moved: false, fine: e.shiftKey };
       el.classList.add('touch');
       clearTimeout(lt);
       // [APPUI LONG] le menu MIDI n'existe plus (la touche LEARN suffit) : seul un menu propre au contrôle reste possible
@@ -144,7 +154,7 @@ const UI = (() => {
       const fine = st.fine || e.shiftKey;
       const d = (o.axis === 'x' ? dx : o.axis === 'y' ? dy : dy + dx * 0.6) / range * (fine ? 0.12 : 1);
       st.acc += d;
-      CTRL.set01(st.id, clamp(st.v0 + st.acc), 'ui');
+      if (st.id) CTRL.set01(st.id, clamp(st.v0 + st.acc), 'ui');
       if (o.onMove) o.onMove();
     });
     const end = (e) => {
@@ -152,16 +162,16 @@ const UI = (() => {
       if (!st || e.pointerId !== st.pid) return;
       clearTimeout(lt); el.classList.remove('touch');
       const s = st; st = null;
-      if (s.moved) { CTRL.gestureEnd(); return; }
+      if (s.moved) { if (s.id) CTRL.gestureEnd(); return; }
       const now = performance.now();
-      if (now - lastTap < 330) { lastTap = 0; CTRL.reset(s.id); toast(CTRL.label(s.id) + ' · VALEUR PAR DÉFAUT'); }
+      if (s.id && now - lastTap < 330) { lastTap = 0; CTRL.reset(s.id); toast(CTRL.label(s.id) + ' · VALEUR PAR DÉFAUT'); }
       else { lastTap = now; if (o.tap) o.tap(); }
     };
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
     el.addEventListener('lostpointercapture', (e) => { if (st && e.pointerId === st.pid) end(e); });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
-    el.addEventListener('wheel', (e) => { const id = getId(); if (!id) return; e.preventDefault(); CTRL.set01(id, clamp(CTRL.get01(id) - Math.sign(e.deltaY) * (e.shiftKey ? 0.005 : 0.02)), 'ui'); CTRL.gestureEnd(); }, { passive: false });
+    el.addEventListener('wheel', (e) => { const id = getId(); if (!id) return; e.preventDefault(); const dir = -Math.sign(e.deltaY); if (!dir) return; cranMolette(id, dir, e.shiftKey); CTRL.gestureEnd(); }, { passive: false });
   }
 
   // ---------- bulles d'aide : SUPPRIMÉES ----------
@@ -539,7 +549,7 @@ const UI = (() => {
     CINE.etat('CHARGEMENT…');
     try {
       // [NIVEAU] la mesure de l'iPad se fait hors ligne, sans son, avant le moteur : on ne la coupe pas au milieu
-      if (typeof MODULES !== 'undefined' && MODULES.attendre) { CINE.etat('MESURE DE L’iPAD…'); await MODULES.attendre(); CINE.etat('CHARGEMENT…'); }
+      if (typeof MODULES !== 'undefined' && MODULES.attendre) { CINE.etat('MESURE DE L’iPAD…'); await MODULES.attendre(); CINE.etat('CHARGEMENT…'); } if (TB.preparerDefautsAppareil) { try { await TB.preparerDefautsAppareil(); } catch (e) { /* on garde les réglages enregistrés */ } }   // [AIR 2] défauts ÉCO avant tampon() et init(), sans écraser un choix
       // [PLANTAGE] Ne jamais déduire une baisse de qualité du tampon accordé : sur iPadOS récent, WebKit reste à
       // 128 échantillons (2,9 ms) malgré la préférence. La qualité est un choix explicite de l’utilisateur ; le
       // régulateur de charge s’occupe des appareils trop justes.
@@ -702,7 +712,7 @@ const UI = (() => {
     U.screens.pistes = PISTES.build(); U.screens.clavier = KEYS.build(); U.screens.effets = EFFETS.build(); U.screens.reglages = REG.build(); if (TB.dj.on && typeof DJUI !== 'undefined') U.screens.dj = DJUI.build();   // [BUNDLE] DJ retiré des applis
     if (typeof DUO !== 'undefined') U.screens.duo = DUO.build();   // [DUO] platine + matrice
     if (typeof PADS !== 'undefined') U.screens.pads = PADS.build(); U.screens.perso = PERSO.build();
-    if (typeof SAMPLER !== 'undefined') U.screens.sampler = SAMPLER.build();   // [BUNDLE] sampler retiré des applis
+    if (typeof SAMPLER !== 'undefined') U.screens.sampler = SAMPLER.build();   // [FULL BUNDLE] sampler restauré (FREDONNE, TEXTE-PAROLE)
     for (const k in U.screens) main.append(U.screens[k].el);
     // [CLAVIER] la page CLAVIER vit maintenant DANS la dalle du MIXEUR (même écran que SONS, tranches dessous)
     { const cb = U.screens.pistes && U.screens.pistes.el && U.screens.pistes.el.querySelector('.ed-clav');

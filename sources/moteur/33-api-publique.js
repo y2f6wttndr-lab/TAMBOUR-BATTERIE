@@ -5,7 +5,7 @@
 const API={get ctx(){return ctx},get G(){return G},get S(){return S},get O(){return !!O},emit,clamp,get playing(){return playing}};
 syncKinds();commit();
 return{get S(){return S},get ctx(){return ctx},get playing(){return playing},NAMES,KIND,ALGOS:ALG,FTYPES,GROUPS,AMODES,CHORDS_N:['Unisson','Octave','Quinte','Majeur','Mineur','Sus2','Sus4','7','Maj7','m7','9','m9','add9','Quartes','Quinte+oct'],
- init,sessionLecture,veilleAudio,arrierePlan:etatArrierePlan,play,stop,setBpm,noteOn,noteOff,allOff,panicAll,hit:(i,vel=1,nt=0,t)=>{if(ctx)drumHit(i,t==null?ctx.currentTime:t,vel,null,nt);},
+  init,sessionLecture,veilleAudio,arrierePlan:etatArrierePlan,preparerDefautsAppareil,play,stop,setBpm,noteOn,noteOff,allOff,panicAll,hit:(i,vel=1,nt=0,t)=>{if(ctx)drumHit(i,t==null?ctx.currentTime:t,vel,null,nt);},
  setParam,getParam,setFx,labels,styles,on:f=>listeners.push(f),
  random:{seed:TB_RNG.graine,get etat(){return TB_RNG.etat;},clone:randClone,style:(i,s,c)=>act(()=>randStyleControle(i,s,c)),full:(i,s,c)=>act(()=>randFullControle(i,s,c)),essai:(i,s,c,plein,sansMemoire)=>plein?randFullControle(i,sansMemoire):randStyleControle(i,s,c,undefined,sansMemoire),kit:(g,s,c)=>act(()=>randKit(g,s,c)),pattern:(i)=>act(()=>genTrack(i)),all:(poly,g)=>act(()=>genAll(poly,g))},
  preset:{animal:(i,n)=>act(()=>presetAnimal(i,n)),voix:(i,n)=>act(()=>presetVoix(i,n)),module:(i,n)=>act(()=>presetModule(i,n)),list:presets},
@@ -51,7 +51,7 @@ ext:{follow:extFollow,pulse:extPulse,start:extStart,cont:extCont,stop:extStop,sp
  seq:{double:()=>act(doubleSeq),clear:()=>act(clearAll),resync:resyncTrack,newStep,demo:()=>act(()=>{S.pat=demoPat();})},
  tonal:{SCALES:TONAL,NOTES:NOTES_FR,get:()=>TON(),set:o=>act(()=>setTonal(o)),snap:snapAbs,
   setMR:(i,v)=>act(()=>{const kv=S.kit.v[i];if(v==null)delete kv.mr;else kv.mr=((v|0)%12+12)%12;if(kv.type=='drum'&&TON().on)tuneDrums();emit({type:'ton'});}),inKey,tuneDrums:()=>act(tuneDrums),stepNote:(i,nt)=>stepNote(i,S.kit.v[i],nt),fixe:i=>noteFixe(S.kit.v[i])},
- latency:{get:latPref,set:setLatPref},qualite:{get:()=>QN[QUAL],idx:()=>QUAL,set:(n)=>setQual(typeof n==='number'?n:QN.indexOf(n))},eco:{get on(){return ECO},set:setEco,get load(){return LOAD.v},get src(){return LOAD.src},get gov(){return GOV.niv},get govOn(){return GOV.on},setGov,get look(){return lookAhead()},get gaps(){return (typeof TB_AUDIO!=='undefined'&&TB_AUDIO.surveillance)?TB_AUDIO.surveillance.gaps:0}},
+ latency:{get:latPref,set:setLatPref},qualite:{get:()=>QN[QUAL],idx:()=>QUAL,set:(n)=>setQual(typeof n==='number'?n:QN.indexOf(n))},eco:{get on(){return ECO},set:setEco,get load(){return LOAD.v},get src(){return LOAD.src},get sondeOk(){return !!(LOAD.sonde&&LOAD.sonde.ok)},get air2(){return AIR2},get polyGlob(){return polyGlobalPlafond()},get gov(){return GOV.niv},get govOn(){return GOV.on},setGov,get look(){return lookAhead()},get gaps(){return (typeof TB_AUDIO!=='undefined'&&TB_AUDIO.surveillance)?TB_AUDIO.surveillance.gaps:0},sonde:{start:()=>SONDE.node?true:(ctx?sondeMoteur(ctx):false),on:sondeEcouter,get running(){return !!SONDE.node},get last(){return SONDE.last}}},
  // [POLYPHONIE MAX] plafond de voix par piste réglé dans RÉGLAGES › DÉVELOPPEUR : get(i) = 0 AUTO ou 1..8, cap(i) = plafond appliqué
  maxPoly:{get:i=>polyChoisi(i),set:setPolyMax,cap:i=>polyPlafond(i)},
  transpose:{get:TR,by:d=>act(()=>transpose(d)),reset:()=>act(()=>transpose(-TR())),

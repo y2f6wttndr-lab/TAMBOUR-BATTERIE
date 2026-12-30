@@ -2,13 +2,25 @@
 // [interface] chaque note est comptée : un note-off du séquenceur ne coupe plus une note tenue au clavier (même numéro).
 // [stabilité] constantes des calculs de contrôle (avant : recréées toutes les 16 échantillons)
 const LFOD=[-1,0,1,3,4,5,6],KTRK=[0,.5,1,1],MDI=Object.assign(Object.create(null),{pitch:0,cut:1,res:2,amp:3,A:4,B:5,pan:6});
+// [PLAFOND GLOBAL] même budget partagé que le worklet principal (voir sources/worklet/07-voix-polyphonie.js).
+const GPOLY={max:0,tracks:new Set(),seq:0};
+function gpNombre(sans){let n=0;for(const tr of GPOLY.tracks){for(let i=0;i<tr.v.length;i++){const v=tr.v[i];if(v.act&&v!==sans)n++;}}return n;}
+function gpCouper(v){v.act=0;v.gate=0;v.env.s=0;v.env.v=0;v.env2.s=0;v.env2.v=0;v.pend=0;v.fade=0;v.relDelay=0;v.relT=0;v.relCourt=0;v.cs=0;}
+function gpReserver(tr,v){
+ if(!GPOLY.max)return;
+ if(!v.act&&gpNombre(v)>=GPOLY.max){let a=null;for(const t of GPOLY.tracks){for(let i=0;i<t.v.length;i++){const x=t.v[i];if(x.act&&x!==v&&(!a||x.gage<a.gage))a=x;}}if(a)gpCouper(a);}
+ v.gage=++GPOLY.seq;
+}
+function gpPlafond(n){n=Math.max(0,Math.min(8,n|0));GPOLY.max=n;if(!n)return;
+ for(let k=gpNombre(null);k>n;k--){let a=null;for(const t of GPOLY.tracks){for(let i=0;i<t.v.length;i++){const x=t.v[i];if(x.act&&(!a||x.gage<a.gage))a=x;}}if(!a)break;gpCouper(a);}
+}
 function chRd(B,N,w,d){let r=w-d;while(r<0)r+=N;const i0=r|0,u=r-i0;return B[i0%N]+(B[(i0+1)%N]-B[i0%N])*u;}
 class Voice{constructor(tr,i){this.tr=tr;this.i=i;this.act=0;this.gate=0;this.note=60;this.vel=1;this.age=0;this.env=new ADSR();this.env2=new ADSR();
- this.fl=new Filt();this.fr=new Filt();this.lfo={ph:0,st:{}};this.cs=0;this.pan=0;this.det=0;this.vt=0;this.semi=60;this.from=60;this.gt=0;this.gd=0;this.gliding=0;this.m=null;this.rnd=0;this.oL=0;this.oR=0;this.mA=0;this.mB=0;this.cutMod=0;this.fade=0;this.pend=null;this.relDelay=0;this.relCourt=0;}}
+ this.fl=new Filt();this.fr=new Filt();this.lfo={ph:0,st:{}};this.cs=0;this.pan=0;this.det=0;this.vt=0;this.semi=60;this.from=60;this.gt=0;this.gd=0;this.gliding=0;this.m=null;this.rnd=0;this.oL=0;this.oR=0;this.mA=0;this.mB=0;this.cutMod=0;this.fade=0;this.pend=null;this.relDelay=0;this.relCourt=0;this.gage=0;}}
 class Track{
  constructor(kind,p){this.kind=kind;this.K=KINDS[kind]||KINDS.fm;this.p=p;this.v=Array.from({length:8},(_,i)=>new Voice(this,i));this.stack=[];this.sus=0;this.held=new Set();this.cnt=new Map();this.pb=0;this.mw=0;
   this.lfo={ph:0,st:{}};this.img=1;this.mx=1;this.pmode=p.mode;this.syl=null;this.sylKey='';this.sylI=-1;this.sylT=-1;this.age=0;
-  this.ch={b:new Float32Array(Math.ceil(SR*.05)),w:0,ph:0};this.src=new Float64Array(7);this.md=new Float64Array(7);}
+  this.ch={b:new Float32Array(Math.ceil(SR*.05)),w:0,ph:0};this.src=new Float64Array(7);this.md=new Float64Array(7);GPOLY.tracks.add(this);}
  setP(k,v){const ks=k.split('.');if(ks.length==2){const m=ks[0].match(/^op(\d)$/);if(m){this.p.ops[+m[1]-1][ks[1]]=v;return;}}
   if(k=='mode'&&this.kind=='animal'&&v!==this.p.mode){this.pmode=this.p.mode;this.mx=0;}
   this.p[k]=v;}
@@ -22,7 +34,7 @@ class Track{
   for(let i=0;i<n;i++){const v=this.v[i];if(!v.act)return v;}
   for(let i=0;i<n;i++){const v=this.v[i];if(!v.gate&&(!best||v.age<best.age||best.gate))best=v;}
   if(best)return best;for(let i=0;i<n;i++){const v=this.v[i];if(!best||v.age<best.age)best=v;}return best;}
- start(v,note,vel,t,leg,det=0,pan=0){const p=this.p;this.age++;
+ start(v,note,vel,t,leg,det=0,pan=0){const p=this.p;gpReserver(this,v);this.age++;
   v.age=this.age;v.note=note;v.vel=vel;v.gate=1;v.det=det;v.pan=pan;v.t0=t;v.relDelay=0;v.relCourt=0;
   const gl=p.glide>0&&v.act&&(leg||p.vmode==1),voxLeg=this.kind=='voix'&&p.lang>0&&leg&&v.act;
   if(gl||voxLeg){v.from=v.semi;v.gt=0;v.gd=Math.max(gl?p.glide:0,voxLeg?.06:0);v.gliding=1;}else{v.semi=note;v.from=note;v.gd=0;v.gliding=0;}

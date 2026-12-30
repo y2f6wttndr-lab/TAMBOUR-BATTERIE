@@ -200,4 +200,50 @@ const uiDev = lire('interface/ui-dev.js');
 assert.ok(uiDev.includes('TB.maxPoly') && uiDev.includes('POLYPHONIE MAX / PISTE'), 'le panneau DÉVELOPPEUR doit afficher le réglage POLYPHONIE MAX / PISTE');
 assert.ok(lire('sources/moteur/04-contexte-audio.js').includes('const mp=O?polyChoisi(i):polyPlafond(i)'), 'mkNode doit composer le plafond en direct et l’appliquer au rendu hors ligne');
 
-console.log('✓ voix : plafond d\'unison, message mp, régulateur de charge, plafond par piste, anticipation adaptative');
+/* ---------- 4. budget global Air 2 et sonde sans renderCapacity ---------- */
+// Sur Air 2, le régulateur envoie « gp » (budget total) et non plus « mp » par piste.
+run('AIR2 = true; GOV.on = true; GOV.niv = 0; GOV.hi = 0; GOV.lo = 0; LOAD.rc = 0; LOAD.v = 1; LOAD.sonde = { ok: false, hr: false, q: 1, v: 0.9 }');
+messages.length = 0;
+for (let i = 0; i < 10; i++) run('govTick()');
+assert.strictEqual(run('GOV.niv'), 0, 'sonde sans horloge hr : le régulateur ne doit pas agir');
+run('LOAD.sonde = { ok: true, hr: true, q: 4, v: 0.9 }; GOV.hi = 0; GOV.lo = 0');
+messages.length = 0;
+for (let i = 0; i < 4; i++) run('govTick()');
+assert.strictEqual(run('GOV.niv'), 1, 'sonde fiable : premier palier après 2 s');
+assert.ok(messages.length === 3 && messages.every((m) => m.y === 'gp' && m.v === 6), 'Air 2 : gp = 6 (budget global), pas mp par piste');
+run('ECO = true');
+assert.strictEqual(run('polyPlafond(7)'), 4, 'Air 2 : la qualité garde son plafond local de 4 en tandem avec le budget global');
+run('ECO = false; LOAD.sonde.v = 0.2');
+messages.length = 0;
+for (let i = 0; i < 20; i++) run('govTick()');
+assert.strictEqual(run('GOV.niv'), 0, 'la baisse de charge rend le palier');
+assert.ok(messages.length === 3 && messages.every((m) => m.y === 'gp' && m.v === 8), 'Air 2 : le retour au calme rétablit 8 voix globales');
+run('AIR2 = false; LOAD.rc = 1');
+
+// Le worklet partage réellement un budget entre plusieurs processeurs (pas un plafond par piste).
+{
+  const classesG = {};
+  const ctxG = vm.createContext({
+    console, Math, Float32Array, Float64Array, Array, Object, Map, Set,
+    sampleRate: 48000, currentTime: 0, AudioWorkletProcessor: ProcesseurDoublure,
+    registerProcessor(nom, cls) { classesG[nom] = cls; }
+  });
+  vm.runInContext(lire('moteur/engine/worklet.js'), ctxG, { filename: 'moteur/engine/worklet.js (budget global)' });
+  const creerG = (opts) => new classesG['tb-synth']({ processorOptions: Object.assign({ kind: 'fm', params: TA.reglagesSynth.pour('fm') }, opts) });
+  const totalG = (list) => list.reduce((s, n) => s + vivantes(n), 0);
+  const a = creerG({ globalPoly: 4, maxPoly: 8 }), b = creerG({ globalPoly: 4, maxPoly: 8 });
+  a.tr.noteOn(60, 1, 0); a.tr.noteOn(62, 1, 0); a.tr.noteOn(64, 1, 0);
+  assert.strictEqual(totalG([a, b]), 3, 'budget global : trois voix sur la première piste');
+  b.tr.noteOn(60, 1, 0);
+  assert.strictEqual(totalG([a, b]), 4, 'budget global : la quatrième voix est accordée à la seconde piste');
+  b.tr.noteOn(62, 1, 0);
+  assert.strictEqual(totalG([a, b]), 4, 'budget global : une nouvelle voix évince la plus ancienne, toutes pistes confondues');
+  assert.strictEqual(vivantes(b), 2, 'la piste qui joue obtient bien deux voix, pas un plafond fixe de deux par piste');
+  b.apply({ y: 'gp', v: 2 });
+  assert.strictEqual(totalG([a, b]), 2, 'abaisser le budget libère immédiatement les voix les plus anciennes');
+  b.apply({ y: 'gp', v: 0 });
+  a.tr.noteOn(67, 1, 0);
+  assert.ok(totalG([a, b]) > 2, 'gp = 0 désactive le budget global');
+}
+
+console.log('✓ voix : plafond d\'union, message mp, régulateur (renderCapacity et sonde), budget global Air 2, plafond par piste, anticipation adaptative');

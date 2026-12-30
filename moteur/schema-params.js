@@ -84,6 +84,7 @@ const PARAM_SCHEMA = (() => {
   });
   const SAMPLE = Object.assign({}, COMMUN, {
     bank: T(), smp: I(0, 1000000, 0), map: I(0, 1000000, 0), tranches: I(0, 1, 0), smode: I(0, 1, 0), slices: I(2, 64, 16), slice: I(0, 63, 0), mode: I(0, 3, 0), start: N(0), end: N(1), rev: I(0, 1, 0),
+    loopOn: I(0, 1, 0), loopBpm: D(0, 400, 'BPM', 0), loopBars: I(0, 4, 0), loopMode: I(0, 1, 0),   // [BOUCLE BPM] LOOP dans l'en-tête (0 = non renseigné)
     sliceParams: L()   // [TRANCHE] réglages propres à chaque tranche (tableau clairsemé, voir module-echantillons.js)
   });
   const TTS = Object.assign({}, COMMUN, {

@@ -73,7 +73,7 @@ function drumHit(v,t,vel,lk,nt=0,gate=0){devLate(t);const kv=S.kit.v[v];
   else if(gm<.995){const Tv=S.pat.t[v],sd=base16()*((DIVS[Tv.div]||DIVS[0])/(MULS[Tv.mul]||MULS[0]));len=Math.max(.025,sd*gm);}
   if(len>0){
    try{g.gain.setTargetAtTime(0,t+len,.003);}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-06-batterie', e); }try{src.stop(t+len+.02);}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-06-batterie', e); }}
- const cur=G.V[v].cur,poly=Math.max(1,kv.poly|0),cut=(c,rl)=>{c.g.gain.setTargetAtTime(0,t,rl);try{c.src.stop(t+rl*8)}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-06-batterie', e); }};
+ const dm=polyChoisi(v),cur=G.V[v].cur,poly=Math.max(1,Math.min(kv.poly|0,dm||8)),cut=(c,rl)=>{c.g.gain.setTargetAtTime(0,t,rl);try{c.src.stop(t+rl*8)}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-06-batterie', e); }};
  while(cur.length>=poly)cut(cur.shift(),.004);
  if(kv.choke)for(let j=0;j<NV;j++)if(j!=v&&S.kit.v[j].choke==kv.choke){const cj=G.V[j].cur;while(cj.length)cut(cj.shift(),.006);}
  cur.push({src,g});src.onended=()=>{const k=cur.findIndex(x=>x.src===src);if(k>=0)cur.splice(k,1);try{src.disconnect();}catch(e){/* source déjà arrêtée */}for(const n of noeuds){try{n.disconnect();}catch(e){/* nœud déjà déconnecté */}}};

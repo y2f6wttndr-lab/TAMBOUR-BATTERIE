@@ -563,13 +563,164 @@ const SAMPLER = (() => {
     const dcol = h('div', { class: 'ech-dcol' }, d2, potsEl);
     const el = h('section', { class: 'scr ech hidden' }, g, dcol);
     const all = [bandeau, vues, tailles, bankP, mrP, scP, pisteP, jouer, trancheB, lectP, lectB, trigP, monoB, midiB, outilsB, rangee, ...lignes, ...midiL, ...pots, mS, dossier];
+    // ============ [BOUCLE] ÉDITION DU SAMPLE ENTIER (bouton ÉDITER · PAD d'une banque simple, hors PADS A–D) ============
+    // Le sample entier est affiché (KIT.onde), ses poignées DÉBUT/FIN sont z.a/z.b (les mêmes que LOAD AUTO utilise pour
+    // découper). « LIRE EN BOUCLE » boucle le segment ; les boutons MESURE calent FIN sur n mesures au BPM du projet
+    // (si ça ne tient pas dans le sample, le tempo s'ajuste pour que la sélection fasse exactement n mesures) ;
+    // « SAUVEGARDER LE LOOP » crée une banque (sample coupé) et revient sur ÉCHANTILLONS pour LOAD AUTO.
+    const LE_HINT = 'DÉPLACE DÉBUT / FIN SUR LA FORME D’ONDE · ÉCOUTE EN BOUCLE · CALE SUR DES MESURES · SAUVEGARDE';
+    const leT = h('div', { class: 'kit-t' }, 'BOUCLE · ÉDITION DU SAMPLE');
+    const leI = h('div', { class: 'kit-sec' }, '');
+    const leHint = h('div', { class: 'kit-sec' }, LE_HINT);
+    const leZone = () => {
+      const LE = ST.ech && ST.ech.loopEdit; if (!LE || typeof LE !== 'object') return null;
+      const B = SMP.get(LE.bank), z = B && B.zones[LE.zone], S = z && B.samples[z.smp];
+      return z && S && S.buf ? { B, z, S, i: LE.i | 0 } : null;
+    };
+    let leSrc = null, leG = null, leT0 = 0, leMet = false, leMetTmr = 0, leMetNext = 0, leBeatN = 0;
+    let leTaps = [];
+    const leTapI = h('div', { class: 'kit-sec' }, '');
+    // [TAP TEMPO] gros bouton : moyenne des 8 derniers appuis (2,5 s max entre deux). Règle le BPM du projet.
+    function leTap() {
+      const t = performance.now();
+      if (leTaps.length && t - leTaps[leTaps.length - 1] > 2500) leTaps = [];
+      leTaps.push(t); if (leTaps.length > 8) leTaps.shift();
+      if (leTaps.length >= 2) {
+        const b = Math.max(40, Math.min(300, Math.round(60000 / ((leTaps[leTaps.length - 1] - leTaps[0]) / (leTaps.length - 1)))));
+        try { TB.setBpm(b); TB.save(); } catch (e) { /* rien */ }
+      }
+      leMaj();
+    }
+    function lePosFrac() {
+      if (!leSrc || !TB.ctx) return null;
+      const x = leZone(); if (!x) return null;
+      const a = clamp(x.z.a || 0, 0, 1), b = clamp(x.z.b == null ? 1 : x.z.b, 0, 1), d = x.S.buf.duration, L = (b - a) * d;
+      if (!(L > 0)) return null;
+      const t = TB.ctx.currentTime - leT0; if (t < 0) return a;
+      return a + ((((t % L) + L) % L) / d);
+    }
+    function leMetStop() { if (leMetTmr) { clearInterval(leMetTmr); leMetTmr = 0; } }
+    function leClick(t, acc) {
+      const c = TB.ctx; if (!c) return;
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = 'square'; o.frequency.setValueAtTime(acc ? 1500 : 1000, t);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(acc ? 0.10 : 0.06, t + 0.001); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
+      o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + 0.06);
+    }
+    function leMetSched() {
+      if (!leSrc || !leMet) return; const c = TB.ctx; if (!c) return;
+      const beat = 60 / Math.max(20, +TB.S.bpm || 120), now = c.currentTime;
+      if (leMetNext < now - 0.03) leMetNext = now + 0.02;
+      let guard = 0;
+      while (leMetNext < now + 0.12 && guard++ < 32) { leClick(leMetNext, leBeatN % 4 === 0); leMetNext += beat; leBeatN++; }
+    }
+    function leMetBegin() { leMetStop(); if (!leSrc || !leMet || !TB.ctx) return; leMetNext = TB.ctx.currentTime + 0.03; leBeatN = 0; leMetSched(); leMetTmr = setInterval(leMetSched, 25); }
+    function leMaj() {
+      if (leTaps.length && performance.now() - leTaps[leTaps.length - 1] > 2500) leTaps = [];
+      KIT.txt(lePlayB, leSrc ? '■ ARRÊTER' : '▶ LIRE EN BOUCLE');
+      KIT.txt(leMetB, 'MÉTRONOME · ' + (leMet ? 'ON' : 'OFF'));
+      KIT.txt(leTapI, leTaps.length ? leTaps.length + ' APPUI' + (leTaps.length > 1 ? 'S' : '') + ' · TEMPO ' + Math.round(+TB.S.bpm || 120) + ' BPM' : 'TEMPO ' + Math.round(+TB.S.bpm || 120) + ' BPM');
+      const x = leZone(); if (!x) return;
+      const q = leLen(), bpm = Math.max(20, +TB.S.bpm || 120);
+      const p = lePosFrac(), posTxt = p == null ? '' : '▶ ' + (p * x.S.buf.duration).toFixed(2).replace('.', ',') + ' S / ' + x.S.buf.duration.toFixed(2).replace('.', ',') + ' S · ';
+      KIT.txt(leI, posTxt + q.sec.toFixed(2).replace('.', ',') + ' S · ' + q.beats.toFixed(2).replace('.', ',') + ' TEMPS · ' + q.bars.toFixed(2).replace('.', ',') + ' MESURES À ' + (Math.round(bpm * 10) / 10) + ' BPM');
+    }
+    function leStop() {
+      leMetStop();
+      if (leSrc) { try { leSrc.stop(); } catch (e) { /* déjà arrêtée */ } try { leSrc.disconnect(); } catch (e) { /* rien */ } }
+      if (leG) { try { leG.disconnect(); } catch (e) { /* rien */ } }
+      leSrc = null; leG = null; leMaj();
+    }
+    function leStart() {
+      const x = leZone(); if (!x) return; leStop(); const c = TB.ctx; if (!c) return;
+      const buf = x.S.buf, a = clamp(x.z.a || 0, 0, 1), b = clamp(x.z.b == null ? 1 : x.z.b, 0, 1);
+      if (!(b - a > 0.0005)) return;
+      const s = c.createBufferSource(), g = c.createGain();
+      s.buffer = buf; s.loop = true; s.loopStart = a * buf.duration; s.loopEnd = b * buf.duration; g.gain.value = 0.85;
+      s.connect(g); g.connect(c.destination); s.start(0, s.loopStart); leSrc = s; leG = g; leT0 = c.currentTime;
+      if (leMet) leMetBegin();
+      leMaj();
+    }
+    function leRestart() { if (!leSrc) return; leStop(); leStart(); }
+    const leOnde = KIT.onde({
+      get() {
+        const x = leZone(); if (!x) return { titre: 'BOUCLE · AUCUN SAMPLE' };
+        return { buf: x.S.buf, s0: 0, e0: x.S.buf.length, a: x.z.a || 0, b: x.z.b == null ? 1 : x.z.b,
+          titre: 'ÉDITION WAVE · ' + String(x.B.name || 'BANQUE').toUpperCase().slice(0, 24) + ' · ' + String(x.z.n || 'SON').toUpperCase().slice(0, 24) + ' · SAMPLE ENTIER' };
+      },
+      move(quoi, v) {
+        const x = leZone(); if (!x) return; x.z[quoi] = v;
+        if (leSrc) { try { leSrc.loopStart = (x.z.a || 0) * x.S.buf.duration; leSrc.loopEnd = (x.z.b == null ? 1 : x.z.b) * x.S.buf.duration; } catch (e) { /* rien */ } }
+      },
+      fin() { leRestart(); leOnde.redraw(); },
+      pos: () => lePosFrac()
+    });
+    function leLen() {
+      const x = leZone(); if (!x) return { sec: 0, beats: 0, bars: 0 };
+      const sec = Math.max(0, ((x.z.b == null ? 1 : x.z.b) - (x.z.a || 0)) * x.S.buf.duration);
+      const beats = sec * Math.max(20, +TB.S.bpm || 120) / 60;
+      return { sec, beats, bars: beats / 4 };
+    }
+    // N MESURES : FIN est réglé sur n mesures au BPM courant. Si ça dépasse la fin du sample, c'est le
+    // tempo qui s'ajuste (n mesures = ce qui reste du sample à partir de DÉBUT) au lieu de refuser le
+    // bouton sans rien changer. Le cadrage revient au sample entier pour que les poignées restent visibles.
+    function leSnap(n) {
+      const x = leZone(); if (!x) return;
+      const dur = x.S.buf.duration;
+      let bpm = Math.max(20, +TB.S.bpm || 120), span = (n * 4 * 60 / bpm) / dur;
+      if (!(span > 0.001)) return;
+      if (span > 1) {
+        const a0 = clamp(x.z.a || 0, 0, 1), reste = Math.max(0.001, 1 - a0);
+        const nb = n * 4 * 60 / (reste * dur);
+        if (!(nb >= 20 && nb <= 420)) { KIT.txt(leHint, 'TROP LONG : ' + n + ' MESURE(S) NE TIENT PAS DANS LE SAMPLE (TEMPO 420 BPM MAX)'); return; }
+        try { TB.setBpm(Math.round(nb * 10) / 10); TB.save(); } catch (e) { /* rien */ }
+        bpm = Math.max(20, +TB.S.bpm || 120); span = (n * 4 * 60 / bpm) / dur;
+        KIT.txt(leHint, 'TEMPO ' + (Math.round(bpm * 10) / 10) + ' BPM · ' + n + ' MESURE(S) = SÉLECTION');
+      } else KIT.txt(leHint, LE_HINT);
+      let a = clamp(x.z.a || 0, 0, 1); if (a + span > 1) a = Math.max(0, 1 - span);
+      x.z.a = a; x.z.b = Math.min(1, a + span);
+      leOnde.cadrer(); leRestart(); leOnde.redraw(); leMaj();
+    }
+    async function leSave() {
+      const x = leZone(); if (!x) return;
+      const nm0 = (String(x.B.name || 'LOOP') + ' LOOP').toUpperCase().replace(/[^A-Z0-9 _-]+/g, ' ').trim().slice(0, 32) || 'LOOP';
+      const nm = (typeof SONS !== 'undefined' && SONS.demandeNom) ? await SONS.demandeNom('SAUVEGARDER LE LOOP · NOM DE LA BANQUE', nm0, 'SAUVEGARDER') : null;
+      if (!nm) return;
+      const x2 = leZone(); if (!x2) return;
+      const len = x2.S.buf.length, a = Math.max(0, Math.round(clamp(x2.z.a || 0, 0, 1) * len)), b = Math.min(len, Math.round(clamp(x2.z.b == null ? 1 : x2.z.b, 0, 1) * len));
+      if (b - a < 16) { KIT.txt(leHint, 'SÉLECTION TROP COURTE POUR ÊTRE SAUVEGARDÉE'); return; }
+      const chs = []; for (let c = 0; c < x2.S.buf.numberOfChannels; c++) chs.push(x2.S.buf.getChannelData(c).slice(a, b));
+      const nb = SMP.mkBuf(chs, x2.S.buf.sampleRate);
+      try {
+        const out = await SMP.importFiles([new File([TB.wav(nb)], nm.replace(/[^A-Z0-9_-]+/g, '_') + '.wav', { type: 'audio/wav' })], { name: nm, progress: () => {} });
+        const NB = out && out[0]; if (!NB) throw new Error('banque non créée');
+        const i = x2.i; if (i < 0 || i > 7) return;
+        TB.setType(i, 'sample'); TB.setParam(i, 'bank', NB.id); TB.setParam(i, 'smp', 0); TB.setParam(i, 'tranches', 0);
+        TB.commit(); TB.save(); UI.kitRev++; CTRL.emit('state', 'kit');
+        leStop(); delete ST.ech.loopEdit; UI.show('pistes');
+        if (typeof PAGES !== 'undefined' && PAGES.go) { try { PAGES.go('edit'); } catch (e) { /* rien */ } }
+        if (typeof SONS !== 'undefined' && SONS._reopen) SONS._reopen();
+      } catch (e) { KIT.txt(leHint, 'SAUVEGARDE IMPOSSIBLE : ' + String(e && e.message || e).toUpperCase()); console.warn('BOUCLE · SAUVEGARDE', e); }
+    }
+    const lePlayB = pbtn('▶ LIRE EN BOUCLE', async () => { if (leSrc) { leStop(); return; } try { await TB.init(); } catch (e) { /* rien */ } leStart(); });
+    const leMetB = pbtn('MÉTRONOME · OFF', () => { leMet = !leMet; if (leMet && leSrc) leMetBegin(); else leMetStop(); leMaj(); });
+    const leTapB = pbtn('TAP TEMPO', leTap, 'ech-tap');
+    const leSaveB = pbtn('SAUVEGARDER LE LOOP', () => { leSave(); });
+    const leBackB = pbtn('RETOUR', () => { leStop(); delete ST.ech.loopEdit; UI.show('pistes'); if (typeof SONS !== 'undefined' && SONS._reopen) SONS._reopen(); });
+    const leBox = h('div', { class: 'ech-le' }, h('div', { class: 'ech-l' }, leT, leHint), leOnde.el,
+      h('div', { class: 'ech-l ech-le-row' }, lePlayB, leMetB, pbtn('1 MESURE', () => leSnap(1)), pbtn('2 MESURES', () => leSnap(2)), pbtn('4 MESURES', () => leSnap(4)), pbtn('8 MESURES', () => leSnap(8))),
+      h('div', { class: 'ech-l' }, leI), h('div', { class: 'ech-l ech-le-row' }, leTapB, leTapI),
+      h('div', { class: 'ech-l ech-le-row' }, leSaveB, leBackB));
+    el.append(leBox);
     let lastV = 0, por = null, lastSlice = false;
     return {
       el,
       aClavier: () => [3, 6].includes(E().vue) && el.offsetParent !== null,
       enter() { PADS.ensure().then(() => { o1.redraw(); o3.redraw(); }); },
-      exit() { kb3.stopAll(); kb6.stopAll(); jeu.stopAll(); for (const x of [...held.keys()]) hit(x, false); if (m7) m7.exit(); if (m8) m8.exit(); },
+      exit() { leStop(); kb3.stopAll(); kb6.stopAll(); jeu.stopAll(); for (const x of [...held.keys()]) hit(x, false); if (m7) m7.exit(); if (m8) m8.exit(); },
       frame() {
+        if (ST.ech && ST.ech.loopEdit) { KIT.cls(el, 'loop-edit', true); leOnde.sync(); leMaj(); return; }
+        KIT.cls(el, 'loop-edit', false);
         if (!sliceMode() && !banks()[0]) { PADS.ensure(); return; }
         const e = E(), p = UI.W < UI.H;
         // portrait : la vue 2 entre dans l'écran (une vue à la fois, sous la rangée de vues) ; paysage : elle revient à droite

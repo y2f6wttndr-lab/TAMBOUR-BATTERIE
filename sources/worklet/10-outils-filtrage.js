@@ -1,11 +1,12 @@
 /* =========================== OUTILS DE FILTRAGE (insert de piste et effets de jeu) =========================== */
 // biquad RBJ : 0 = plateau grave, 1 = cloche, 2 = plateau aigu → [b0, b1, b2, a1, a2]
-function bqc(t,f,q,g){const w=2*Math.PI*Math.min(Math.max(f,10),SR*.45)/SR,cs=Math.cos(w),sn=Math.sin(w),A=Math.pow(10,g/40);let b0,b1,b2,a0,a1,a2;
+// Le tableau « o » facultatif reçoit les coefficients sans allocation (chemin temps réel du mixeur).
+function bqc(t,f,q,g,o){const w=2*Math.PI*Math.min(Math.max(f,10),SR*.45)/SR,cs=Math.cos(w),sn=Math.sin(w),A=Math.pow(10,g/40);let b0,b1,b2,a0,a1,a2;
  if(t==1){const al=sn/(2*q);b0=1+al*A;b1=-2*cs;b2=1-al*A;a0=1+al/A;a1=-2*cs;a2=1-al/A;}
  else{const al=sn/2*Math.SQRT2,sq=2*Math.sqrt(A)*al;
   if(t==0){b0=A*((A+1)-(A-1)*cs+sq);b1=2*A*((A-1)-(A+1)*cs);b2=A*((A+1)-(A-1)*cs-sq);a0=(A+1)+(A-1)*cs+sq;a1=-2*((A-1)+(A+1)*cs);a2=(A+1)+(A-1)*cs-sq;}
   else{b0=A*((A+1)+(A-1)*cs+sq);b1=-2*A*((A-1)+(A+1)*cs);b2=A*((A+1)+(A-1)*cs-sq);a0=(A+1)-(A-1)*cs+sq;a1=2*((A-1)-(A+1)*cs);a2=(A+1)-(A-1)*cs-sq;}}
- return[b0/a0,b1/a0,b2/a0,a1/a0,a2/a0];}
+ if(o){o[0]=b0/a0;o[1]=b1/a0;o[2]=b2/a0;o[3]=a1/a0;o[4]=a2/a0;return o;}return[b0/a0,b1/a0,b2/a0,a1/a0,a2/a0];}
 // filtre à variables d'état (TPT) : modulable sans craquement ; s = [ic1, ic2]
 class SVF{constructor(){this.a=0;this.b=0;this.g=.1;this.k=1;this.a1=0;this.a2=0;this.a3=0;}
  set(f,q){const g=Math.tan(Math.PI*Math.min(Math.max(f,15),SR*.46)/SR),k=1/Math.max(.5,q);this.g=g;this.k=k;this.a1=1/(1+g*(g+k));this.a2=g*this.a1;this.a3=g*this.a2;}
@@ -23,4 +24,3 @@ class Dly{constructor(n){this.n=1;while(this.n<n)this.n<<=1;this.m=this.n-1;this
 const sdb=(x)=>x>1e-6?20*Math.log10(x):-120;
 // écrêtage doux au-dessus de 0,9
 const sc=(y)=>{const a=y<0?-y:y;return a<.9?y:(y<0?-1:1)*(.9+.1*Math.tanh((a-.9)/.1));};
-

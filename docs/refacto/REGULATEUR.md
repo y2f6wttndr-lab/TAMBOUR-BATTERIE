@@ -19,7 +19,8 @@ Lot ajouté après l'analyse de charge du moteur. Statut : **code vérifié hors
 - Sous 45 % pendant 10 s : palier précédent. Entre les deux : aucun mouvement (hystérésis).
 - Ne relève jamais le plafond de la qualité (éco 4, moyenne 8), il ne fait que le resserrer.
 - **Inactif sans `renderCapacity`** : le retard du fil principal ne mesure pas la charge audio de façon fiable.
-- Les batteries (échantillons pré-rendus) et le module d'échantillons (réglage `poly` propre) ne sont pas concernés.
+- Les batteries (échantillons pré-rendus) et le module d'échantillons (réglage `poly` propre) ne sont pas concernés par le régulateur ;
+  leur plafond développeur (voir ci-dessous) resserre seulement leur propre réglage `poly`.
 - Interrupteur : clé `tambour5.regulateur` (`non` = éteint) ; API `TB.eco.setGov(bool)`, état `TB.eco.gov` / `TB.eco.govOn`.
 
 ## Réglages à calibrer sur iPad
@@ -33,13 +34,13 @@ Les seuils (`GOV_HAUT`, `GOV_BAS`, `GOV_MONTE`, `GOV_DESCEND`, paliers `GOVP`) s
 
 ## Polyphonie max par piste (RÉGLAGES › DÉVELOPPEUR)
 
-Pour TAMBOUR SYNTHÉ, chaque piste synthé (303, Bassline, FM, nappes, acoustique) a son plafond de voix : **AUTO** (valeur 0) ou **1 à 8**.
+Chaque piste a son plafond de voix : **AUTO** (valeur 0) ou **1 à 8**. Le panneau DÉVELOPPEUR les affiche toutes, quel que soit leur moteur.
 
-- Le plafond réellement appliqué est le plus serré du réglage de la piste, de la qualité (éco 4, moyenne 8) et du régulateur (paliers 6, 4, 3). Le réglage de piste ne relève jamais la qualité ni le régulateur.
+- Pour les synthés, le plafond réellement appliqué est le plus serré du réglage de la piste, de la qualité (éco 4, moyenne 8) et du régulateur (paliers 6, 4, 3). Le réglage de piste ne relève jamais la qualité ni le régulateur.
 - Le choix est gardé sur l'appareil (`tambour5.dev.polyMax`, tableau JSON de 8 valeurs, 0 = AUTO) ; il est hors projet et relu au chargement suivant. Un bouton **TOUT À AUTO** remet les huit pistes à zéro.
 - Il s'applique tout de suite au synthé en jeu par le message `mp`, et à la création d'un nœud (`mkNode`). En rendu WAV hors ligne, seul le plafond de la piste s'applique (la qualité et le régulateur restent hors ligne).
 - API : `TB.maxPoly.get(i)` (0 = AUTO ou 1..8), `TB.maxPoly.set(i, v)`, `TB.maxPoly.cap(i)` (plafond effectif courant). Le rapport ajoute `reglages.polyMax`.
-- Batterie et échantillons ne sont pas concernés : ils ont leur propre réglage `poly`.
+- La batterie et les échantillons gardent leur propre réglage `poly` (AUTO) ; le plafond développeur de 1 à 8 le resserre sans jamais le relever.
 
 ## Vérification
 

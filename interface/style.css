@@ -107,6 +107,20 @@ html.p4 .ed-inner.sons > .ed-sons { order: 2; flex: 1; min-height: 0; height: au
 .ed-sons .pop-x { border-color: rgba(var(--amb-rgb),.55); background: rgba(0,0,0,.25); color: var(--amb); }
 .ed-sons .pop-x:active { background: var(--amb); color: #170F06; }
 .ed-sons input.txt { background: rgba(0,0,0,.28); border-color: rgba(var(--amb-rgb),.55); color: #F2C27A; }
+/* [BANQUES] menus déroulants : la banque choisie tient sur une ligne à gauche, son contenu s'ouvre à droite. */
+.ed-sons .sons-dd { border: 1px solid rgba(var(--amb-rgb),.7); border-radius: 4px; background: rgba(0,0,0,.42); }
+.ed-sons .sons-dd-sum { list-style: none; cursor: pointer; padding: 8px 10px; font: 700 13px var(--lbl); letter-spacing: .04em; color: #FFF0D2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ed-sons .sons-dd-sum::-webkit-details-marker { display: none; }
+.ed-sons .sons-dd-sum::after { content: ' ▾'; color: var(--amb); }
+.ed-sons .sons-dd[open] > .sons-dd-sum::after { content: ' ▴'; }
+.ed-sons .sons-dd-menu { display: flex; flex-direction: column; gap: 3px; max-height: 230px; overflow-y: auto; padding: 4px; border-top: 1px solid rgba(var(--amb-rgb),.45); }
+.ed-sons .sons-dd-i { text-align: left; background: transparent; border: 0; border-radius: 3px; color: #FFF0D2; font: 700 12px var(--lbl); letter-spacing: .03em; line-height: 1.25; padding: 8px 9px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ed-sons .sons-dd-i.on { background: var(--amb); color: #170F06; }
+.ed-sons .sons-dd-i:hover { background: rgba(var(--amb-rgb),.18); }
+/* [BANQUES · CASES] à gauche sous BANQUE : une case par banque créée (nom seul), zone compacte qui défile. */
+.ed-sons .sons-bank-cases { display: flex; flex-wrap: wrap; gap: 4px; max-height: 116px; overflow-y: auto; padding: 4px; border: 1px solid rgba(var(--amb-rgb),.45); border-radius: 4px; background: rgba(0,0,0,.3); box-sizing: border-box; }
+.ed-sons .sons-bank-case { text-align: left; background: rgba(var(--amb-rgb),.06); border: 1px solid rgba(var(--amb-rgb),.55); border-radius: 4px; color: #F2C27A; font: 700 12px var(--lbl); letter-spacing: .04em; padding: 6px 10px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-sons .sons-bank-case.on { background: var(--amb); color: #170F06; border-color: var(--amb); }
 /* [SAMPLES] arborescence du dossier TAMBOUR/SAMPLES et touche PRÉCOUTER, dans la colonne de droite du panneau SONS */
 .ed-sons .sm-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ed-sons .sm-r { background: rgba(var(--amb-rgb),.06); border: 1px solid rgba(var(--amb-rgb),.45); border-radius: 4px; color: #F2C27A; font: 700 9px var(--lbl); letter-spacing: .06em; padding: 3px 7px; cursor: pointer; }
@@ -707,6 +721,11 @@ body.barre-bas #learn { top: auto; bottom: 14px; }
 .ed-grid { width: 216px; flex: none; display: flex; flex-direction: column; gap: 6px; }
 .ed-gh { height: 20px; display: flex; justify-content: space-between; align-items: center; }
 .ed-gh-tools { display: flex; align-items: center; gap: 4px; }
+.ed-gh .ed-gh-loop { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; vertical-align: middle; }   /* [BOUCLE BPM] LOOP + PITCH|TIME entre BAR 1 et ×2 */
+.ed-gh .ed-gh-loop button.lcdt { padding: 1px 4px; }
+.ed-gh .ed-gh-loop .ed-loop.on { background: var(--amb); color: #1a1208; text-shadow: none; border-color: var(--amb); }
+.ed-gh .ed-gh-loop .ed-loop-mode.time { border-color: rgba(var(--amb-rgb), .95); color: #fff; }
+.ed-loop-input { width: 72px; background: rgba(0,0,0,.35); border: 1px solid rgba(var(--amb-rgb),.55); color: var(--amb); font: 600 16px var(--lcd); padding: 4px 6px; border-radius: 3px; }
 .ed-gh .ed-x2 { min-width: 26px; font-weight: 700; }
 canvas.pat { display: block; width: 216px; height: 216px; }
 
@@ -1295,6 +1314,15 @@ html.p4.tele .p4-row { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }  
 /* ---------- SAMPLER (nouvelle interface, composants du kit) : paysage = vue à gauche, réglages du pad à droite ;
    portrait (mode 4 pistes) = une vue à la fois, potards du pad dessous ---------- */
 .scr.ech { flex-direction: row; gap: 14px; padding: 8px 10px 4px; box-sizing: border-box; }
+/* [BOUCLE] éditeur du sample entier (bouton ÉDITER · PAD d'une banque simple) : la page PAD devient cette vue. */
+.scr.ech > .ech-le { display: none; }
+.scr.ech.loop-edit { flex-direction: column; gap: 8px; padding: 12px 16px; overflow-y: auto; }
+.scr.ech.loop-edit > .ech-g, .scr.ech.loop-edit > .ech-dcol { display: none; }
+.scr.ech.loop-edit > .ech-le { display: flex; flex-direction: column; gap: 8px; width: 100%; min-height: 0; }
+.scr.ech .ech-le .kit-onde { width: 100%; }
+.scr.ech .ech-le-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.scr.ech .ech-le .ech-tap { font: 800 24px var(--lbl); letter-spacing: .08em; min-width: 240px; min-height: 68px; padding: 16px 28px; background: var(--amb); color: #170F06; border: 2px solid #fff3; border-radius: 6px; box-shadow: 0 0 14px rgba(var(--amb-rgb),.45); cursor: pointer; touch-action: manipulation; }
+.scr.ech .ech-le .ech-tap.down, .scr.ech .ech-le .ech-tap:active { filter: brightness(1.2); transform: translateY(1px); }
 .ech-g { flex: 1.5; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .ech-ecran { flex: 1; display: flex; flex-direction: column; padding: 0; }
 .ech-ecran > .kit-bandeau { border-radius: 10px 10px 0 0; }

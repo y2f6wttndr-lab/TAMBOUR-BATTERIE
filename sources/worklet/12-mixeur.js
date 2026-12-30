@@ -24,6 +24,9 @@ class TBMix extends AudioWorkletProcessor{
   this.flv=Math.max(0,Math.min(1,this.p.flt==null?.5:+this.p.flt));   // position du filtre (0,5 = neutre), lissée
   this.alpha=1-Math.exp(-1/(.018*SR));
   this.z=new Float64Array(8);       // 2 plateaux × 2 canaux × 2 états
+  this.cL=new Float64Array(5);      // coefficients du plateau grave, réutilisés
+  this.cH=new Float64Array(5);      // coefficients du plateau aigu, réutilisés
+  this.cg=0;this.ct=0;             // dernier gain et type de coefficients calculés (0 aucun, 1 grave, 2 aigu)
   this.f1=[new SVF(),new SVF()];     // 1re section du filtre
   this.f2=[new SVF(),new SVF()];     // 2e section → 24 dB/oct au total
   for(const f of this.f1) f.set(20000,.6);
@@ -46,7 +49,9 @@ class TBMix extends AudioWorkletProcessor{
    const g=this.g,fv=Math.max(0,Math.min(1,this.flv));
    let cL=null,cH=null;
    // EQ tilt passif : aucune bande n'est amplifiée. Vers AIGU (g>0) on baisse le grave ; vers BASS (g<0) on baisse l'aigu.
-   if(g>1e-4)cL=bqc(0,MX_BASS_HZ,.7,-g);else if(g<-1e-4)cH=bqc(2,MX_TREBLE_HZ,.7,g);
+   // Les coefficients sont écrits dans deux tableaux réutilisés et recalculés seulement quand le gain lissé change.
+   if(g>1e-4){if(this.ct!==1||Math.abs(g-this.cg)>1e-5){bqc(0,MX_BASS_HZ,.7,-g,this.cL);this.cg=g;this.ct=1;}cL=this.cL;}
+   else if(g<-1e-4){if(this.ct!==2||Math.abs(g-this.cg)>1e-5){bqc(2,MX_TREBLE_HZ,.7,g,this.cH);this.cg=g;this.ct=2;}cH=this.cH;}
    // FILTER STRAWBERRY : milieu = NEUTRE ; d<0 = passe-bas (grave à gauche), d>0 = passe-haut (aigu à droite).
    const d=(fv-.5)*2,m=Math.abs(d)<.04?0:(Math.abs(d)-.04)/.96,hp=d>0,w=Math.min(1,m*25);
    if(m>0){
@@ -78,7 +83,7 @@ class TBMix extends AudioWorkletProcessor{
    }
    if(!ok)break;
   }
-  if(!ok){oL.fill(0);oR.fill(0);this.z.fill(0);this.g=gT;this.flv=flCible;for(const f of this.f1.concat(this.f2))f.a=f.b=0;}
+  if(!ok){oL.fill(0);oR.fill(0);this.z.fill(0);this.g=gT;this.flv=flCible;this.cg=0;this.ct=0;for(const f of this.f1.concat(this.f2))f.a=f.b=0;}
   return true;
  }
 }

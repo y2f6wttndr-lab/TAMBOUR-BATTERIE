@@ -157,13 +157,19 @@ async function loadWorklet(c){if(wkReady.get(c))return;
 function sp(p,v,tc){tc=tc||.012;if(p._tv===v&&p._tc===tc)return;p._tv=v;p._tc=tc;const t=ctx.currentTime;try{if(p.cancelAndHoldAtTime)p.cancelAndHoldAtTime(t);else{const x=p.value;p.cancelScheduledValues(t);p.setValueAtTime(x,t);}}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }p.setTargetAtTime(v,t,tc);}
 // [MODULE DJ] interrupteur lu au démarrage de l'app (RÉGLAGES › AUDIO › MODULE DJ) : NON = TAMBOUR seul, sans platines, effets DJ,
 // entrée vinyle, Mixfader ni session iOS « enregistrement + lecture » ; sert aussi à vérifier d'où viennent les craquements
-const DJK='tambour5.dj',DJ_ON=(()=>{try{return STORE.lireTexte(DJK)!=='non';}catch(e){return true;}})();
+// [MODE DJ] remis en service : la nouvelle clé repart sur OUI et ignore l'ancien « non » resté sur l'appareil.
+// Un nouveau choix NON fait dans RÉGLAGES › AUDIO › MODULE DJ est ensuite respecté normalement.
+const DJK='tambour5.dj.v2',DJ_ON=(()=>{try{return STORE.lireTexte(DJK)!=='non';}catch(e){return true;}})();
 function setDjOn(b){try{STORE.ecrireTexte(DJK,b?'oui':'non');}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }}
 function buildGraph(c){
  const TA=typeof TB_AUDIO!=='undefined'?TB_AUDIO:null;
  if(!TA||!TA.Moteur||!TA.plan) throw new Error('moteur-audio indisponible');
- const moteur=new TA.Moteur(c,{qualite:'haute'});
- moteur.monter(typeof TA.plan.avecDJ==='function'?TA.plan.avecDJ():TA.plan.standard());
+ const horsLigne=typeof OfflineAudioContext!=='undefined'&&c instanceof OfflineAudioContext;
+ const moteur=new TA.Moteur(c,{qualite:horsLigne?'haute':QN[QUAL]});
+ const plan=DJ_ON&&typeof TA.plan.avecDJ==='function'?TA.plan.avecDJ():TA.plan.standard();
+ const MORTS=/^(s[1-8]|dj\.(fx|tfx|d1|d2|decks))$/,mort=(x)=>MORTS.test(x.replace(/\.(out|fx|entree)$/,''));
+ plan.noeuds=plan.noeuds.filter(n=>!MORTS.test(n.id));plan.liens=plan.liens.filter(l=>!l.some(mort));
+ moteur.monter(plan);
  const inst=(id)=>moteur.noeud(id);
  const port=(n)=>({port:{postMessage:(m)=>{try{if(n.envoyer)n.envoyer(m);else if(m&&m.k&&n.regler)n.regler(m.k,m.v);}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }}},envoyer:(m)=>n.envoyer&&n.envoyer(m),regler:(k,v)=>n.regler&&n.regler(k,v)});
  // [DÉMASQUAGE] pan / dry / wet : la tranche du moteur les expose pour que dmqPose puisse insérer ses cloches
@@ -220,12 +226,52 @@ function qualPref(){try{const v=STORE.lireTexte(QK);const i=QN.indexOf(v);if(i>=
 let QUAL=qualPref();let ECO=QUAL===0,MOY=QUAL===1;
 function setQual(q){q=Math.max(0,Math.min(2,q|0));try{STORE.ecrireTexte(QK,QN[q]);}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }}// s'applique au prochain démarrage du son
 function setEco(b){setQual(b?0:2);}
-// charge : la part du temps disponible que le rendu audio utilise (renderCapacity quand le navigateur la donne),
-// sinon le retard du fil principal (interface + séquenceur), qui précède le plus souvent les craquements.
-const LOAD={v:0,src:'',lag:0};
+const AIR2K='tambour5.air2';let AIR2=(()=>{try{return STORE.lireTexte(AIR2K)==='1';}catch(e){return false;}})();
+// [AIR 2] Première ouverture : l'Air 2 reçoit ÉCO (24 kHz, tampon playback) si rien n'a encore été choisi.
+// Appelé avant tampon() et init(), car le tampon natif et le contexte lisent déjà ces préférences. Un choix
+// valide, même égal aux anciennes valeurs par défaut, n'est jamais remplacé ; une préférence absente est complétée.
+async function preparerDefautsAppareil(){
+ const NP=typeof window!=='undefined'&&window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.TambourNatif;
+ if(!NP||typeof NP.devInfo!=='function')return false;
+ try{
+  const d=await NP.devInfo(),m=String(d&&d.modele||'');
+  if(m!=='iPad5,3'&&m!=='iPad5,4')return false;
+  let change=false;AIR2=true;STORE.ecrireTexte(AIR2K,'1');
+  const q=STORE.lireTexte(QK);
+  // Une ancienne clé ECO (même « 0 ») est aussi un choix explicite : ne pas la convertir en BASSE.
+  if((q==null||QN.indexOf(q)<0)&&STORE.lireTexte(ECOK)==null){STORE.ecrireTexte(QK,QN[0]);change=true;}
+  const l=STORE.lireTexte(LATK);
+  if(typeof l!=='string'||!Object.prototype.hasOwnProperty.call(LATH,l)){STORE.ecrireTexte(LATK,'large');change=true;}
+  return change;
+ }catch(e){if(globalThis.journal&&globalThis.journal.grave)globalThis.journal.grave('moteur-04-contexte-audio',e);return false;}
+}
+// charge : renderCapacity quand le navigateur la donne ; sinon la sonde tb-sonde (même mesure du temps de calcul
+// que les retards). Le retard du fil principal reste à part dans LOAD.lag pour l'anticipation du séquenceur.
+const LOAD={v:0,src:'',lag:0,sonde:{v:0,ok:false,hr:false,q:0,lm:0,retards:0}};
 (function loadWatch(){let t=performance.now();setInterval(()=>{const n=performance.now(),lag=Math.max(0,n-t-250);t=n;LOAD.lag+= (lag-LOAD.lag)*(lag>LOAD.lag?.5:.15);
  if(!LOAD.rc){LOAD.v=Math.min(1,LOAD.lag/120);LOAD.src='interface';}},250);})();
 function loadRC(c){try{if(c&&c.renderCapacity&&c.renderCapacity.start){c.renderCapacity.addEventListener('update',e=>{LOAD.rc=1;LOAD.v=Math.max(e.averageLoad||0,0);LOAD.src='audio';});c.renderCapacity.start({updateInterval:.5});}}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }}
+// [SONDE · RÉGULATEUR] Bilan tb-sonde (une fois par seconde). La charge n'est retenue que si l'horloge est
+// haute résolution (hr) et que le paquet contient plusieurs blocs (q>1) : sinon elle est incomplète. Elle ne
+// remplace jamais renderCapacity quand celui-ci existe.
+function loadSonde(m){
+ if(!m||m.y!=='st')return;const S=LOAD.sonde;S.hr=!!m.hr;S.q=+m.q||0;S.lm=+m.lm||0;S.retards=+m.l100||0;
+ S.ok=S.hr&&S.q>1&&typeof m.l==='number'&&m.l>=0;
+ if(S.ok){S.v=Math.max(0,Math.min(1,m.l));if(!LOAD.rc){LOAD.v=S.v;LOAD.src='sonde';}}
+}
+// La sonde du régulateur tourne dès le démarrage, indépendamment de l'écran DÉVELOPPEUR. Celui-ci s'y abonne.
+const SONDE={node:null,sink:null,last:null,abonnes:new Set()};
+function sondeMoteur(c){
+ if(SONDE.node)return true;
+ try{
+  const n=new AudioWorkletNode(c,'tb-sonde',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]});
+  const z=c.createGain();z.gain.value=0;n.connect(z);z.connect(c.destination);
+  n.port.onmessage=(e)=>{const m=e.data;if(!m||m.y!=='st')return;SONDE.last=m;loadSonde(m);
+   SONDE.abonnes.forEach(f=>{try{f(m);}catch(e){if(globalThis.journal&&globalThis.journal.grave)globalThis.journal.grave('moteur-04-contexte-audio',e);}});};
+  SONDE.node=n;SONDE.sink=z;return true;
+ }catch(e){if(globalThis.journal&&globalThis.journal.grave)globalThis.journal.grave('moteur-04-contexte-audio',e);return false;}
+}
+const sondeEcouter=(f)=>{SONDE.abonnes.add(f);return()=>SONDE.abonnes.delete(f);};
 // [SESSION] le WebView iOS remet l'AVAudioSession en SoloAmbient au lancement (son coupé par le commutateur silencieux)
 // et parfois après une reprise. On réaffirme « playback » avant chaque lecture ; jamais pendant une entrée micro/vinyle.
 // [DVS · ENTRÉE USB] plus de DJ.usbOut ici : ce drapeau restait à 1 après un échec d'ouverture ou un retour en MORCEAU,
@@ -284,7 +330,7 @@ async function init(){if(LIVE)return TB;
  QUAL=qualPref();ECO=QUAL===0;MOY=QUAL===1;
  await sessionLecture();
  const AC=window.AudioContext||window.webkitAudioContext;let c;const lh=latPref();let tsr=0;try{const t=JSON.parse(STORE.lireTexte('tambour5.audio.test')||'{}');tsr=t.sr|0;}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }const co=ECO?{latencyHint:'playback',sampleRate:24000}:{latencyHint:LATH[lh]};if(tsr)co.sampleRate=tsr;try{c=new AC(co);}catch(e){try{const co2=Object.assign({},co);delete co2.sampleRate;c=new AC(co2);}catch(e2){c=new AC();}}
- loadRC(c);if(!GOV.t)GOV.t=setInterval(govTick,500);await loadWorklet(c);LIVE=buildGraph(c);use(LIVE);brancherHorlogeAudio(c);lfoSt.t=ctx.currentTime;syncKinds();for(let i=0;i<NV;i++)if(KIND[i]!='drum'&&!playerOf(i))mkNode(i);applyParams();actApply();
+ loadRC(c);if(!GOV.t)GOV.t=setInterval(govTick,500);await loadWorklet(c);sondeMoteur(c);LIVE=buildGraph(c);use(LIVE);brancherHorlogeAudio(c);lfoSt.t=ctx.currentTime;syncKinds();for(let i=0;i<NV;i++)if(KIND[i]!='drum'&&!playerOf(i))mkNode(i);applyParams();actApply();
  for(const id in MODS)if(MODS[id].player&&MODS[id].player.init)try{MODS[id].player.init(API);}catch(e){console.warn(e);}
  dmqDemarre();   // [DÉMASQUAGE] EQ entre les pistes (28-demasquage.js), si le kit l'a allumée
  // [CINÉMATIQUE] ne PAS attendre ici la reprise du contexte : sans geste, resume() reste en attente (règle des
@@ -293,10 +339,10 @@ async function init(){if(LIVE)return TB;
  if(ctx.state!='running')ctx.resume().then(()=>sessionLecture()).catch(()=>{});else sessionLecture();return TB;}
 function mkNode(i,events){const kv=S.kit.v[i];const TA=typeof TB_AUDIO!=='undefined'?TB_AUDIO:null;
  // [POLYPHONIE MAX] en direct : plafond qualité/régulateur + réglage de la piste ; hors ligne (WAV) : le seul réglage de la piste
- const mp=O?polyChoisi(i):polyPlafond(i);
- if(TA&&TA.creerSynthe){const s=TA.creerSynthe(ctx,{kind:kv.type,reglages:clone(kv.p),events:events||[],eco:ECO&&!O,maxPoly:mp});
+ const mp=O?polyChoisi(i):polyPlafond(i),gp=O?0:polyGlobalPlafond();
+ if(TA&&TA.creerSynthe){const s=TA.creerSynthe(ctx,{kind:kv.type,reglages:clone(kv.p),events:events||[],eco:ECO&&!O,maxPoly:mp,globalPoly:gp});
   s.sorties.out.connect(G.V[i].inp);s._kind=kv.type;s._nouveau=1;if(!O){nodes[i]=s;govPoser(i,s);if(!actOK(i))s.sommeil(true);}return s;}
- const n=new AudioWorkletNode(ctx,'tb-synth',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{kind:kv.type,params:clone(kv.p),events:events||[],eco:ECO&&!O,maxPoly:mp}});
+ const n=new AudioWorkletNode(ctx,'tb-synth',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{kind:kv.type,params:clone(kv.p),events:events||[],eco:ECO&&!O,maxPoly:mp,globalPoly:gp}});
  n.connect(G.V[i].inp);n._kind=kv.type;if(!O){nodes[i]=n;govPoser(i,n);if(!actOK(i))n.port.postMessage({y:'sleep',v:1});}return n;}
 // [modules] un module « player » (échantillons) reçoit les messages des notes au lieu du worklet, aussi pendant un rendu hors ligne
 function post(i,m){if(m&&m.t!=null)devLate(m.t);const pl=playerOf(i);if(pl){if(ctx)pl.msg(i,O&&m.t==null?Object.assign({},m,{t:0}):m,API);return;}if(O){if(m.t==null)m=Object.assign({},m,{t:0});O.ev[i].push(m);return;}const n=nodes[i];if(n){if(n._nouveau){if(m.y==='on')n.noteOn(m.n,m.v,m.t);else if(m.y==='off')n.noteOff(m.n,m.t);else if(m.y==='p')n.param(m.k,m.v);else if(m.y==='P')n.params(m.p);else if(m.y==='pb'||m.y==='mw'||m.y==='sus')n.ctl(m.y,m.v);else if(m.y==='all')n.toutesNotesOff(m.hard);else if(m.y==='sleep')n.sommeil(!!m.v);else n.envoyer(m);}else n.port.postMessage(m);}}
@@ -318,21 +364,31 @@ const POLYM=(()=>{const a=Array(NV).fill(0);try{const j=JSON.parse(STORE.lireTex
 const polyChoisi=(i)=>POLYM[i|0]||0;
 // plafond de voix d'origine de la qualité (0 = pas de plafond particulier : 8 voix par synthé)
 const govBase=()=>ECO?4:MOY?8:0;
-const govCap=(niv)=>{const b=govBase();return niv>0?Math.min(GOVP[niv],b||8):b;};
-// plafond réellement appliqué à une piste : le plus serré du plafond qualité/régulateur et du réglage développeur
-const polyPlafond=(i)=>{const b=govCap(GOV.niv),p=polyChoisi(i);return p>0&&(!b||p<b)?p:b;};
+// [AIR 2] le régulateur agit sur un budget GLOBAL de 8 voix (paliers 6, 4, 3), pas sur chaque piste.
+// Ailleurs, il conserve les paliers par piste. Un appareil Air 2 est reconnu et mémorisé par preparerDefautsAppareil().
+const regleAir2=()=>typeof AIR2!=='undefined'&&!!AIR2;
+const polyGlobalPlafond=()=>regleAir2()?Math.min(8,GOV.niv?GOVP[GOV.niv]:8):0;
+const govCap=(niv)=>{const b=govBase();return regleAir2()?b:(niv>0?Math.min(GOVP[niv],b||8):b);};
+// le plafond qualité/régulateur ne concerne que les synthés ; la batterie et les échantillons gardent leur propre
+// polyphonie, que le réglage développeur peut seulement resserrer (0 = leur réglage d'origine).
+const polyEstSynth=(i)=>{try{const kv=S.kit.v[i],m=MODS[kv.type];return kv.type!=='drum'&&!(m&&m.player);}catch(e){return true;}};
+// plafond réellement appliqué à une piste : le plus serré du plafond qualité/régulateur (synthés) et du réglage développeur
+const polyPlafond=(i)=>{const p=polyChoisi(i);if(!polyEstSynth(i))return p;const b=govCap(GOV.niv);return p>0&&(!b||p<b)?p:b;};
 // le message est sans heure (t absent) : le worklet l'applique tout de suite ; un synthé recréé plus tard le reçoit dans mkNode
 function govPoser(i,n){const m={y:'mp',v:polyPlafond(i)};
  try{if(n._nouveau)n.envoyer(m);else n.port.postMessage(m);}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04a-regulateur', e); }}
-function govAppliquer(niv){if(niv===GOV.niv)return;GOV.niv=niv;for(let i=0;i<NV;i++){const n=nodes[i];if(n&&KIND[i]!='drum')govPoser(i,n);}}
+function govPoserGlobal(n){const m={y:'gp',v:polyGlobalPlafond()};
+ try{if(n._nouveau)n.envoyer(m);else n.port.postMessage(m);}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04a-regulateur', e); }}
+function govAppliquer(niv){if(niv===GOV.niv)return;GOV.niv=niv;for(let i=0;i<NV;i++){const n=nodes[i];if(n&&KIND[i]!='drum'){if(regleAir2())govPoserGlobal(n);else govPoser(i,n);}}}
 // [POLYPHONIE MAX] réglage par piste : 0 = AUTO, 1 à 8 = plafond ; vrai = accepté. Mémorisé sur l'appareil et appliqué tout de suite.
 function setPolyMax(i,v){i=i|0;const n=Number(v==null||v===''?0:v);if(i<0||i>=NV||!Number.isInteger(n)||n<0||n>8)return false;
  if(POLYM[i]===n)return true;POLYM[i]=n;try{STORE.ecrireTexte(POLYK,JSON.stringify(POLYM));}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04a-regulateur', e); }
  const nd=nodes[i];if(nd&&KIND[i]!='drum')govPoser(i,nd);return true;}
 function govTick(){
  if(!GOV.on||!LIVE||O)return;
- if(!LOAD.rc){GOV.hi=0;GOV.lo=0;return;}
- const v=LOAD.v;
+ // renderCapacity reste prioritaire ; sans lui, seule une sonde fiable (horloge hr, q>1) alimente le régulateur.
+ const v=LOAD.rc?LOAD.v:(LOAD.sonde&&LOAD.sonde.ok?LOAD.sonde.v:NaN);
+ if(!(v>=0)){GOV.hi=0;GOV.lo=0;return;}
  if(v>GOV_HAUT){GOV.hi++;GOV.lo=0;}else if(v<GOV_BAS){GOV.lo++;GOV.hi=0;}else{GOV.hi=0;GOV.lo=0;}
  if(GOV.hi>=GOV_MONTE){GOV.hi=0;if(GOV.niv<GOVP.length-1)govAppliquer(GOV.niv+1);}
  else if(GOV.lo>=GOV_DESCEND){GOV.lo=0;if(GOV.niv>0)govAppliquer(GOV.niv-1);}}
@@ -433,7 +489,7 @@ function drumHit(v,t,vel,lk,nt=0,gate=0){devLate(t);const kv=S.kit.v[v];
   else if(gm<.995){const Tv=S.pat.t[v],sd=base16()*((DIVS[Tv.div]||DIVS[0])/(MULS[Tv.mul]||MULS[0]));len=Math.max(.025,sd*gm);}
   if(len>0){
    try{g.gain.setTargetAtTime(0,t+len,.003);}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-06-batterie', e); }try{src.stop(t+len+.02);}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-06-batterie', e); }}
- const cur=G.V[v].cur,poly=Math.max(1,kv.poly|0),cut=(c,rl)=>{c.g.gain.setTargetAtTime(0,t,rl);try{c.src.stop(t+rl*8)}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-06-batterie', e); }};
+ const dm=polyChoisi(v),cur=G.V[v].cur,poly=Math.max(1,Math.min(kv.poly|0,dm||8)),cut=(c,rl)=>{c.g.gain.setTargetAtTime(0,t,rl);try{c.src.stop(t+rl*8)}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-06-batterie', e); }};
  while(cur.length>=poly)cut(cur.shift(),.004);
  if(kv.choke)for(let j=0;j<NV;j++)if(j!=v&&S.kit.v[j].choke==kv.choke){const cj=G.V[j].cur;while(cj.length)cut(cj.shift(),.006);}
  cur.push({src,g});src.onended=()=>{const k=cur.findIndex(x=>x.src===src);if(k>=0)cur.splice(k,1);try{src.disconnect();}catch(e){/* source déjà arrêtée */}for(const n of noeuds){try{n.disconnect();}catch(e){/* nœud déjà déconnecté */}}};
@@ -2597,7 +2653,7 @@ function actSet(a){S.act=Array.isArray(a)&&a.length===NV&&!a.every(Boolean)?a.ma
 const API={get ctx(){return ctx},get G(){return G},get S(){return S},get O(){return !!O},emit,clamp,get playing(){return playing}};
 syncKinds();commit();
 return{get S(){return S},get ctx(){return ctx},get playing(){return playing},NAMES,KIND,ALGOS:ALG,FTYPES,GROUPS,AMODES,CHORDS_N:['Unisson','Octave','Quinte','Majeur','Mineur','Sus2','Sus4','7','Maj7','m7','9','m9','add9','Quartes','Quinte+oct'],
- init,sessionLecture,veilleAudio,arrierePlan:etatArrierePlan,play,stop,setBpm,noteOn,noteOff,allOff,panicAll,hit:(i,vel=1,nt=0,t)=>{if(ctx)drumHit(i,t==null?ctx.currentTime:t,vel,null,nt);},
+  init,sessionLecture,veilleAudio,arrierePlan:etatArrierePlan,preparerDefautsAppareil,play,stop,setBpm,noteOn,noteOff,allOff,panicAll,hit:(i,vel=1,nt=0,t)=>{if(ctx)drumHit(i,t==null?ctx.currentTime:t,vel,null,nt);},
  setParam,getParam,setFx,labels,styles,on:f=>listeners.push(f),
  random:{seed:TB_RNG.graine,get etat(){return TB_RNG.etat;},clone:randClone,style:(i,s,c)=>act(()=>randStyleControle(i,s,c)),full:(i,s,c)=>act(()=>randFullControle(i,s,c)),essai:(i,s,c,plein,sansMemoire)=>plein?randFullControle(i,sansMemoire):randStyleControle(i,s,c,undefined,sansMemoire),kit:(g,s,c)=>act(()=>randKit(g,s,c)),pattern:(i)=>act(()=>genTrack(i)),all:(poly,g)=>act(()=>genAll(poly,g))},
  preset:{animal:(i,n)=>act(()=>presetAnimal(i,n)),voix:(i,n)=>act(()=>presetVoix(i,n)),module:(i,n)=>act(()=>presetModule(i,n)),list:presets},
@@ -2643,7 +2699,7 @@ ext:{follow:extFollow,pulse:extPulse,start:extStart,cont:extCont,stop:extStop,sp
  seq:{double:()=>act(doubleSeq),clear:()=>act(clearAll),resync:resyncTrack,newStep,demo:()=>act(()=>{S.pat=demoPat();})},
  tonal:{SCALES:TONAL,NOTES:NOTES_FR,get:()=>TON(),set:o=>act(()=>setTonal(o)),snap:snapAbs,
   setMR:(i,v)=>act(()=>{const kv=S.kit.v[i];if(v==null)delete kv.mr;else kv.mr=((v|0)%12+12)%12;if(kv.type=='drum'&&TON().on)tuneDrums();emit({type:'ton'});}),inKey,tuneDrums:()=>act(tuneDrums),stepNote:(i,nt)=>stepNote(i,S.kit.v[i],nt),fixe:i=>noteFixe(S.kit.v[i])},
- latency:{get:latPref,set:setLatPref},qualite:{get:()=>QN[QUAL],idx:()=>QUAL,set:(n)=>setQual(typeof n==='number'?n:QN.indexOf(n))},eco:{get on(){return ECO},set:setEco,get load(){return LOAD.v},get src(){return LOAD.src},get gov(){return GOV.niv},get govOn(){return GOV.on},setGov,get look(){return lookAhead()},get gaps(){return (typeof TB_AUDIO!=='undefined'&&TB_AUDIO.surveillance)?TB_AUDIO.surveillance.gaps:0}},
+ latency:{get:latPref,set:setLatPref},qualite:{get:()=>QN[QUAL],idx:()=>QUAL,set:(n)=>setQual(typeof n==='number'?n:QN.indexOf(n))},eco:{get on(){return ECO},set:setEco,get load(){return LOAD.v},get src(){return LOAD.src},get sondeOk(){return !!(LOAD.sonde&&LOAD.sonde.ok)},get air2(){return AIR2},get polyGlob(){return polyGlobalPlafond()},get gov(){return GOV.niv},get govOn(){return GOV.on},setGov,get look(){return lookAhead()},get gaps(){return (typeof TB_AUDIO!=='undefined'&&TB_AUDIO.surveillance)?TB_AUDIO.surveillance.gaps:0},sonde:{start:()=>SONDE.node?true:(ctx?sondeMoteur(ctx):false),on:sondeEcouter,get running(){return !!SONDE.node},get last(){return SONDE.last}}},
  // [POLYPHONIE MAX] plafond de voix par piste réglé dans RÉGLAGES › DÉVELOPPEUR : get(i) = 0 AUTO ou 1..8, cap(i) = plafond appliqué
  maxPoly:{get:i=>polyChoisi(i),set:setPolyMax,cap:i=>polyPlafond(i)},
  transpose:{get:TR,by:d=>act(()=>transpose(d)),reset:()=>act(()=>transpose(-TR())),

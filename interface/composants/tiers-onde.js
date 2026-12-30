@@ -4,10 +4,12 @@
  * [ZOOM TACTILE] deux doigts = zoom autour de leur milieu (et déplacement de la vue) ; un doigt loin des
  * poignées déplace la vue quand elle est zoomée ; un doigt sur une poignée la déplace ; toucher loin des
  * poignées hors zoom place la plus proche (comme avant).
- * KIT.onde({ get, move, fin }) :
+ * KIT.onde({ get, move, fin, pos }) :
  *   get()            → null (pad vide) ou { buf: AudioBuffer, s0, e0 (bornes du son en échantillons), a, b (0–1 dans s0–e0), titre }
  *   move(quoi, x)    → quoi = 'a' ou 'b', x de 0 à 1 (déjà borné : DÉBUT reste avant FIN)
  *   fin()            → fin du geste (enregistrer)
+ *   pos()            → facultatif : position de lecture 0–1 (même repère que a/b), pour le curseur de lecture en direct
+ * [ZOOM] deux doigts sur iPad ; molette de souris / trackpad sur ordinateur, centrée sur le pointeur.
  * Le calcul des crêtes (une valeur par barre) est mis en cache par son et par bornes : déplacer un marqueur ne relit pas le son.
  * C'est le seul calcul de forme d'onde de la nouvelle interface. Licence : GPL-3.0 (voir CREDITS.md).
  */
@@ -37,7 +39,7 @@ KIT.onde = (o) => {
     }
     pk = out; return out;
   }
-  let sig = '', cur = null;
+  let sig = '', cur = null, posFrac = null;
   // [ZOOM TACTILE] vue sur la zone s0–e0 : v0–v1 (0 à 1) ; remise à plein cadre quand le pad ou ses bornes changent
   const zv = { id: '', v0: 0, v1: 1 };
   const VMIN = 1 / 64;
@@ -58,6 +60,14 @@ KIT.onde = (o) => {
     cx.font = '700 ' + fs + 'px monospace';
     if (pa >= 0 && pa <= W) { cx.fillStyle = C.deb; cx.fillText('DÉBUT', Math.min(pa + lw * 2, W - fs * 3.5), fs * 1.3); }
     if (pb >= 0 && pb <= W) { cx.fillStyle = C.fin; cx.fillText('FIN', Math.max(0, pb - fs * 2.2), fs * 1.3); }
+    // [SUIVI DE LECTURE] curseur blanc à la position réelle du source en cours (boucle comprise)
+    if (posFrac != null) {
+      const pp = fx(posFrac);
+      if (pp >= 0 && pp <= W) {
+        cx.fillStyle = 'rgba(255,255,255,.92)'; cx.fillRect(pp - 1, 0, 2, H);
+        cx.beginPath(); cx.moveTo(pp - 6, 0); cx.lineTo(pp + 6, 0); cx.lineTo(pp, 9); cx.closePath(); cx.fill();
+      }
+    }
   }
   function ruler(z) {
     if (!z || !z.buf) { KIT.txt(rule, ''); return; }
@@ -124,6 +134,15 @@ KIT.onde = (o) => {
   cv.addEventListener('pointerup', (e) => release(e, false));
   cv.addEventListener('pointercancel', (e) => release(e, true));
   cv.addEventListener('lostpointercapture', (e) => release(e, true));
+  // [ZOOM · MOLETTE] centré sur le pointeur ; le pincement à deux doigts reste le zoom tactile iPad.
+  cv.addEventListener('wheel', (e) => {
+    if (!cur || !cur.buf) return;
+    e.preventDefault();
+    const r = cv.getBoundingClientRect(), w = Math.max(1, r.width), px = clamp(e.clientX - r.left, 0, w);
+    const f = zv.v0 + px / w * (zv.v1 - zv.v0), len = clamp((zv.v1 - zv.v0) * (e.deltaY > 0 ? 1.25 : 0.8), VMIN, 1);
+    const v0 = clamp(f - px / w * len, 0, 1 - len);
+    zv.v0 = v0; zv.v1 = v0 + len; sig = '';
+  }, { passive: false });
   return {
     el,
     sync() {
@@ -136,9 +155,12 @@ KIT.onde = (o) => {
         if (id !== zv.id) { zv.id = id; zv.v0 = 0; zv.v1 = 1; }
       }
       KIT.txt(tl, (z && z.titre) || '');
-      const s = z && z.buf ? [idOf(z.buf), z.s0, z.e0, z.a, z.b, zv.v0.toFixed(6), zv.v1.toFixed(6), cv.width, cv.height].join('|') : 'vide|' + cv.width;
+      posFrac = (typeof o.pos === 'function') ? o.pos() : null;
+      const s = z && z.buf ? [idOf(z.buf), z.s0, z.e0, z.a, z.b, zv.v0.toFixed(6), zv.v1.toFixed(6), cv.width, cv.height, posFrac == null ? -1 : Math.round(posFrac * 1e5)].join('|') : 'vide|' + cv.width;
       if (s === sig) return; sig = s; draw(); ruler(z);
     },
-    redraw() { sig = ''; }
+    redraw() { sig = ''; },
+    // revient à la vue complète du sample (le zoom était gardé d'une sélection à l'autre)
+    cadrer() { zv.v0 = 0; zv.v1 = 1; sig = ''; }
   };
 };

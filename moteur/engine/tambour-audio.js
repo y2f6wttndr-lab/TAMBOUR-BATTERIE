@@ -1770,11 +1770,19 @@
       inG.connect(hp); hp.connect(pre); pre.connect(conv); conv.connect(ret);
 
       let cle = '';
+      let minuteur = 0;
       const fabriquer = () => {
         const k = Math.round(p.size * 50) + ',' + Math.round(p.damp * 50);
         if (k === cle && conv.buffer) return;
         cle = k;
         conv.buffer = faireIR(ctx, ctx.sampleRate, p.size, p.damp, options.qualite);
+      };
+      // Un geste sur SIZE ou DAMP ne reconstruit plus la réponse impulsionnelle dans le fil principal à chaque
+      // cran : on attend 180 ms de calme. Une nouvelle valeur annule la demande précédente ; relâcher / changer
+      // de son coupe le minuteur. La convolution continue avec l'ancienne réponse jusque-là (aucun silence).
+      const changerPlusTard = () => {
+        if (minuteur) clearTimeout(minuteur);
+        minuteur = setTimeout(() => { minuteur = 0; fabriquer(); }, 180);
       };
       const appliquer = (recalcul) => {
         const t = ctx.currentTime;
@@ -1793,10 +1801,12 @@
           const v = clamp(+valeur);
           if (p[nom] === v) return;
           p[nom] = v;
-          appliquer(nom === 'size' || nom === 'damp');
+          appliquer(false);
+          if (nom === 'size' || nom === 'damp') changerPlusTard();
         },
         etat() { return { taille: longueurRev(p.size), damp: p.damp, pre: p.pre * 0.25, ret: p.ret * p.ret * 1.6 }; },
         liberer() {
+          if (minuteur) { clearTimeout(minuteur); minuteur = 0; }
           try { inG.disconnect(); } catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('audio-11-traitements-reverb', e); }
           try { ret.disconnect(); } catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('audio-11-traitements-reverb', e); }
           try { conv.disconnect(); } catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('audio-11-traitements-reverb', e); }
@@ -2482,6 +2492,7 @@
         events: options.events || [],
         eco: options.qualite === 'basse',
         maxPoly: options.qualite === 'moyenne' ? 8 : options.maxPoly || 0,
+        globalPoly: options.globalPoly || 0,
       },
     });
     return {

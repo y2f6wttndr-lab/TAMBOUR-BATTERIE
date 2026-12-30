@@ -16,21 +16,31 @@ const POLYM=(()=>{const a=Array(NV).fill(0);try{const j=JSON.parse(STORE.lireTex
 const polyChoisi=(i)=>POLYM[i|0]||0;
 // plafond de voix d'origine de la qualité (0 = pas de plafond particulier : 8 voix par synthé)
 const govBase=()=>ECO?4:MOY?8:0;
-const govCap=(niv)=>{const b=govBase();return niv>0?Math.min(GOVP[niv],b||8):b;};
-// plafond réellement appliqué à une piste : le plus serré du plafond qualité/régulateur et du réglage développeur
-const polyPlafond=(i)=>{const b=govCap(GOV.niv),p=polyChoisi(i);return p>0&&(!b||p<b)?p:b;};
+// [AIR 2] le régulateur agit sur un budget GLOBAL de 8 voix (paliers 6, 4, 3), pas sur chaque piste.
+// Ailleurs, il conserve les paliers par piste. Un appareil Air 2 est reconnu et mémorisé par preparerDefautsAppareil().
+const regleAir2=()=>typeof AIR2!=='undefined'&&!!AIR2;
+const polyGlobalPlafond=()=>regleAir2()?Math.min(8,GOV.niv?GOVP[GOV.niv]:8):0;
+const govCap=(niv)=>{const b=govBase();return regleAir2()?b:(niv>0?Math.min(GOVP[niv],b||8):b);};
+// le plafond qualité/régulateur ne concerne que les synthés ; la batterie et les échantillons gardent leur propre
+// polyphonie, que le réglage développeur peut seulement resserrer (0 = leur réglage d'origine).
+const polyEstSynth=(i)=>{try{const kv=S.kit.v[i],m=MODS[kv.type];return kv.type!=='drum'&&!(m&&m.player);}catch(e){return true;}};
+// plafond réellement appliqué à une piste : le plus serré du plafond qualité/régulateur (synthés) et du réglage développeur
+const polyPlafond=(i)=>{const p=polyChoisi(i);if(!polyEstSynth(i))return p;const b=govCap(GOV.niv);return p>0&&(!b||p<b)?p:b;};
 // le message est sans heure (t absent) : le worklet l'applique tout de suite ; un synthé recréé plus tard le reçoit dans mkNode
 function govPoser(i,n){const m={y:'mp',v:polyPlafond(i)};
  try{if(n._nouveau)n.envoyer(m);else n.port.postMessage(m);}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04a-regulateur', e); }}
-function govAppliquer(niv){if(niv===GOV.niv)return;GOV.niv=niv;for(let i=0;i<NV;i++){const n=nodes[i];if(n&&KIND[i]!='drum')govPoser(i,n);}}
+function govPoserGlobal(n){const m={y:'gp',v:polyGlobalPlafond()};
+ try{if(n._nouveau)n.envoyer(m);else n.port.postMessage(m);}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04a-regulateur', e); }}
+function govAppliquer(niv){if(niv===GOV.niv)return;GOV.niv=niv;for(let i=0;i<NV;i++){const n=nodes[i];if(n&&KIND[i]!='drum'){if(regleAir2())govPoserGlobal(n);else govPoser(i,n);}}}
 // [POLYPHONIE MAX] réglage par piste : 0 = AUTO, 1 à 8 = plafond ; vrai = accepté. Mémorisé sur l'appareil et appliqué tout de suite.
 function setPolyMax(i,v){i=i|0;const n=Number(v==null||v===''?0:v);if(i<0||i>=NV||!Number.isInteger(n)||n<0||n>8)return false;
  if(POLYM[i]===n)return true;POLYM[i]=n;try{STORE.ecrireTexte(POLYK,JSON.stringify(POLYM));}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04a-regulateur', e); }
  const nd=nodes[i];if(nd&&KIND[i]!='drum')govPoser(i,nd);return true;}
 function govTick(){
  if(!GOV.on||!LIVE||O)return;
- if(!LOAD.rc){GOV.hi=0;GOV.lo=0;return;}
- const v=LOAD.v;
+ // renderCapacity reste prioritaire ; sans lui, seule une sonde fiable (horloge hr, q>1) alimente le régulateur.
+ const v=LOAD.rc?LOAD.v:(LOAD.sonde&&LOAD.sonde.ok?LOAD.sonde.v:NaN);
+ if(!(v>=0)){GOV.hi=0;GOV.lo=0;return;}
  if(v>GOV_HAUT){GOV.hi++;GOV.lo=0;}else if(v<GOV_BAS){GOV.lo++;GOV.hi=0;}else{GOV.hi=0;GOV.lo=0;}
  if(GOV.hi>=GOV_MONTE){GOV.hi=0;if(GOV.niv<GOVP.length-1)govAppliquer(GOV.niv+1);}
  else if(GOV.lo>=GOV_DESCEND){GOV.lo=0;if(GOV.niv>0)govAppliquer(GOV.niv-1);}}

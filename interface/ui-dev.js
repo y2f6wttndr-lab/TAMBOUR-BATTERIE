@@ -89,32 +89,41 @@ const DEV = (() => {
 
   // ---------- sonde du fil audio ----------
   const sonde = (() => {
-    let node = null, sink = null, last = null; const subs = new Set();
+    let node = null, sink = null, last = null, offMoteur = null, acc = null; const subs = new Set();
+    function diffuser(m) {
+      last = m;
+      // journal : un bilan toutes les 10 s (au lieu d'une ligne par seconde) ; le seuil utile est un trou
+      // de plus de 6 ms ou un paquet trop long — les écarts de 2-3 ms sont le bruit de fond du scheduler iOS
+      const budgetMs = () => (typeof TB !== 'undefined' && TB.ctx ? 128000 / TB.ctx.sampleRate : 2.9);
+      if (surv()) {
+        if (!acc) acc = { gp: 0, gm: 0, l100: 0, n: 0 };
+        acc.n++; acc.gp += m.gp; acc.l100 += m.l100; if (m.gm > acc.gm) acc.gm = m.gm;
+        if (acc.n >= 10) {
+          if (acc.gp || acc.l100) note('retard', 'trous ' + acc.gp + ' en 10 s · écart max ' + (acc.gm * budgetMs()).toFixed(1) + ' ms' + (acc.l100 ? ' · paquets trop longs : ' + acc.l100 : ''), { ecartMs: +(acc.gm * budgetMs()).toFixed(1), trous: acc.gp, paquetsTropLongs: acc.l100 });
+          acc = null;
+        }
+      }
+      subs.forEach((f) => f(m));
+    }
     function start() {
       const c = typeof TB !== 'undefined' && TB.ctx; if (!c || node) return !!node;
+      // le moteur fait déjà tourner la sonde pour son régulateur : on s'y abonne au lieu d'en créer une seconde
+      const ES = typeof TB !== 'undefined' && TB.eco && TB.eco.sonde;
+      if (ES && ES.start()) { node = ES; offMoteur = ES.on(diffuser); return true; }
       try {
         node = new AudioWorkletNode(c, 'tb-sonde', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
         sink = c.createGain(); sink.gain.value = 0; node.connect(sink); sink.connect(c.destination);
-        // journal : un bilan toutes les 10 s (au lieu d'une ligne par seconde) ; le seuil utile est un trou
-        // de plus de 6 ms ou un paquet trop long — les écarts de 2-3 ms sont le bruit de fond du scheduler iOS
-        let acc = null;
-        const budgetMs = () => (typeof TB !== 'undefined' && TB.ctx ? 128000 / TB.ctx.sampleRate : 2.9);
         node.port.onmessage = (e) => {
-          const m = e.data; if (!m || m.y !== 'st') return; last = m;
-          if (surv()) {
-            if (!acc) acc = { gp: 0, gm: 0, l100: 0, n: 0 };
-            acc.n++; acc.gp += m.gp; acc.l100 += m.l100; if (m.gm > acc.gm) acc.gm = m.gm;
-            if (acc.n >= 10) {
-              if (acc.gp || acc.l100) note('retard', 'trous ' + acc.gp + ' en 10 s · écart max ' + (acc.gm * budgetMs()).toFixed(1) + ' ms' + (acc.l100 ? ' · paquets trop longs : ' + acc.l100 : ''), { ecartMs: +(acc.gm * budgetMs()).toFixed(1), trous: acc.gp, paquetsTropLongs: acc.l100 });
-              acc = null;
-            }
-          }
-          subs.forEach((f) => f(m));
+          const m = e.data; if (!m || m.y !== 'st') return; diffuser(m);
         };
         return true;
       } catch (e) { note('erreur', 'sonde : ' + e.message); node = null; return false; }
     }
-    function stop() { if (!node) return; try { node.disconnect(); sink.disconnect(); } catch (e) { /* rien */ } node = null; sink = null; last = null; }
+    function stop() {
+      if (!node) return;
+      if (offMoteur) { offMoteur(); offMoteur = null; } else { try { node.disconnect(); sink.disconnect(); } catch (e) { /* rien */ } }
+      node = null; sink = null; last = null; acc = null;
+    }
     return { start, stop, on: (f) => { subs.add(f); return () => subs.delete(f); }, get last() { return last; }, get running() { return !!node; } };
   })();
 
@@ -470,8 +479,8 @@ const DEV = (() => {
       const t = c < 0.005 ? 'DOUCE' : c > 0.995 ? 'SCRATCH' : Math.round(c * 100) + ' %';
       if (fcV.textContent !== t) fcV.textContent = t;
     });
-    // [POLYPHONIE MAX] plafond de voix par piste (TAMBOUR SYNTHÉ : 303, Bassline, FM, nappes, acoustique). La batterie et
-    // les échantillons ont leur propre polyphonie : ils ne sont pas listés. 0 = AUTO (qualité / régulateur), 1 à 8 = au plus.
+    // [POLYPHONIE MAX] plafond de voix pour CHAQUE piste, quel que soit son moteur : le réglage développeur resserre la
+    // polyphonie d'origine des synthés (qualité / régulateur), de la batterie et des échantillons. 0 = AUTO, 1 à 8 = au plus.
     const polyApi = typeof TB !== 'undefined' && TB.maxPoly ? TB.maxPoly : null;
     const polyCtl = [], polyLigne = [];
     if (polyApi) {
@@ -479,14 +488,15 @@ const DEV = (() => {
       for (let i = 0; i < 8; i++) {
         const kv = ETAT.kit && ETAT.kit.v && ETAT.kit.v[i]; if (!kv) continue;
         const md = TB.modules && TB.modules[kv.type];
-        if (kv.type === 'drum' || (md && md.player)) continue;
+        const base = () => kv.type === 'drum' ? Math.max(1, kv.poly | 0)
+          : (md && md.player) ? Math.max(1, (kv.p && kv.p.poly | 0) || 1) : 8;
         const eff = h('span', { class: 'rnote' }, '');
         const sg = seg(polyChoix, polyApi.get(i), (v) => {
           if (!polyApi.set(i, v)) return;
           note('app', 'polyphonie max T' + (i + 1) + ' : ' + (v ? v + ' voix' : 'AUTO'));
         });
         polyCtl.push({ i, sg });
-        K.live(() => { const t = 'PLAFOND APPLIQUÉ : ' + (polyApi.cap(i) || 8) + ' VOIX'; if (eff.textContent !== t) eff.textContent = t; });
+        K.live(() => { const t = 'PLAFOND APPLIQUÉ : ' + (polyApi.cap(i) || base()) + ' VOIX'; if (eff.textContent !== t) eff.textContent = t; });
         polyLigne.push(K.line('T' + (i + 1) + ' · ' + ((TB.NAMES && TB.NAMES[i]) || kv.type.toUpperCase()), sg, eff));
       }
     }
@@ -494,9 +504,9 @@ const DEV = (() => {
       polyLigne.unshift(K.line('POLYPHONIE MAX / PISTE', K.btn('TOUT À AUTO', () => {
         for (const c of polyCtl) if (polyApi.set(c.i, 0)) [...c.sg.children].forEach((b, k) => b.classList.toggle('on', k === 0));
         note('app', 'polyphonie max : toutes les pistes en AUTO');
-      }), h('span', { class: 'rnote' }, 'PLAFOND DE VOIX PAR SYNTHÉ, DE 1 À 8 ; AUTO = PLAFOND DE LA QUALITÉ (4 EN ÉCO, 8 SINON). LA QUALITÉ ET LE RÉGULATEUR DE CHARGE PRIMENT : LE PLUS SERRÉ GAGNE. S’APPLIQUE AU JEU EN DIRECT ET AU RENDU WAV. CHOIX GARDÉ SUR CET APPAREIL, HORS PROJET.')));
+      }), h('span', { class: 'rnote' }, 'PLAFOND DE VOIX PAR PISTE, DE 1 À 8 ; AUTO = PLAFOND D’ORIGINE (QUALITÉ ET RÉGULATEUR POUR LES SYNTHÉS ; POLYPHONIE DU SON POUR LA BATTERIE ET LES ÉCHANTILLONS). LE PLUS SERRÉ GAGNE. S’APPLIQUE AU JEU EN DIRECT ET AU RENDU WAV. CHOIX GARDÉ SUR CET APPAREIL, HORS PROJET.')));
     } else {
-      polyLigne.push(h('p', { class: 'rpara' }, 'POLYPHONIE MAX PAR PISTE : RÉSERVÉE AUX PISTES SYNTHÉ DE TAMBOUR SYNTHÉ (303, BASSLINE, FM, NAPPES, ACOUSTIQUE). LA BATTERIE ET LES ÉCHANTILLONS ONT LEUR PROPRE RÉGLAGE.'));
+      polyLigne.push(h('p', { class: 'rpara' }, 'POLYPHONIE MAX PAR PISTE : INDISPONIBLE TANT QU’AUCUNE PISTE N’EST CHARGÉE.'));
     }
     const lancer = (complet) => {
       if (busy) { toast('TESTS EN COURS'); return; }

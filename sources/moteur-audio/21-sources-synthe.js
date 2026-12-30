@@ -30,6 +30,7 @@
         events: options.events || [],
         eco: options.qualite === 'basse',
         maxPoly: options.qualite === 'moyenne' ? 8 : options.maxPoly || 0,
+        globalPoly: options.globalPoly || 0,
       },
     });
     return {

@@ -479,6 +479,14 @@ const PAGES = (() => {
     { l: 'AUDIO', on: () => ST.regSection === 'audio', a: () => regOpen('audio') },
     { l: 'MIDI', on: () => ST.regSection === 'midi', a: () => regOpen('midi') }];
   const RV = [['bpm', 'TEMPO'], ['shuf', 'SHUFFLE'], ['grv', 'GROOVE'], ['fx:mst.vol', 'VOLUME'], ['fx:rev.ret', 'RÉVERB'], ['fx:bbd.ret', 'DELAY'], ['fx:mst.drive', 'DRIVE'], [null, 'TRANSPOSER']];
+  // [PETITS ÉCRANS] TRANSPOSER est relatif dans la table du V-pot SMC (V.d, trois crans par demi-ton).
+  // On l'expose aussi comme réglage continu −24…+24 pour que la molette de la souris et le glisser
+  // sur son petit écran le règlent comme les sept autres réglages de la page RÉGLAGES.
+  CTRL.ext('transpui', {
+    meta: () => ({ type: 'int', min: -24, max: 24, lbl: 'TRANSPOSER', def: 0, fmt: (v) => (v > 0 ? '+' : '') + v }),
+    get: () => TB.transpose.get(),
+    set: (a, v) => { const d = v - TB.transpose.get(); if (d) { TB.transpose.by(d); TB.save(); } }
+  });
   D.reg = {
     n: 'RÉGLAGES', sc: 'reglages',
     rows: {
@@ -487,7 +495,7 @@ const PAGES = (() => {
       R: row('ENREG. LE SON DE LA PISTE', () => 'SON', (n) => !!(ST.savedFlash && ST.savedFlash[0] === n && now() - ST.savedFlash[1] < 700), (n) => MODES.saveSound(n)),
       SEL: row('MÉTRO · ANNULER · TAP…', (n) => RS[n].l, (n) => !!(RS[n].on && RS[n].on()), (n) => RS[n].a())
     },
-    vpot: { t: 'TEMPO · SHUFFLE · GROOVE · VOLUME · RÉVERB · DELAY · DRIVE · TRANSPOSER', l: (n) => RV[n][1], id: (n) => RV[n][0],
+    vpot: { t: 'TEMPO · SHUFFLE · GROOVE · VOLUME · RÉVERB · DELAY · DRIVE · TRANSPOSER', l: (n) => RV[n][1], id: (n) => (n === 7 ? 'transpui' : RV[n][0]),
       d: (n, s) => { if (n !== 7) return false; const d = ticks('tr', s, 3); if (d) { TB.transpose.by(d); TB.save(); const v = TB.transpose.get(); toast('TRANSPOSITION ' + (v > 0 ? '+' : '') + v); } return true; },
       ring: (n) => (n === 7 ? (TB.transpose.get() + 24) / 48 : null), push: (n) => (n === 7 ? fire('transp:0') : CTRL.reset(RV[n][0])),
       txt: (n) => { if (n !== 7) return null; const v = TB.transpose.get(); return (v > 0 ? '+' : '') + v; } },
@@ -625,7 +633,7 @@ const PAGES = (() => {
   function nav7(nm) {
     const id = NAV7[nm]; if (!id) return;
     if (id === 'dj') {
-      if (!TB.dj || !TB.dj.on) { toast('MODULE DJ COUPÉ : RÉGLAGES › DÉVELOPPEUR'); return; }
+      if (!TB.dj || !TB.dj.on) { toast('MODULE DJ COUPÉ : RÉGLAGES › AUDIO › MODULE DJ'); return; }
       // comme la touche DJ de la barre : un aller-retour, l'écran d'avant revient si on y était déjà
       if (typeof UI !== 'undefined' && UI.show) { if (ST.tab === 'dj') { const Pd = D[cur()]; UI.show(Pd && Pd.sc ? Pd.sc : 'pistes', { garderPage: true }); } else UI.show('dj'); }
       return;

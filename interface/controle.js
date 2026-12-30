@@ -404,9 +404,11 @@ const CTRL = (() => {
     ST.solo.fill(0); TB.S.pat.t.forEach((T, i) => { ST.userMute[i] = T.mute ? 1 : 0; });
     emit('all');
   }
+  const auditionT = [];   // [ÉCOUTE · TRIGGER] minuteur de note-off de l'essai par piste : un nouvel essai annule le précédent
   function audition(i) {
     const kv = ETAT.kit.v[i]; if (!TB.ctx) return;
-    if (kv.type === 'drum') TB.hit(i, 0.95); else { const n = TB.tonal.stepNote(i, 0); TB.noteOn(i, n, 0.85); setTimeout(() => TB.noteOff(i, n), 650); }
+    if (auditionT[i]) { clearTimeout(auditionT[i]); auditionT[i] = 0; }
+    if (kv.type === 'drum') TB.hit(i, 0.95); else { const n = TB.tonal.stepNote(i, 0); TB.noteOn(i, n, 0.85); auditionT[i] = setTimeout(() => { auditionT[i] = 0; TB.noteOff(i, n); }, 650); }
   }
   // JOUER une piste : avec la vélocité du contrôleur MIDI quand il y en a une
   function trigger(i, vel) {

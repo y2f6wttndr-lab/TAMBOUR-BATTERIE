@@ -25,7 +25,10 @@ assert.ok(net.includes("'MIROIR DES SONG'"), 'libellé miroir:songs attendu');
 // Clavier MPK : cible distante directe, indépendante de l’écran CLAVIER et de ZONE SÉQUENCES.
 assert.ok(net.includes("CTRL.ext('mpk',"), 'cible mpk attendue');
 assert.ok(net.includes('TB.noteOn(i, num, v)') && net.includes('TB.hit(i, v, num - 60)'), 'mpk:<note> doit jouer la piste choisie (note ou batterie)');
-assert.ok(net.includes('notesMpk.delete(cle)') && net.includes('CTRL.recordEnd(precedent.rec)'), 'note-off mpk au bon endroit et fin d’enregistrement');
+assert.ok(net.includes('notesMpk.delete(cle)'), 'note-off mpk au bon endroit');
+// Le MPK est un clavier de jeu : jamais d'enregistrement, même si REC ou une piste est armée.
+const blocMpk = net.slice(net.indexOf("CTRL.ext('mpk',"), net.indexOf('// [MIXEUR CONSOLE]'));
+assert.ok(blocMpk.length > 0 && !blocMpk.includes('CTRL.record'), 'mpk:<note> ne doit ni enregistrer ni lancer la lecture');
 
 // Vérifie l’encodage/décodage avec les mêmes arrondis que messagesX/le pupitre (16383 pas).
 const plain = new Set([0, 1, 5, 9, 12, 31, 47, 63]);

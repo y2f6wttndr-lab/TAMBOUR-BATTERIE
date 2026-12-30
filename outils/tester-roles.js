@@ -64,18 +64,18 @@ for (const id of ['rythme', 'synthe']) {
 assert.deepStrictEqual(Array.from(role('rythme').sons), ['drum', 'acoustique']);
 assert.deepStrictEqual(Array.from(role('synthe').sons), ['acid', 'bassline', 'fm', 'nappe', 'acoustique']);
 
-/* 1 bis. FULL BUNDLE : rôle unique de la version complète ; PADS, DUO et PERSO retirés, tout le reste reste permis. */
+/* 1 bis. FULL BUNDLE : rôle unique de la version complète ; SAMPLER (FREDONNE, TEXTE-PAROLE) remis, PADS, DUO et PERSO retirés. */
 const fullBundle = role('fullbundle');
 assert.ok(fullBundle, 'rôle FULL BUNDLE absent');
 assert.strictEqual(fullBundle.n, 'FULL BUNDLE');
 assert.deepStrictEqual(Array.from(fullBundle.pages), ['mix', 'edit', 'clav', 'fx', 'morph', 'reg']);
-assert.deepStrictEqual(Array.from(fullBundle.keys), ['mem', 'dj']);
+assert.deepStrictEqual(Array.from(fullBundle.keys), ['mem', 'dj', 'pads']);
 assert.strictEqual(fullBundle.sansDuo, true, 'FULL BUNDLE : bouton DUO retiré');
 assert.strictEqual(fullBundle.ecransStricts, true, 'FULL BUNDLE : sa liste d’écrans est appliquée');
-for (const ecran of ['pistes', 'clavier', 'effets', 'reglages', 'dj']) {
+for (const ecran of ['pistes', 'clavier', 'effets', 'reglages', 'dj', 'sampler']) {
   assert.ok(fullBundle.ecrans.includes(ecran), 'FULL BUNDLE : écran permis ' + ecran);
 }
-for (const ecran of ['duo', 'pads', 'perso', 'sampler']) {
+for (const ecran of ['duo', 'pads', 'perso']) {
   assert.ok(!fullBundle.ecrans.includes(ecran), 'FULL BUNDLE : écran retiré ' + ecran);
 }
 assert.strictEqual(fullBundle.sons, null, 'FULL BUNDLE : tous les sons');
@@ -209,6 +209,13 @@ assert.strictEqual(fullBundle.eco, 0);
   }
   const html = lire('index.html');
   assert.ok(html.indexOf('interface/bundle-role.js') > 0 && html.indexOf('interface/bundle-role.js') < html.indexOf('interface/ui-roles.js'), 'bundle-role.js chargé avant ui-roles.js');
+  /* 9 ter. FULL BUNDLE : les scripts du SAMPLER, de FREDONNE, de TEXTE-PAROLE et leurs moteurs sont bien chargés. */
+  const scriptsSampler = ['moteur/modules/module-tts.js', 'moteur/modules/module-echantillons.js', 'moteur/fredonne-midi.js',
+    'interface/ui-pads.js', 'interface/ui-fredonne.js', 'interface/ui-parole.js', 'interface/ui-sampler.js'];
+  for (const f of scriptsSampler) assert.ok(html.includes('<script src="' + f + '"></script>'), 'FULL BUNDLE : script restauré ' + f);
+  assert.ok(html.indexOf('interface/ui-pads.js') < html.indexOf('interface/ui-sampler.js') && html.indexOf('interface/ui-fredonne.js') < html.indexOf('interface/ui-sampler.js')
+    && html.indexOf('interface/ui-parole.js') < html.indexOf('interface/ui-sampler.js') && html.indexOf('interface/ui-sampler.js') < html.indexOf('interface/bundle-role.js'),
+    'FULL BUNDLE : modules FREDONNE, PAROLE et PADS chargés avant la construction du SAMPLER');
   const build = lire('scripts/build-ipa.sh');
   assert.ok(build.includes('TAMBOUR_ROLE') && build.includes('PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID"') && build.includes('web/interface/bundle-role.js'), 'script de build par rôle');
   const wr = lire('.github/workflows/ipa-rythme.yml');
@@ -246,8 +253,8 @@ assert.strictEqual(fullBundle.eco, 0);
   assert.strictEqual(MODULES.propose(), 'fullbundle', 'version complète : le rôle proposé est FULL BUNDLE');
   assert.deepStrictEqual(Array.from(MODULES.pour('A'), (m) => m.id), ['fullbundle'], 'version complète : un seul rôle prévu au niveau A');
   assert.deepStrictEqual(Array.from(MODULES.pour('B'), (m) => m.id), ['fullbundle'], 'version complète : un seul rôle prévu au niveau B');
-  for (const t of ['pistes', 'clavier', 'effets', 'reglages', 'dj']) assert.ok(ROLE_UI.ecransOK(t), 'FULL BUNDLE : écran permis ' + t);
-  for (const t of ['duo', 'pads', 'perso', 'sampler']) assert.ok(!ROLE_UI.ecransOK(t), 'FULL BUNDLE : écran retiré ' + t);
+  for (const t of ['pistes', 'clavier', 'effets', 'reglages', 'dj', 'sampler']) assert.ok(ROLE_UI.ecransOK(t), 'FULL BUNDLE : écran permis ' + t);
+  for (const t of ['duo', 'pads', 'perso']) assert.ok(!ROLE_UI.ecransOK(t), 'FULL BUNDLE : écran retiré ' + t);
   ROLE_UI.apply('rythme');
   assert.strictEqual(ROLE_UI.cur(), 'fullbundle', 'version complète : impossible de sortir de FULL BUNDLE');
 

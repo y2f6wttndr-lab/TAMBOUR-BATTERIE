@@ -17,10 +17,11 @@ const MODULES = (() => {
   const ALL = ['mix', 'edit', 'clav', 'fx', 'morph', 'reg'];
   // ecrans : écrans que le module utilise (U.screens) ; pages : pages du SMC montrées ; touches : mem, dj, pads, perso
   const LIST = [
-    // [FULL BUNDLE] rôle unique de la version complète : tout TAMBOUR BATTERIE sauf les touches PADS, DUO et PERSO.
+    // [FULL BUNDLE] rôle unique de la version complète : tout TAMBOUR BATTERIE, avec le SAMPLER, FREDONNE et TEXTE-PAROLE ;
+    //   les écrans PADS (ancien) et PERSO et le DUO restent hors du rôle. La touche PADS ouvre le SAMPLER.
     //   sons absent = tous les sons ; routage absent = plan historique (T1–T4 batterie, T5–T8 synthé).
-    { id: 'fullbundle', n: 'FULL BUNDLE', d: 'Version complète : les 8 pistes, tous les sons, le DJ, le clavier et les réglages de TAMBOUR BATTERIE.', niveaux: ['A', 'B'], moteur: 1,
-      ecrans: ['pistes', 'clavier', 'effets', 'reglages', 'dj'], pages: ALL, touches: ['mem', 'dj'], depart: 'mix', eco: 0, sansDuo: true, ecransStricts: true },
+    { id: 'fullbundle', n: 'FULL BUNDLE', d: 'Version complète : les 8 pistes, tous les sons, le sampler (FREDONNE, TEXTE-PAROLE), le DJ, le clavier et les réglages de TAMBOUR BATTERIE.', niveaux: ['A', 'B'], moteur: 1,
+      ecrans: ['pistes', 'clavier', 'effets', 'reglages', 'dj', 'sampler'], pages: ALL, touches: ['mem', 'dj', 'pads'], depart: 'mix', eco: 0, sansDuo: true, ecransStricts: true },
     // [BUNDLE] les deux rôles livrés : mêmes pages, même clavier, même aléatoire ; seuls les sons permis changent.
     //   RYTHME : les 8 pistes batterie (2 blocs de 4) et l'acoustique.
     //   SYNTHÉ : 303, bassline, FM, nappes et acoustique.

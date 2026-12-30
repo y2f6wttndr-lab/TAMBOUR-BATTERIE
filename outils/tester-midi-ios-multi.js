@@ -43,8 +43,13 @@ vm.runInContext(src, ctx, { filename: 'midi-ios.js' });
   assert.deepStrictEqual(recus, { 0: [[0xF8]], 1: [[0x90, 60, 100]], 2: [[0xB0, 16, 1]] }, 'attribution par source');
   // Un SMC très actif ne coupe plus le flux du Pi.
   for (let i = 0; i < 50; i++) ev(1, [0xB0, 16, i % 2 ? 1 : 65]);
-  ev(0, [0xBE, 99, 0]);
-  assert.deepStrictEqual(recus[0].slice(-1), [[0xBE, 99, 0]], 'le Pi reçoit toujours après les SMC');
+  const tmc = [0xF0, 0x7D, 0x54, 0x4D, 0x43, 0x31, 0x3D, 0x31, 0xF7];
+  ev(0, tmc);
+  assert.deepStrictEqual(recus[0].slice(-1), [tmc], 'le Pi reçoit toujours après les SMC');
+  // Même si le natif attribue à tort un message de surface à l'entrée réseau, le contenu le renvoie au SMC.
+  ev(0, [0x90, 64, 99]);
+  assert.deepStrictEqual(recus[2].slice(-1), [[0x90, 64, 99]], 'message SMC mal numéroté -> une entrée SMC');
+  assert.deepStrictEqual(recus[0].slice(-1), [tmc], 'l\'entrée réseau ne reçoit pas le message SMC');
   // Parseurs séparés : un début de SysEx laissé en suspens par le Pi ne perturbe pas les SMC.
   ev(0, [0xF0, 0x7D, 0x54]);
   ev(1, [0x90, 62, 110]);
@@ -62,5 +67,5 @@ vm.runInContext(src, ctx, { filename: 'midi-ios.js' });
   ev(99, [0x90, 1, 1]);
   assert.deepStrictEqual(recus[2].slice(-1), [[0x90, 1, 1]], 'repli sur la dernière entrée ouverte');
   assert.deepStrictEqual(recus[0].slice(-1), [[0xF0, 0x7D, 0x54, 0x4D, 0x43, 0x31, 0x3D, 0x31, 0xF7]], 'le Pi reste intact');
-  console.log('✓ pont MIDI iOS : Pi + deux SMC-Mixer ouverts ensemble, attribution par entrée et sortie par nom');
+  console.log('✓ pont MIDI iOS : Pi + deux SMC-Mixer ouverts ensemble, attribution par contenu');
 })().catch((e) => { console.error(e); process.exit(1); });

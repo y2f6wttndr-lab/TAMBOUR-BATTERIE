@@ -11,14 +11,15 @@
  * et les pages partent bien vers le SMC, mais aucune commande du SMC n'arrive.
  *
  * Le plugin Swift ne se compile pas sur les postes sans Xcode : ce test contrôle
- * la source réellement installée par npm (copie locale du fork).
+ * la source du fork versionnée dans plugins/ (la CI n'installe pas node_modules
+ * avant de lancer les tests : la copie npm, simple lien local ici, n'y existe pas).
  */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const PLUGIN = path.join(ROOT, 'node_modules/@eugabrielsilva/capacitor-midi-device/ios/Plugin/CapacitorMIDIDevicePlugin.swift');
+const PLUGIN = path.join(ROOT, 'plugins/capacitor-midi-device/ios/Plugin/CapacitorMIDIDevicePlugin.swift');
 const swift = fs.readFileSync(PLUGIN, 'utf8');
 
 // 1. Le port d'entrée est créé sans contexte de port : le seul pointeur valable est celui de la connexion.

@@ -57,7 +57,7 @@ vm.runInContext(src, ctx, { filename: 'midi-ios.js' });
   assert.deepStrictEqual(recus[0].slice(-1), [[0xF0, 0x7D, 0x54, 0x4D, 0x43, 0x31, 0x3D, 0x31, 0xF7]]);
   assert.deepStrictEqual(recus[1].slice(-1), [[0x90, 62, 110]]);
   // Les sorties gardent l'indice d'origine (celui qui pilote correctement les voyants du SMC).
-  const sortie = access.outputs.get('out-SMC-Mixer 2#2');
+  const sortie = access.outputs.get('out-SMC-Mixer 2');
   sortie.send([0x90, 60, 0]);
   await new Promise((r) => setTimeout(r, 5));
   assert.strictEqual(envois.length, 1);

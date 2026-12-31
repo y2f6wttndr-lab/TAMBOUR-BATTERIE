@@ -20,7 +20,7 @@ const LOCAL = path.join(ROOT, REL_LOCAL);
 const INSTALLE = path.join(ROOT, REL_INSTALLE);
 const PAQUET = '@eugabrielsilva/capacitor-midi-device';
 const VERSION_ATTENDUE = '8.0.1';
-const CORRECTIF = 'paquets-midi-1';
+const CORRECTIF = 'paquets-midi-2';
 
 function echec(message) {
   console.error(`✗ MIDI natif : ${message}`);
@@ -77,8 +77,10 @@ try {
   echec('les sources Swift du correctif sont absentes du module installé');
 }
 
-if (!plugin.includes('MIDIPacketListReader.read(packetListPointer)')) {
-  echec('le plugin installé n’utilise pas le lecteur CoreMIDI corrigé');
+// La synchro MIDI dépend de l'horodatage d'origine de chaque paquet : le pont
+// doit lire la liste avec le lecteur corrigé qui conserve ces horodatages.
+if (!plugin.includes('MIDIPacketListReader.readTimed(packetListPointer)')) {
+  echec('le plugin installé n’utilise pas le lecteur CoreMIDI horodaté corrigé');
 }
 if (/var packet = packetList\.packet|MIDIPacketNext\(&packet\)/.test(plugin)) {
   echec('le plugin installé contient encore le parcours CoreMIDI défectueux');
@@ -87,10 +89,10 @@ if (!lecteur.includes('MIDIPacketNext(packet)') || !lecteur.includes('UnsafeBuff
   echec('le lecteur CoreMIDI installé ne correspond pas au correctif attendu');
 }
 
-const version = `${VERSION_ATTENDUE}+tambour.1 ${CORRECTIF}`;
+const version = `${VERSION_ATTENDUE}+tambour.2 ${CORRECTIF}`;
 if (process.argv.includes('--court')) {
   console.log(version);
 } else {
-  console.log(`✓ MIDI natif : ${PAQUET}@${VERSION_ATTENDUE}+tambour.1 · ${CORRECTIF}`);
+  console.log(`✓ MIDI natif : ${PAQUET}@${VERSION_ATTENDUE}+tambour.2 · ${CORRECTIF}`);
   console.log(`  installé depuis : ${path.relative(ROOT, reel(INSTALLE))}`);
 }

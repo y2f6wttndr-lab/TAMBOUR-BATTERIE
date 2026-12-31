@@ -45,7 +45,18 @@ private func verifier(_ attendus: [[UInt8]], _ nom: String) {
         + "longueurs \(lus.map(\.count)) au lieu de \(attendus.map(\.count))"
     )
   }
-  print("  ✓ \(nom) : \(attendus.count) paquet(s), \(octets) octet(s)")
+
+  // readTimed doit renvoyer les mêmes octets avec l'horodatage d'origine.
+  let horodates = MIDIPacketListReader.readTimed(UnsafePointer(liste))
+  let horodatesAttendus = attendus.indices.map { MIDITimeStamp($0 + 1) }
+  guard horodates.map(\.bytes) == attendus,
+        horodates.map(\.timestamp) == horodatesAttendus else {
+    fatalError(
+      "\(nom) : readTimed a renvoyé \(horodates.count) paquet(s), "
+        + "horodatages \(horodates.map(\.timestamp)) au lieu de \(horodatesAttendus)"
+    )
+  }
+  print("  ✓ \(nom) : \(attendus.count) paquet(s), \(octets) octet(s), horodatages conservés")
 }
 
 // Un seul paquet.
@@ -89,4 +100,4 @@ verifier(
   "SysEx long suivi de deux notes"
 )
 
-print("✓ lecteur MIDI natif : paquets multiples et longs SysEx lus sans perte")
+print("✓ lecteur MIDI natif : paquets multiples, longs SysEx et horodatages CoreMIDI lus sans perte")

@@ -1,7 +1,7 @@
 {
   "name": "@eugabrielsilva/capacitor-midi-device",
   "version": "8.0.1",
-  "tambourCorrectif": "paquets-midi-1",
+  "tambourCorrectif": "paquets-midi-2",
   "description": "connect midi devices to your app",
   "main": "dist/plugin.cjs.js",
   "module": "dist/esm/index.js",

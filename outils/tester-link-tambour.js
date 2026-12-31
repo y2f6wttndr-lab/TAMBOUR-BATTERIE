@@ -69,7 +69,9 @@ function creerIPad(id, { bpm = 120, playing = false, beat = 0, horloge = 0, role
       beatAudible: () => (box.playing ? box.beat : null),
       shift: (dt) => { box.beat -= dt * box.bpm / 60; },
     },
-    sync: { set: (nom, on) => { if (nom === 'link') d.syncLink = !!on; } },
+    sync: { set: (nom, on) => { if (nom === 'link') d.syncLink = !!on; },
+      // [SYNCHRO · TEMPO DU MAÎTRE] le moteur verrouille le tempo sur un esclave (TB.sync.tempoMaitre).
+      tempoMaitre: (b) => { b = b > 0 ? +b : 0; d.verrou = b; if (b) box.bpm = b; } },
   };
   const CTRL = {
     fire(action) {
@@ -291,6 +293,8 @@ const phase = (d) => ((d.box.beat % 4) + 4) % 4;
   assert.strictEqual(M1.LINK.state.master, true, 'le maître est effectif');
   assert.strictEqual(S1.LINK.state.master, false, 'l’esclave n’est pas maître');
   assert.strictEqual(S1.LINK.state.masterId, M1.id, 'l’esclave identifie le maître');
+  assert.strictEqual(S1.verrou, 120, 'le moteur de l’esclave verrouille le tempo du maître (un chargement ne l’emporte pas)');
+  assert.strictEqual(M1.verrou, 0, 'le maître garde son tempo libre');
   S1.TB.setBpm(140);
   await tourner(33, 6);
   assert.ok(Math.abs(S1.box.bpm - 120) < 0.01, 'un changement local d’esclave est ramené au tempo du maître');
@@ -298,20 +302,41 @@ const phase = (d) => ((d.box.beat % 4) + 4) % 4;
   M1.TB.setBpm(130);
   await tourner(33, 6);
   assert.ok(Math.abs(S1.box.bpm - 130) < 0.01, 'le changement du maître part vers l’esclave');
+  assert.strictEqual(S1.verrou, 130, 'le verrou de l’esclave suit le tempo du maître');
 
-  // 8. Lecture/arrêt : le maître commande, l'esclave ne peut pas lancer ni arrêter seul.
-  await Promise.all([M1.LINK.setStartStop(true), S1.LINK.setStartStop(true)]);
-  await tourner(33, 2);
+  // 8. Lecture/arrêt : le RÔLE suffit, sans SYNC START/STOP. Le maître commande, l'esclave ne décide pas.
   M1.pressPlay();
   await tourner(33, 5);
-  assert.strictEqual(S1.box.playing, true, 'l’esclave suit la lecture du maître');
+  assert.strictEqual(S1.box.playing, true, 'le RÔLE MAÎTRE/ESCLAVE suffit : l’esclave suit la lecture du maître');
   assert.ok(S1.nbPlay >= 1, 'l’ordre de lecture est reçu par l’esclave');
+  assert.strictEqual(S1.LINK.state.startStop, true, 'la lecture partagée est active en rôle explicite même sans SYNC START/STOP');
   S1.box.playing = false;
   await tourner(33, 4);
-  assert.strictEqual(S1.box.playing, true, 'un esclave ne peut pas s’arrêter seul quand le maître partage la lecture');
+  assert.strictEqual(S1.box.playing, true, 'un esclave ne peut pas s’arrêter seul : le maître le maintient en lecture');
   M1.box.playing = false;
   await tourner(33, 5);
   assert.strictEqual(S1.box.playing, false, 'l’arrêt du maître arrête l’esclave');
+  S1.pressPlay();
+  await tourner(33, 4);
+  assert.strictEqual(S1.box.playing, false, 'un esclave ne peut pas lancer la lecture quand le maître est à l’arrêt');
+  assert.strictEqual(M1.box.playing, false, 'un geste de l’esclave ne lance jamais le maître');
+  M1.pressPlay();
+  await tourner(33, 5);
+  assert.strictEqual(S1.box.playing, true, 'le maître relance l’esclave');
+  // Le maître change le tempo pendant la lecture : l'esclave suit, la phase revient au verrou sans dérive.
+  M1.TB.setBpm(128);
+  await tourner(33, 40);
+  assert.ok(Math.abs(S1.box.bpm - 128) < 0.01, 'le tempo du maître, changé en lecture, part vers l’esclave');
+  for (let i = 0; i < 120; i++) {
+    avancerTout(33);
+    // l'esclave subit aussi un geste local de tempo : il doit être ramené au maître sans dériver la phase
+    if (i === 10) S1.TB.setBpm(150);
+    for (const d of devices) await d.LINK.tick();
+  }
+  assert.ok(Math.abs(S1.box.bpm - 128) < 0.01, 'un tempo local d’esclave ne s’impose pas à la synchro');
+  assert.ok(Math.abs(M1.box.bpm - 128) < 0.01, 'le maître garde son tempo malgré l’esclave');
+  const ecartPhase = Math.abs((((phase(S1) - phase(M1) + 6) % 4) - 2));
+  assert.ok(ecartPhase < 0.02, `la phase reste calée après un geste de tempo sur l’esclave (écart ${ecartPhase.toFixed(3)} temps)`);
 
   // 9. Deux MAÎTRES : le plus petit identifiant reste maître, l'autre est signalé en conflit et suit.
   await Promise.all([M1.LINK.setEnabled(false), S1.LINK.setEnabled(false)]);

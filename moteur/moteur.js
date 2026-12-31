@@ -220,7 +220,8 @@ function latPref(){try{const v=STORE.lireTexte(LATK);return v in LATH?v:LATD;}ca
 function setLatPref(v){try{STORE.ecrireTexte(LATK,v);}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }}
 // [ÉCO] mode léger pour les iPad qui crépitent (iPad mini, Air 2) : grand tampon, drive sans suréchantillonnage,
 // réverbe de 1,6 s au plus, 4 voix par synthé au plus. Lu au démarrage du son (il faut relancer). Les rendus WAV restent en qualité pleine.
-// [FRÉQUENCE] aucune fréquence n'est imposée par l'app : Web Audio suit celle que l'iPad accorde (22 050 Hz ici).
+// [FRÉQUENCE] le contexte demande la fréquence native relue par tampon() (22 050 Hz sur cet iPad) : sans cela,
+// WebKit peut ouvrir un contexte à 44 100 Hz alors que la sortie native est à 22 050 Hz.
 // [QUALITÉ] trois niveaux, du plus léger au plus lourd : 0 BASSE (= ÉCO), 1 MOYENNE, 2 HAUTE. Lu au démarrage du son (il faut relancer).
 const ECOK='tambour5.eco',QK='tambour5.qualite',QN=['basse','moyenne','haute'];
 function qualPref(){try{const v=STORE.lireTexte(QK);const i=QN.indexOf(v);if(i>=0)return i;if(STORE.lireTexte(ECOK)==='1')return 0;}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }return 2;}
@@ -330,8 +331,13 @@ async function init(){if(LIVE)return TB;
  // ils gardent la valeur du chargement, comme avant.
  QUAL=qualPref();ECO=QUAL===0;MOY=QUAL===1;
  await sessionLecture();
- // [FRÉQUENCE] aucun sampleRate demandé : l'iPad décide (22 050 Hz sur cet iPad) et Safari peut ignorer l'option. Tout le moteur lit ctx.sampleRate après création.
- const AC=window.AudioContext||window.webkitAudioContext;let c;const lh=latPref();const co=ECO?{latencyHint:'playback'}:{latencyHint:LATH[lh]};try{c=new AC(co);}catch(e){c=new AC();}
+ // [FRÉQUENCE] on demande la fréquence native de l'iPad (AVAudioSession, relue par tampon() avant init).
+ // Sans cela, WebKit peut ouvrir un contexte à 44 100 Hz alors que la sortie native est à 22 050 Hz.
+ // Si Safari refuse la valeur, on retombe sur son choix par défaut ; ctx.sampleRate reste la valeur réellement obtenue.
+ const AC=window.AudioContext||window.webkitAudioContext;let c;
+ try{c=new AC(optionsContexte(frequenceSortieNative()));}
+ catch(e){try{c=new AC(optionsContexte(0));}catch(e2){c=new AC();}}
+ try{const f=frequenceSortieNative();if(f&&typeof DEV!=='undefined'&&DEV.note)DEV.note('son','fréquence native '+Math.round(f)+' Hz · contexte '+c.sampleRate+' Hz'+(Math.round(f)===Math.round(c.sampleRate)?' · ALIGNÉ':' · ÉCART'));}catch(e){/* rien */}
  loadRC(c);if(!GOV.t)GOV.t=setInterval(govTick,500);await loadWorklet(c);sondeMoteur(c);LIVE=buildGraph(c);use(LIVE);brancherHorlogeAudio(c);lfoSt.t=ctx.currentTime;syncKinds();for(let i=0;i<NV;i++)if(KIND[i]!='drum'&&!playerOf(i))mkNode(i);applyParams();actApply();
  for(const id in MODS)if(MODS[id].player&&MODS[id].player.init)try{MODS[id].player.init(API);}catch(e){console.warn(e);}
  dmqDemarre();   // [DÉMASQUAGE] EQ entre les pistes (28-demasquage.js), si le kit l'a allumée
@@ -339,6 +345,22 @@ async function init(){if(LIVE)return TB;
  // navigateurs) et bloquerait tout le démarrage. L'interface attend le son signature sur son écran d'accueil ;
  // le premier toucher relance le contexte (ui-base.js : attendreSon). Le graphe, lui, est déjà construit.
  if(ctx.state!='running')ctx.resume().then(()=>sessionLecture()).catch(()=>{});else sessionLecture();return TB;}
+// [FRÉQUENCE] fréquence native réellement accordée par iOS, lue par le pont natif dans UI.tamponInfo avant init().
+function frequenceSortieNative(){
+ try{
+  const i=typeof UI!=='undefined'&&UI.tamponInfo;
+  const f=i?+i.frequence:0;
+  return Number.isFinite(f)&&f>=8000&&f<=96000?f:0;
+ }catch(e){return 0;}
+}
+// [FRÉQUENCE] options du contexte vivant : préférence de latence + fréquence native quand elle est connue.
+// Une fréquence absente ou refusée par Safari laisse WebKit choisir lui-même.
+function optionsContexte(frequence){
+ const lh=latPref();
+ const co=ECO?{latencyHint:'playback'}:{latencyHint:LATH[lh]};
+ if(frequence)co.sampleRate=frequence;
+ return co;
+}
 function mkNode(i,events){const kv=S.kit.v[i];const TA=typeof TB_AUDIO!=='undefined'?TB_AUDIO:null;
  // [POLYPHONIE MAX] en direct : plafond qualité/régulateur + réglage de la piste ; hors ligne (WAV) : le seul réglage de la piste
  const mp=O?polyChoisi(i):polyPlafond(i),gp=O?0:polyGlobalPlafond();
@@ -724,7 +746,7 @@ function postClk(){if(!G||O||!ctx)return;const run=playing?1:0,t0=run?master.nex
  // les platines DJ reçoivent la même horloge (PLL de phase du worklet tb-deck) : appel à 25-dj.js (même portée, déclaration hissée)
  postClkDj();}
 function resyncTrack(i){if(!playing)return;const T=S.pat.t[i],r=trk[i],k=DIVS[T.div]/MULS[T.mul],p=master.tick-master.c0;r.tick=Math.max(0,Math.ceil(p/k-1e-6));r.next=master.next+(r.tick*k-p)*base16();r.cs=r.tick;}
-function setBpm(b){S.bpm=clamp(b,20,420);applyParamsSoon();postClk();}
+function setBpm(b){if(BPM_VERROU)return;S.bpm=clamp(b,20,420);applyParamsSoon();postClk();}
 // [HORLOGE MIDI] suivre un maître : F8 = 24 impulsions par noire · FA départ · FB reprise · FC arrêt · F2 position (double croches)
 // Les impulsions arrivent HORODATÉES par le pilote (e.timeStamp, même base que performance.now()) : le tempo se mesure sur cet
 // horodatage (sans la gigue des minuteurs), la phase se ramène sur l'horloge audio. À chaque double croche (6 impulsions) on mesure
@@ -732,7 +754,13 @@ function setBpm(b){S.bpm=clamp(b,20,420);applyParamsSoon();postClk();}
 const EXT={on:0,wait:0,cont:0,n:0,p0:0,lastAt:0,per:[],pos:0,posSet:0,err:[],bpmSet:0,bpmE:0,bpmB:0,offB:[],offI:0,off:0,tsMode:-1,anc:0,trans:0,transN:0};
 const extMed=(a)=>{const s=a.slice().sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2;};
 function extVide(){EXT.wait=0;EXT.per=[];EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.bpmB=0;EXT.offB=[];EXT.offI=0;EXT.off=0;EXT.tsMode=-1;EXT.anc=0;EXT.trans=0;EXT.transN=0;}
-function extFollow(on){on=on?1:0;if(EXT.on===on)return;EXT.on=on;extVide();}
+// [SYNCHRO · TEMPO DU MAÎTRE] 0 = tempo libre. Quand il est posé (LINK ESCLAVE ou MIDI RECEIVE),
+// le tempo appartient au maître : un song/pattern chargé avec un autre BPM ne l'emporte jamais,
+// pas même un instant, et un réglage local ne peut pas faire sauter la grille.
+let BPM_VERROU=0;
+function verrouBpm(b){b=b>0?clamp(+b,20,420):0;if(b===BPM_VERROU)return;BPM_VERROU=b;
+ if(b&&Math.abs(S.bpm-b)>.0001){S.bpm=b;applyParamsSoon();postClk();}}
+function extFollow(on){on=on?1:0;if(EXT.on===on)return;EXT.on=on;extVide();if(!on)verrouBpm(0);}
 function extSpp(v){EXT.pos=Math.max(0,v|0);EXT.posSet=1;}
 function extStart(){if(!EXT.on)return;init();if(playing)stop();EXT.cont=0;EXT.n=0;extVide();EXT.wait=1;}
 function extCont(){if(!EXT.on||playing)return;init();EXT.cont=1;EXT.n=0;extVide();EXT.wait=1;}
@@ -789,7 +817,7 @@ function extPulse(t){
     if(EXT.trans){EXT.bpmE+=(bAv-EXT.bpmE)*.65;if(Math.abs(bAv-EXT.bpmE)<.1){if(++EXT.transN>=2)EXT.trans=0;}else EXT.transN=0;}
     else{EXT.bpmE+=(b-EXT.bpmE)*.04;if(Math.abs(b-S.bpm)>1.6){EXT.trans=1;EXT.transN=0;EXT.bpmE+=(bAv-EXT.bpmE)*.45;}}}
    const nb=clamp(Math.round(EXT.bpmE*20)/20,20,420);
-   if(!EXT.bpmSet||Math.abs(nb-S.bpm)>.08){EXT.bpmSet=1;if(Math.abs(nb-S.bpm)>.0001)setBpm(nb);}}
+   if(!EXT.bpmSet||Math.abs(nb-S.bpm)>.08){EXT.bpmSet=1;if(Math.abs(nb-S.bpm)>.0001)verrouBpm(nb);}}
  }
  if(EXT.wait){EXT.wait=0;extRun(when);EXT.n=1;return;}
  if(!playing)return;
@@ -1712,7 +1740,7 @@ function load(str){const j=typeof str=='string'?JSON.parse(str):str;if(!j||!j.ki
  // [BUNDLE] un projet qui contient un son interdit par le rôle est refusé EN ENTIER, avant toute mutation de l'état.
  if(SONS_ROLE&&Array.isArray(j.kit.v)){const mauvais=[];j.kit.v.forEach((kv,i)=>{if(kv&&!sonPermis(kv.type))mauvais.push('T'+(i+1)+' : '+kv.type);});
   if(mauvais.length)throw new Error('projet incompatible avec ce rôle ('+mauvais.join(', ')+')');}
- S.bpm=j.bpm||120;S.quant=j.quant||0;S.kit=fixKit(j.kit);S.pat=j.pat;S.bank=j.bank||null;S.slot=j.slot==null?-1:j.slot;S.bankNew=j.bankNew|0;S.bankKit=j.bankKit===0?0:1;S.launch=j.launch==null?2:j.launch|0;S.lay=Array.isArray(j.lay)?j.lay:null;S.act=Array.isArray(j.act)?j.act:null;S.fcurve=j.fcurve==null?0:clamp(+j.fcurve||0,0,1);if(LIVE)actApply();if(Array.isArray(j.djfx)&&j.djfx.length===16){S.djfx=j.djfx;DJFX.slot=j.djfx.slice();}
+ S.bpm=BPM_VERROU||j.bpm||120;S.quant=j.quant||0;S.kit=fixKit(j.kit);S.pat=j.pat;S.bank=j.bank||null;S.slot=j.slot==null?-1:j.slot;S.bankNew=j.bankNew|0;S.bankKit=j.bankKit===0?0:1;S.launch=j.launch==null?2:j.launch|0;S.lay=Array.isArray(j.lay)?j.lay:null;S.act=Array.isArray(j.act)?j.act:null;S.fcurve=j.fcurve==null?0:clamp(+j.fcurve||0,0,1);if(LIVE)actApply();if(Array.isArray(j.djfx)&&j.djfx.length===16){S.djfx=j.djfx;DJFX.slot=j.djfx.slice();}
  if(j.dj&&typeof j.dj==='object'){if(isFinite(+j.dj.xf))DJ.xf=clamp(+j.dj.xf);if(isFinite(+j.dj.cut)){DJ.cut=Math.max(0,Math.min(1,+j.dj.cut));DJ.curve=DJ.cut>0?1:0;}if(j.dj.curve!=null)DJ.curve=j.dj.curve?1:0;if(j.dj.ham!=null)DJ.ham=j.dj.ham?1:0;djXf();}
  // [CHOIX] l'affectation des 16 barres d'effets de jeu (ROLL compris) suit le projet ; un ancien projet repart à l'ordre par défaut
  PFX.slot=pfxSlotFix(Array.isArray(j.pfxl)?j.pfxl:null);
@@ -2530,7 +2558,7 @@ function patMetaCopy(){return{
  lay:Array.isArray(S.lay)?clone(S.lay):null,act:Array.isArray(S.act)?S.act.slice():null,dj:{xf:DJ.xf,cut:DJ.cut,curve:DJ.curve,ham:DJ.ham}};}
 function patMetaApply(m){
  if(!m||typeof m!=='object')return false;
- if(m.bpm!=null&&isFinite(+m.bpm))S.bpm=clamp(+m.bpm,20,420);
+ if(m.bpm!=null&&isFinite(+m.bpm))S.bpm=BPM_VERROU||clamp(+m.bpm,20,420);
  if(m.quant!=null)S.quant=m.quant|0;
  if(m.launch!=null){S.launch=clamp(m.launch|0,0,5);emit({type:'dj'});}
  if('djfx' in m&&Array.isArray(m.djfx)&&m.djfx.length===16){S.djfx=m.djfx.slice();DJFX.slot=S.djfx.slice();emit({type:'djfx',k:-1});}
@@ -2807,7 +2835,7 @@ return{get S(){return S},get ctx(){return ctx},get playing(){return playing},NAM
  // (latence de sortie et blocs de ctx.currentTime compensés) ; shift en secondes, positif = plus tard.
  transport:{beat:()=>playing&&ctx?(ctx.currentTime-(master.next-master.tick*base16()))/(4*base16()):null,beatAudible,shift:djShiftTransport,clock:()=>DJ.clk?Object.assign({},DJ.clk):null,audioTiming},
  // [SYNCHRO] qui commande le tempo : Ableton Link, horloge MIDI externe, ou TAMBOUR (TAMBOUR SUIT ne force alors pas le tempo)
- sync:{set:synSet,get owner(){return synOwner()}},
+ sync:{set:synSet,get owner(){return synOwner()},tempoMaitre:verrouBpm},
 ext:{follow:extFollow,pulse:extPulse,start:extStart,cont:extCont,stop:extStop,spp:extSpp},
  pistes:{get actives(){return S.act?S.act.slice():Array(NV).fill(1)},set:actSet,ok:actOK},
  srec:{start:smpRec,stop:smpRecStop,state:smpRecState},

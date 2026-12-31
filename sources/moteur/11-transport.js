@@ -52,7 +52,7 @@ function postClk(){if(!G||O||!ctx)return;const run=playing?1:0,t0=run?master.nex
  // les platines DJ reçoivent la même horloge (PLL de phase du worklet tb-deck) : appel à 25-dj.js (même portée, déclaration hissée)
  postClkDj();}
 function resyncTrack(i){if(!playing)return;const T=S.pat.t[i],r=trk[i],k=DIVS[T.div]/MULS[T.mul],p=master.tick-master.c0;r.tick=Math.max(0,Math.ceil(p/k-1e-6));r.next=master.next+(r.tick*k-p)*base16();r.cs=r.tick;}
-function setBpm(b){S.bpm=clamp(b,20,420);applyParamsSoon();postClk();}
+function setBpm(b){if(BPM_VERROU)return;S.bpm=clamp(b,20,420);applyParamsSoon();postClk();}
 // [HORLOGE MIDI] suivre un maître : F8 = 24 impulsions par noire · FA départ · FB reprise · FC arrêt · F2 position (double croches)
 // Les impulsions arrivent HORODATÉES par le pilote (e.timeStamp, même base que performance.now()) : le tempo se mesure sur cet
 // horodatage (sans la gigue des minuteurs), la phase se ramène sur l'horloge audio. À chaque double croche (6 impulsions) on mesure
@@ -60,7 +60,13 @@ function setBpm(b){S.bpm=clamp(b,20,420);applyParamsSoon();postClk();}
 const EXT={on:0,wait:0,cont:0,n:0,p0:0,lastAt:0,per:[],pos:0,posSet:0,err:[],bpmSet:0,bpmE:0,bpmB:0,offB:[],offI:0,off:0,tsMode:-1,anc:0,trans:0,transN:0};
 const extMed=(a)=>{const s=a.slice().sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2;};
 function extVide(){EXT.wait=0;EXT.per=[];EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.bpmB=0;EXT.offB=[];EXT.offI=0;EXT.off=0;EXT.tsMode=-1;EXT.anc=0;EXT.trans=0;EXT.transN=0;}
-function extFollow(on){on=on?1:0;if(EXT.on===on)return;EXT.on=on;extVide();}
+// [SYNCHRO · TEMPO DU MAÎTRE] 0 = tempo libre. Quand il est posé (LINK ESCLAVE ou MIDI RECEIVE),
+// le tempo appartient au maître : un song/pattern chargé avec un autre BPM ne l'emporte jamais,
+// pas même un instant, et un réglage local ne peut pas faire sauter la grille.
+let BPM_VERROU=0;
+function verrouBpm(b){b=b>0?clamp(+b,20,420):0;if(b===BPM_VERROU)return;BPM_VERROU=b;
+ if(b&&Math.abs(S.bpm-b)>.0001){S.bpm=b;applyParamsSoon();postClk();}}
+function extFollow(on){on=on?1:0;if(EXT.on===on)return;EXT.on=on;extVide();if(!on)verrouBpm(0);}
 function extSpp(v){EXT.pos=Math.max(0,v|0);EXT.posSet=1;}
 function extStart(){if(!EXT.on)return;init();if(playing)stop();EXT.cont=0;EXT.n=0;extVide();EXT.wait=1;}
 function extCont(){if(!EXT.on||playing)return;init();EXT.cont=1;EXT.n=0;extVide();EXT.wait=1;}
@@ -117,7 +123,7 @@ function extPulse(t){
     if(EXT.trans){EXT.bpmE+=(bAv-EXT.bpmE)*.65;if(Math.abs(bAv-EXT.bpmE)<.1){if(++EXT.transN>=2)EXT.trans=0;}else EXT.transN=0;}
     else{EXT.bpmE+=(b-EXT.bpmE)*.04;if(Math.abs(b-S.bpm)>1.6){EXT.trans=1;EXT.transN=0;EXT.bpmE+=(bAv-EXT.bpmE)*.45;}}}
    const nb=clamp(Math.round(EXT.bpmE*20)/20,20,420);
-   if(!EXT.bpmSet||Math.abs(nb-S.bpm)>.08){EXT.bpmSet=1;if(Math.abs(nb-S.bpm)>.0001)setBpm(nb);}}
+   if(!EXT.bpmSet||Math.abs(nb-S.bpm)>.08){EXT.bpmSet=1;if(Math.abs(nb-S.bpm)>.0001)verrouBpm(nb);}}
  }
  if(EXT.wait){EXT.wait=0;extRun(when);EXT.n=1;return;}
  if(!playing)return;

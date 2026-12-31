@@ -88,6 +88,9 @@ if (/var packet = packetList\.packet|MIDIPacketNext\(&packet\)/.test(plugin)) {
 if (!lecteur.includes('MIDIPacketNext(packet)') || !lecteur.includes('UnsafeBufferPointer(start: data, count: length)')) {
   echec('le lecteur CoreMIDI installé ne correspond pas au correctif attendu');
 }
+if (!plugin.includes('var occurrences: [String: Int]') || !plugin.includes('let stableId = rank == 1 ? baseId : "\\(baseId)#\\(rank)"')) {
+  echec('les identifiants MIDI ne distinguent plus deux appareils au même uniqueID');
+}
 
 const version = `${VERSION_ATTENDUE}+tambour.2 ${CORRECTIF}`;
 if (process.argv.includes('--court')) {

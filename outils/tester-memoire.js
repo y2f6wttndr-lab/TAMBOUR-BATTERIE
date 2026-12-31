@@ -407,4 +407,21 @@ const reset = () => { TB.load(defauts()); TB.commit(); };
 
   console.log('✓ tests mémoire : toutes les vérifications ont réussi');
   process.exit(0);
+  /* [SYNCHRO · TEMPO DU MAÎTRE] un esclave garde le tempo du maître quand il charge un song ou rappelle un pattern */
+  reset();
+  TB.sync.tempoMaitre(180);
+  assert.strictEqual(TB.S.bpm, 180, 'le verrou du maître fixe le tempo');
+  TB.load(Object.assign(defauts(), { bpm: 90 }));
+  assert.strictEqual(TB.S.bpm, 180, 'un song à 90 BPM chargé par l’esclave garde le tempo du maître (180)');
+  TB.setBpm(90);
+  assert.strictEqual(TB.S.bpm, 180, 'un réglage local de tempo est ignoré tant que le maître commande');
+  TB.sync.tempoMaitre(0);
+  TB.setBpm(90);
+  assert.strictEqual(TB.S.bpm, 90, 'sans maître, le tempo redevient libre');
+  reset();
+  TB.setBpm(90); TB.bank.store(0);   // pattern mémorisé à 90 BPM
+  TB.sync.tempoMaitre(160);
+  TB.bank.load(0, false);
+  assert.strictEqual(TB.S.bpm, 160, 'rappel d’un pattern à 90 BPM sur l’esclave : le tempo du maître (160) est conservé');
+  TB.sync.tempoMaitre(0);
 })().catch((e) => { console.error(e); process.exit(1); });

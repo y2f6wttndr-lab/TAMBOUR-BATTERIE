@@ -74,12 +74,43 @@ function chargerContexte(stockage, devInfo) {
     assert.deepStrictEqual(s, {}, 'une erreur de détection laisse les réglages par défaut historiques');
   }
 
+  // [FRÉQUENCE] le contexte Web Audio demande la fréquence native de l’iPad, pas le 44 100 Hz par défaut de WebKit.
+  {
+    const c = chargerContexte({}, async () => ({}));
+    c.UI = { tamponInfo: { frequence: 22050 } };
+    assert.strictEqual(vm.runInContext('frequenceSortieNative()', c), 22050, 'fréquence native 22 050 Hz lue');
+    {
+      const o = JSON.parse(vm.runInContext("ECO=false; JSON.stringify(optionsContexte(frequenceSortieNative()))", c));
+      assert.strictEqual(o.latencyHint, 'balanced', 'préférence de latence conservée');
+      assert.strictEqual(o.sampleRate, 22050, 'contexte à 22 050 Hz comme la sortie native');
+    }
+    {
+      const o = JSON.parse(vm.runInContext("ECO=true; JSON.stringify(optionsContexte(frequenceSortieNative()))", c));
+      assert.strictEqual(o.latencyHint, 'playback', 'mode ÉCO : latence large conservée');
+      assert.strictEqual(o.sampleRate, 22050, 'mode ÉCO : contexte à la fréquence native');
+    }
+    c.UI = { tamponInfo: { frequence: 44100 } };
+    assert.strictEqual(vm.runInContext('optionsContexte(frequenceSortieNative()).sampleRate', c), 44100, 'un autre iPad garde sa fréquence native');
+    c.UI = { tamponInfo: { frequence: 0 } };
+    assert.ok(!('sampleRate' in vm.runInContext('optionsContexte(frequenceSortieNative())', c)), 'sans fréquence native, WebKit choisit');
+    c.UI = null;
+    assert.strictEqual(vm.runInContext('frequenceSortieNative()', c), 0, 'absence de pont natif gérée');
+    c.UI = { tamponInfo: { frequence: 123 } };
+    assert.strictEqual(vm.runInContext('frequenceSortieNative()', c), 0, 'fréquence hors plage refusée');
+  }
+
   // Ordre de démarrage : la détection doit précéder le tampon natif et init(), qui relit la qualité.
   const ui = lire('interface/ui-base.js');
   const debut = ui.indexOf('async function start()'), appel = ui.indexOf('preparerDefautsAppareil', debut);
   assert.ok(appel > debut, 'ui-base doit appeler la détection Air 2 au démarrage');
   assert.ok(appel < ui.indexOf('await tampon()', debut), 'détection avant tampon()');
   assert.ok(appel < ui.indexOf('await TB.init()', debut), 'détection avant init()');
+  const finStart = ui.indexOf('function sessFix()', debut), blocStart = ui.slice(debut, finStart > debut ? finStart : undefined);
+  const posSession = blocStart.indexOf('TB.sessionLecture'), posTampon = blocStart.indexOf('await tampon()'), posInit = blocStart.indexOf('await TB.init()');
+  assert.ok(posSession > 0 && posSession < posTampon, 'session « playback » posée avant la lecture de la fréquence native');
+  assert.ok(posTampon < posInit, 'fréquence native relue avant la création du contexte');
+  assert.ok(source.includes('new AC(optionsContexte(frequenceSortieNative()))'), 'init transmet la fréquence native au contexte Web Audio');
+  assert.ok(source.includes('new AC(optionsContexte(0))'), 'repli sur le choix de Safari si la fréquence est refusée');
 
   // B3+B6 : le graphe temps réel reçoit la qualité choisie et les plans sont filtrés avant montage.
   assert.ok(source.includes("const moteur=new TA.Moteur(c,{qualite:horsLigne?'haute':QN[QUAL]})"), 'B3 : la qualité réelle est transmise au moteur');

@@ -554,12 +554,14 @@ const UI = (() => {
       // régulateur de charge s’occupe des appareils trop justes.
       // [TAMPON] On pose seulement une préférence de taille avant l’ouverture du contexte ; iOS/WebKit restent
       // maîtres de la taille réelle. Aucune désactivation de session n’est demandée au natif (voir applyBuffer).
-      CINE.etat('RÉGLAGE DU TAMPON…');
-      await tampon();
       // [SESSION] toujours « playback » avant de créer le contexte, même module DJ coupé : le WebView iOS pose
       // SoloAmbient au lancement (son coupé par le commutateur silencieux). L'entrée DJ ouvrira play-and-record plus tard.
+      CINE.etat('RÉGLAGE DU TAMPON…');
       try { if (TB.sessionLecture) await TB.sessionLecture(); } catch (e) { /* rien */ }
       if (navigator.audioSession && !(TB.dj && TB.dj.nativeSession)) try { navigator.audioSession.type = TB.dj && TB.dj.sessionType ? TB.dj.sessionType() : 'playback'; } catch (e) { /* rien */ }   // [DVS · SESSION] pendant le vinyle natif, le natif est seul maître de la catégorie : la page n'y touche plus
+      // [FRÉQUENCE] la session « playback » est posée : tampon() relit la fréquence native que init() transmettra
+      // au contexte Web Audio (sinon WebKit peut choisir 44 100 Hz pour une sortie iPad à 22 050 Hz).
+      await tampon();
       CINE.etat('DÉMARRAGE DU MOTEUR…');
       await TB.init();
       // [CINÉMATIQUE] le contexte reste parfois suspendu sans geste (règle des navigateurs) : on ne bloque pas le

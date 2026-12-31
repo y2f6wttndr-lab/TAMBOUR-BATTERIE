@@ -62,7 +62,7 @@ def decoder(donnees):
 
 
 if __name__ == "__main__":
-    # Auto-essai rapide : python3 pupitre-mackie/mackie_ext.py
+    # Auto-essai rapide : python3 plateformes/pupitre-mackie/mackie_ext.py
     for nom, x in (("miroir:songs", 1.0), ("mpk:60", 100 / 127.0), ("fx:mst.vol", 0.8), ("playstop", 0.0)):
         t = encoder(nom, x)
         assert decoder(t) == (nom, int(round(x * 16383.0)))

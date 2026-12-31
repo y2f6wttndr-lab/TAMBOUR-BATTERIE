@@ -63,11 +63,11 @@ printf "window.TAMBOUR_BUNDLE_ROLE = '%s';\n" "$ROLE" > web/interface/bundle-rol
 ROLE_LABEL="$APP_LABEL" node -e 'const fs=require("fs");const p="web/index.html";let s=fs.readFileSync(p,"utf8");s=s.replace(/<title>[^<]*<\/title>/, "<title>"+process.env.ROLE_LABEL+"</title>");fs.writeFileSync(p,s);'
 
 echo "── module natif (LinkKit, Mixfader)"
-[ -d LinkKit.xcframework ] || die "LinkKit.xcframework manquant à la racine du dépôt."
-[ -d MixfaderSDK_iOS.framework ] || die "MixfaderSDK_iOS.framework manquant à la racine du dépôt."
+[ -d plugins/tambour-natif/vendor/LinkKit.xcframework ] || die "plugins/tambour-natif/vendor/LinkKit.xcframework manquant."
+[ -d plugins/tambour-natif/vendor/MixfaderSDK_iOS.framework ] || die "plugins/tambour-natif/vendor/MixfaderSDK_iOS.framework manquant."
 # LinkKit (Ableton) : copié dans le paquet, avec la carte de module qui le rend visible depuis Swift
 rm -rf plugins/tambour-natif/LinkKit.xcframework
-cp -R LinkKit.xcframework plugins/tambour-natif/
+cp -R plugins/tambour-natif/vendor/LinkKit.xcframework plugins/tambour-natif/
 for H in plugins/tambour-natif/LinkKit.xcframework/*/Headers; do
   [ -d "$H" ] || continue
   printf 'module LinkKit {\n  header "ABLLink.h"\n  header "ABLLinkUtils.h"\n  header "ABLLinkSettingsViewController.h"\n  export *\n}\n' > "$H/module.modulemap"
@@ -75,7 +75,7 @@ done
 # Mixfader : le SDK est un .framework device ; Swift Package Manager veut un .xcframework
 rm -rf plugins/tambour-natif/MixfaderSDK_iOS.xcframework
 rm -rf /tmp/tambo-mfx && mkdir -p /tmp/tambo-mfx
-cp -R MixfaderSDK_iOS.framework /tmp/tambo-mfx/
+cp -R plugins/tambour-natif/vendor/MixfaderSDK_iOS.framework /tmp/tambo-mfx/
 rm -rf /tmp/tambo-mfx/MixfaderSDK_iOS.framework/_CodeSignature
 lipo -thin arm64 /tmp/tambo-mfx/MixfaderSDK_iOS.framework/MixfaderSDK_iOS -output /tmp/tambo-mfx/MixfaderSDK_iOS.framework/MixfaderSDK_iOS
 xcodebuild -create-xcframework -framework /tmp/tambo-mfx/MixfaderSDK_iOS.framework -output plugins/tambour-natif/MixfaderSDK_iOS.xcframework

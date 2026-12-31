@@ -76,8 +76,15 @@
     if (ctx) await $('stop').onclick();
     $('etat').textContent = 'DÉMARRAGE…';
     try {
-      // [FRÉQUENCE] aucun sampleRate demandé : Web Audio suit la fréquence réelle de l'iPad.
-      ctx = new AudioContext({ latencyHint: 'interactive' });
+      const N = natif();
+      try { if (N && N.sessionPlayback) await N.sessionPlayback(); } catch (e) { /* rien */ }
+      const d0 = await lireNatif();
+      const fr = d0 && +d0.frequenceMaterielle;
+      // [FRÉQUENCE] demande la fréquence native de l'iPad ; sans pont natif, laisse WebKit choisir.
+      const co = { latencyHint: 'interactive' };
+      if (fr >= 8000 && fr <= 96000) co.sampleRate = Math.round(fr);
+      try { ctx = new AudioContext(co); }
+      catch (e) { delete co.sampleRate; ctx = new AudioContext(co); }
       await ctx.resume();
       osc = ctx.createOscillator(); gain = ctx.createGain(); gain.gain.value = 0.03;
       osc.frequency.value = 220; osc.connect(gain); gain.connect(ctx.destination); osc.start();

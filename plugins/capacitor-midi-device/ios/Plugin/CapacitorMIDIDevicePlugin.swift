@@ -38,6 +38,11 @@ public class CapacitorMIDIDevicePlugin: CAPPlugin, CAPBridgedPlugin {
   private var connectedSources: [MIDIEndpointRef: MIDISourceContext] = [:]
   private var retiredContexts: [MIDISourceContext] = []
   private var activeDeviceNumber: Int?
+  /// [STABILITÉ] identifiant attribué une fois par endpoint (séparément entrées/sorties) et
+  /// conservé pendant toute la connexion. Deux endpoints qui annoncent le même uniqueID
+  /// (deux SMC-Mixer identiques) restent distincts et un rebranchement ne les échange pas.
+  private var endpointIdsByKind: [String: [MIDIEndpointRef: String]] = [:]
+  private var usedEndpointIdsByKind: [String: Set<String>] = [:]
   private var connectionListenerInitialized = false
   private lazy var hostTimebase: mach_timebase_info_data_t = {
     var info = mach_timebase_info_data_t()
@@ -258,11 +263,34 @@ public class CapacitorMIDIDevicePlugin: CAPPlugin, CAPBridgedPlugin {
   }
 
   private func endpointMap(_ endpoints: [MIDIEndpointRef], kind: String) -> [[String: Any]] {
-    return endpoints.enumerated().map { index, endpoint in
+    // [STABILITÉ] l'identifiant est attribué UNE FOIS par endpoint, puis relu tel quel à chaque
+    // catalogue. Deux SMC-Mixer qui annoncent le même uniqueID reçoivent coremidi-<uid> puis
+    // coremidi-<uid>#2 ; comme l'ordre de CoreMIDI peut changer, le rang n'est plus recalculé
+    // à chaque appel (sinon un rebranchement pouvait échanger le Pi et un SMC).
+    var ids = endpointIdsByKind[kind] ?? [:]
+    var used = usedEndpointIdsByKind[kind] ?? []
+    let present = Set(endpoints)
+    ids = ids.filter { present.contains($0.key) }
+    used = Set(ids.values)
+    let mapped = endpoints.enumerated().map { index, endpoint in
       let name = getSourceName(endpoint)
       var uid: MIDIUniqueID = 0
       let hasUID = MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &uid) == noErr && uid != 0
-      let stableId = hasUID ? "coremidi-\(uid)" : "\(kind)-\(index)-\(name)"
+      let stableId: String
+      if let known = ids[endpoint] {
+        stableId = known
+      } else {
+        let baseId = hasUID ? "coremidi-\(uid)" : "\(kind)-\(index)-\(name)"
+        var candidate = baseId
+        var rank = 2
+        while used.contains(candidate) {
+          candidate = "\(baseId)#\(rank)"
+          rank += 1
+        }
+        stableId = candidate
+        ids[endpoint] = stableId
+        used.insert(stableId)
+      }
       return [
         "id": stableId,
         "name": name,
@@ -270,6 +298,9 @@ public class CapacitorMIDIDevicePlugin: CAPPlugin, CAPBridgedPlugin {
         "index": index
       ]
     }
+    endpointIdsByKind[kind] = ids
+    usedEndpointIdsByKind[kind] = used
+    return mapped
   }
 
   private func getSourceName(_ endpoint: MIDIEndpointRef) -> String {

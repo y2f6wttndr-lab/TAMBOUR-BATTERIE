@@ -29,8 +29,7 @@ module.exports = [
       'node_modules/**', 'web/**', 'ios/**', 'build/**', 'out/**', '.tmp/**', '.dsh-tmp/**',
       'assets/**', 'fonts/**', 'plugins/**', 'docs/**', 'sources/**',
       'interface/img/**', 'interface/matieres/**', 'interface/skins/**',
-      'interface/textures/**', 'LinkKit.xcframework/**',
-      'MixfaderSDK_iOS.framework/**', 'tambour-batterie.html'
+      'interface/textures/**', 'tambour-batterie.html'
     ]
   },
   {

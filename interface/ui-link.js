@@ -6,9 +6,12 @@
  * TAMBOUR utilise donc son propre transport de session : Bonjour + UDP unicast
  * (TambourLinkLocal.swift), qui ne demande que l'autorisation « Réseau local ».
  *
- * La page montre toujours trois choses : LINK TAMBOUR (ON/OFF), SYNC START/STOP, APPAREILS
- * CONNECTÉS. Le protocole partage le tempo (dernière modification gagnante), une grille de
- * temps à 16 temps et, si SYNC START/STOP est activé, ▶ et ■.
+ * La page montre le mode (OFF, MIDI ou LINK), le rôle (MAÎTRE ou ESCLAVE) et les appareils
+ * connectés. Le protocole partage le tempo, une grille de temps à 16 temps et le départ/arrêt.
+ * [RÔLE MAÎTRE / ESCLAVE] Dans l'application, le rôle explicite décide de tout : le MAÎTRE
+ * donne le tempo et commande TOUJOURS le départ et l'arrêt ; l'ESCLAVE reçoit ces trois
+ * informations et ne décide pas. SYNC START/STOP n'est plus qu'un verrou de l'ancien mode
+ * automatique (bancs d'essai sans ST.syncRole) : il n'est pas nécessaire en rôle explicite.
  *
  * [VERROU RAPIDE] La grille suit le iPad en lecture qui a lancé la session (référence
  * annoncée dans chaque message, la plus petite en cas de démarrages simultanés). Quand CE
@@ -235,7 +238,17 @@ const LINK = (() => {
         if (newer(q.tn, q.tb, bestT.n, bestT.by)) bestT = { n: q.tn, by: q.tb, bpm: q.tv };
       }
       const bpmHere = +TB.S.bpm;
+      // [SYNCHRO · TEMPO DU MAÎTRE] en rôle explicite, seul le maître impose le tempo. Le verrou
+      // du moteur (TB.sync.tempoMaitre) empêche qu'un song/pattern chargé ailleurs (90 BPM) ne
+      // fasse sauter la grille, même une fraction de seconde : le chargement garde le BPM du maître.
+      const poserTempo = (b) => {
+        try {
+          if (TB.sync && typeof TB.sync.tempoMaitre === 'function') TB.sync.tempoMaitre(b);
+          else if (b > 0 && Math.abs(+TB.S.bpm - b) > 0.004) TB.setBpm(b);
+        } catch (e) { L.err = errText(e); }
+      };
       if (role === 'auto') {
+        poserTempo(0);
         if (Math.abs(bpmHere - R.tempo.bpm) > 0.004) {
           // changement fait ici (molette, tap, MIDI…) : nouveau numéro, prioritaire sur ce qu'on connaît
           R.tempo = { n: maxTN + 1, by: R.id, bpm: bpmHere };
@@ -243,6 +256,7 @@ const LINK = (() => {
           R.tempo = bestT;
         }
       } else if (estMaitre) {
+        poserTempo(0);
         // Le maître donne le tempo et n'écoute pas les modifications des autres appareils.
         if (R.tempo.by !== R.id || Math.abs(bpmHere - R.tempo.bpm) > 0.004) R.tempo = { n: maxTN + 1, by: R.id, bpm: bpmHere };
       } else if (maitrePair) {
@@ -250,11 +264,10 @@ const LINK = (() => {
         const tv = +maitrePair.tv;
         if (Number.isFinite(tv) && tv >= 20 && tv <= 420) {
           R.tempo = { n: Math.max(R.tempo.n, maitrePair.tn), by: maitrePair.id, bpm: tv };
-          if (Math.abs(+TB.S.bpm - tv) > 0.004) {
-            try { TB.setBpm(tv); } catch (e) { L.err = errText(e); }
-          }
+          poserTempo(tv);
         }
       } else {
+        poserTempo(0);
         // Esclave sans maître : son tempo reste local et ne s'impose pas aux autres.
         if (Math.abs(bpmHere - R.tempo.bpm) > 0.004) R.tempo = { n: maxTN + 1, by: R.id, bpm: bpmHere };
       }
@@ -268,13 +281,16 @@ const LINK = (() => {
       // simplement la nouvelle phase réelle du transport, que tous les suiveurs visent.
       const changeTempo = Math.abs(R.tempo.bpm - ancienBpm) > 0.004;
 
-      // ---- 3. lecture / arrêt : le maître commande, l'esclave suit (si SYNC START/STOP est activé) ----
+      // ---- 3. lecture / arrêt : en rôle explicite, le MAÎTRE commande TOUJOURS le départ et
+      // l'arrêt, l'ESCLAVE suit. SYNC START/STOP ne reste qu'un verrou du mode automatique
+      // historique (bancs d'essai sans ST.syncRole) : le rôle ne doit jamais en dépendre.
       const playingNow = !!TB.playing;
       const aDemarre = playingNow && !R.lastPlaying;
-      const peutAutoriser = role === 'auto' || estMaitre;
+      const partage = role === 'auto' ? !!R.startStop : true;
+      const peutAutoriser = role === 'auto' ? partage : estMaitre;
       if (playingNow !== R.lastPlaying) {
         R.lastPlaying = playingNow;
-        if (R.startStop && peutAutoriser) {
+        if (partage && peutAutoriser) {
           if (R.appliedTo !== null && playingNow === R.appliedTo) {
             R.appliedTo = null;   // c'est la fin de l'ordre reçu : surtout ne pas le réémettre
           } else {
@@ -285,7 +301,7 @@ const LINK = (() => {
           }
         }
       }
-      if (R.startStop) {
+      if (partage) {
         if (role !== 'auto' && estMaitre) {
           // maître effectif : sa lecture/arrêt est la référence et il n'obéit à personne
           R.play = { n: R.play.n, by: R.id, playing: playingNow };
@@ -298,7 +314,11 @@ const LINK = (() => {
             const t = performance.now();
             if (R.appliedTo !== bestP.playing || t - R.appliedAt > 2000) {
               R.appliedTo = bestP.playing; R.appliedAt = t;
-              try { CTRL.fire(bestP.playing ? 'play' : 'stop'); } catch (e) { L.err = errText(e); }
+              // Ordre du maître : passe par transportDistant, que le verrou local de l'esclave n'ignore pas.
+              try {
+                if (typeof CTRL.transportDistant === 'function') CTRL.transportDistant(bestP.playing);
+                else CTRL.fire(bestP.playing ? 'play' : 'stop');
+              } catch (e) { L.err = errText(e); }
             }
           } else { R.appliedTo = null; R.lastPlaying = playingNow; }
         } else if (role !== 'auto') {
@@ -359,8 +379,8 @@ const LINK = (() => {
       const message = {
         tw: horlogeMurale(now), ts: now, ack, pl: joue ? 1 : 0, rf: ref, mr: role === 'master' ? 1 : 0,
         tn: R.tempo.n, tb: R.tempo.by, tv: R.tempo.bpm,
-        gp: R.grid, q: L.quantum, ss: R.startStop ? 1 : 0,
-        pn: R.startStop ? R.play.n : 0, pb: R.startStop ? R.play.by : '', pv: R.startStop && R.play.playing ? 1 : 0,
+        gp: R.grid, q: L.quantum, ss: partage ? 1 : 0,
+        pn: partage ? R.play.n : 0, pb: partage ? R.play.by : '', pv: partage && R.play.playing ? 1 : 0,
       };
       R.envois.push(now);
       if (R.envois.length > 240) R.envois.shift();
@@ -415,8 +435,8 @@ const LINK = (() => {
 
       // ---- 8. état affiché (même forme que l'ancien état LinkKit) ----
       L.st = { active: true, enabled: true, connected: peers.length > 0, peers: peers.length,
-        tempo: R.tempo.bpm, phase: R.grid % q0(L.quantum), playing: R.startStop ? R.play.playing : !!(b != null && TB.playing),
-        startStop: R.startStop, quantum: L.quantum, hostMs: now, leader: ref, running: R.running,
+        tempo: R.tempo.bpm, phase: R.grid % q0(L.quantum), playing: partage ? R.play.playing : !!(b != null && TB.playing),
+        startStop: partage, quantum: L.quantum, hostMs: now, leader: ref, running: R.running,
         error: R.error, local: true, rttMs: rttRef, clockMs: clockRef,
         diag: R.diag, phaseErrorMs: R.phaseErrorMs,
         role: role === 'auto' ? '' : role, master: estMaitre, masterId: principal ? principal.id : '', conflit: conflitMaitre };
@@ -463,6 +483,8 @@ const LINK = (() => {
       } else {
         R.peers = []; R.leader = ''; R.appliedTo = null; R.error = '';
         R.horloges = Object.create(null); R.recus = Object.create(null); R.envois = [];
+        // [SYNCHRO · TEMPO DU MAÎTRE] LINK s'arrête : le tempo redevient local (sauf verrou MIDI actif).
+        try { if (TB.sync && typeof TB.sync.tempoMaitre === 'function') TB.sync.tempoMaitre(0); } catch (e) { /* rien */ }
         await p.localLinkStop();
         if (g !== generation) return false;
         L.st = etatEteint();
@@ -538,10 +560,12 @@ const SYNCHRO = (() => {
     // réarmer le suivi pendant que LINK se referme (et réciproquement).
     ST.syncMode = 'off';
     try { TB.ext.follow(false); } catch (e) { /* moteur pas prêt */ }
+    try { if (TB.sync && typeof TB.sync.tempoMaitre === 'function') TB.sync.tempoMaitre(0); } catch (e) { /* rien */ }
     try { TB.sync.set('midi', false); } catch (e) { /* rien */ }
     try { TB.sync.set('link', false); } catch (e) { /* rien */ }
     try { if (typeof MIDI !== 'undefined' && MIDI.couperSuivi) MIDI.couperSuivi(); } catch (e) { /* rien */ }
-    try { if (typeof MIDI !== 'undefined' && MIDI.clockOutStop) MIDI.clockOutStop(true); } catch (e) { /* rien */ }
+    // [SYNCHRO · HORLOGE SORTIE] l'horloge MIDI envoyée aux autres appareils suit le mode choisi :
+    // elle n'est pas coupée par un changement LINK ↔ MIDI (le transport et le tempo restent continus).
     try { await LINK.setEnabled(false); } catch (e) { /* le transport est déjà réputé arrêté */ }
   }
   async function appliquer(mode, g) {
@@ -558,8 +582,6 @@ const SYNCHRO = (() => {
       if (mode === 'link') {
         const ok = await LINK.setEnabled(true);
         if (!ok) { LETAT.error = LINK.err || 'LINK INDISPONIBLE'; }
-      } else if (mode === 'midi-send') {
-        if (typeof MIDI !== 'undefined' && MIDI.clockOutRefresh) MIDI.clockOutRefresh();
       } else if (mode === 'midi-receive') {
         /* le moteur suit déjà l'horloge MIDI autorisée par rafraichirSuivi() */
       }

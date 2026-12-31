@@ -4,6 +4,8 @@
 const REG = (() => {
   'use strict';
   const { h, key, press, drag, pop, pbtn, seg, toast } = UI;
+  // [ÉCRAN RÉGLAGES] les quatorze sections — dont DÉVELOPPEUR et AIDE — doivent tenir dans la
+  // hauteur utile de l'appareil (820 px, marges et barre du haut déduites), sans sortir de l'écran.
   const SECTIONS = [['role', 'RÔLE'], ['sauvegarde', 'SAUVEGARDE'], ['skin', 'APPARENCE'], ['sync', 'SYNCHRO'], ['audio', 'AUDIO'], ['midi', 'MIDI'], ['learn', 'AFFECTATIONS'], ['pages', 'PAGES SMC'], ['mapping', 'MAPPING'], ['memoire', 'MÉMOIRE'], ['manettes', 'MANETTES'], ['emp16', 'EMP-16'], ['dev', 'DÉVELOPPEUR'], ['aide', 'AIDE']];
   let body = null, live = [], cur = null, rev = -1;
   const keys = {};
@@ -194,7 +196,7 @@ const REG = (() => {
     // 'off', 'link', 'midi-send' ou 'midi-receive' ; syncRole garde le rôle.
     sync() {
       const st = h('span', { class: 'rtxt' }), ap = h('span', { class: 'rtxt' }), clk = h('span', { class: 'rtxt' });
-      let sBusy = false, modeBusy = false, roleBusy = false;
+      let modeBusy = false, roleBusy = false;
       const setSel = (el, k) => { [...el.children].forEach((c, i) => c.classList.toggle('on', i === k)); };
       const sourceDe = (m) => (m === 'link' ? 'link' : (m === 'midi-send' || m === 'midi-receive') ? 'midi' : 'off');
       const roleDe = () => (ST.syncRole === 'slave' ? 'slave' : 'master');
@@ -210,11 +212,6 @@ const REG = (() => {
         roleBusy = true;
         if (!(await SYNCHRO.setRole(v ? 'slave' : 'master'))) toast((SYNCHRO.error || 'CHANGEMENT DE RÔLE IMPOSSIBLE').toUpperCase());
         roleBusy = false; open('sync');
-      });
-      const syncSeg = seg(['NON', 'OUI'], LINK.startStop ? 1 : 0, async (v) => {
-        sBusy = true;
-        if (!(await LINK.setStartStop(!!v))) toast((LINK.err || 'LINK INDISPONIBLE').toUpperCase());
-        sBusy = false; open('sync');
       });
       const dec = h('input', { type: 'range', min: -200, max: 200, step: 1, value: LINK.offset, class: 'pd-rg', 'aria-label': 'Décalage Link' });
       const decV = h('span', { class: 'rtxt' }, LINK.offset + ' ms');
@@ -243,7 +240,6 @@ const REG = (() => {
         if (s && s.enabled && n) ap.textContent += ' · ' + (s.tempo ? s.tempo.toFixed(2) : '—') + ' BPM · TEMPS ' + (s.phase != null ? (s.phase + 1).toFixed(1) : '—') + ' / ' + LINK.quantum + (s.startStop ? ' · LECTURE PARTAGÉE' : '');
         if (!modeBusy) setSel(sourceSeg, SOURCES.indexOf(source));
         if (!roleBusy) setSel(roleSeg, role === 'slave' ? 1 : 0);
-        if (!sBusy) setSel(syncSeg, LINK.startStop ? 1 : 0);
       });
       let lastC = -1, tC = 0;
       live.push(() => {
@@ -255,12 +251,11 @@ const REG = (() => {
       });
       const rows = [
         line('SYNCHRO', sourceSeg, st),
-        line('RÔLE', roleSeg, h('span', { class: 'rnote' }, 'MAÎTRE : donne le tempo (et le départ/arrêt si SYNC START/STOP est OUI sur les deux appareils). ESCLAVE : suit le maître.')),
-        h('p', { class: 'rpara' }, 'UN SEUL MODE À LA FOIS. OFF : aucune synchronisation externe. MIDI : le MAÎTRE envoie l’horloge MIDI ; l’ESCLAVE suit l’horloge reçue. LINK : le MAÎTRE TAMBOUR donne le tempo et la phase ; l’ESCLAVE suit.'),
+        line('RÔLE', roleSeg, h('span', { class: 'rnote' }, 'MAÎTRE : envoie le tempo, le départ et l’arrêt ; les esclaves lui obéissent. ESCLAVE : reçoit tempo, départ et arrêt du maître et ne décide pas.')),
+        h('p', { class: 'rpara' }, 'UN SEUL MODE À LA FOIS. OFF : aucune synchronisation externe. MIDI : le MAÎTRE envoie l’horloge, le départ et l’arrêt ; l’ESCLAVE reçoit le tempo et suit le départ et l’arrêt. LINK : le MAÎTRE envoie le tempo, la phase, le départ et l’arrêt ; l’ESCLAVE suit. Dans les deux cas, l’ESCLAVE ne peut ni lancer ni arrêter la lecture, ni imposer un tempo.'),
       ];
       if (ST.syncMode === 'link') {
         rows.push(
-          line('SYNC START/STOP', syncSeg, h('span', { class: 'rnote' }, 'lecture et arrêt partagés avec les autres iPad TAMBOUR')),
           line('APPAREILS CONNECTÉS', ap),
           line('DÉCALAGE', dec, decV, h('span', { class: 'rnote' }, 'pour cet iPad seulement, si sa sortie audio est plus lente que la référence'))
         );
@@ -269,7 +264,7 @@ const REG = (() => {
       }
       rows.push(
         h('p', { class: 'rpara' }, 'LINK TAMBOUR fonctionne uniquement entre applications TAMBOUR. Le mode Ableton Link vers Ableton Live ou djay demande une autorisation multicast d’Apple qui n’est pas accordée à cette signature.'),
-        h('p', { class: 'rpara' }, 'Hors MIDI ESCLAVE, les messages d’horloge et de transport MIDI sont ignorés ; les notes et contrôleurs MIDI continuent de fonctionner. En MIDI MAÎTRE, l’horloge n’est jamais envoyée au SMC-Mixer.')
+        h('p', { class: 'rpara' }, 'Hors MIDI ESCLAVE, les messages d’horloge et de transport MIDI entrants sont ignorés ; les notes et contrôleurs MIDI continuent de fonctionner. L’HORLOGE MIDI SORT vers tous les appareils MIDI (sauf le SMC-Mixer), calée sur le transport et le tempo actifs : en LINK elle suit le tempo LINK, en MIDI elle suit l’horloge MIDI. Un appareil sans LINK (séquenceur hardware) peut donc la recevoir.')
       );
       return rows;
     },
@@ -608,7 +603,7 @@ const REG = (() => {
   }
   function build() {
     const nav = h('nav', { class: 'rnav' });
-    for (const [k, n] of SECTIONS) { const b = key(170, 52, 'key_wide', 'key_wide_on', n); press(b, { tap: () => open(k) }); keys[k] = b; nav.append(b); }
+    for (const [k, n] of SECTIONS) { const b = key(154, 46, 'key_wide', 'key_wide_on', n); press(b, { tap: () => open(k) }); keys[k] = b; nav.append(b); }
     body = h('div', { class: 'rbody' });
     const el = h('section', { class: 'scr reg' }, nav, h('div', { class: 'rscreen' }, body, h('div', { class: 'rglass' })));
     ETAT.abonner((what) => { if (what === 'midi') rev = -1; });

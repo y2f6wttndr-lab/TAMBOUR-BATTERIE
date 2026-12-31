@@ -237,8 +237,10 @@ canvas.spark { flex: 1 1 auto; min-width: 0; height: 14px; position: relative; f
 
 /* ---------- réglages ---------- */
 .scr.reg { flex-direction: row; gap: 22px; }
-.rnav { width: 182px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 10px; overflow-y: auto; scrollbar-width: none; }
+/* quatorze sections : touches compactes (46 px, écart 4 px) pour que DÉVELOPPEUR et AIDE restent visibles */
+.rnav { width: 182px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 4px; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; touch-action: pan-y; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 .rnav::-webkit-scrollbar { width: 0; }
+.rnav .key { touch-action: pan-y; }
 .ver { width: 170px; margin-top: auto; margin-bottom: 6px; box-sizing: border-box; padding: 8px 11px; display: flex; flex-direction: column; gap: 2px; box-shadow: 0 0 0 1px rgba(60,45,30,.22), 0 2px 3px rgba(0,0,0,.18); }
 .ver b { font: 800 18px var(--lbl); } .ver span { font: 600 10px var(--lbl); letter-spacing: .08em; color: #3a352f; }
 .rscreen { position: relative; flex: 1; min-width: 0; margin: 10px 10px 10px 0; border-radius: 8px; overflow: hidden;

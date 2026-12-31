@@ -1,4 +1,4 @@
-/* TAMBOUR — profil Mackie étendu du nouveau pupitre Pi (pupitre-mackie/).
+/* TAMBOUR — profil Mackie étendu du nouveau pupitre Pi (plateformes/pupitre-mackie/).
  *
  * Le pupitre Mackie étendu n'envoie plus aucun NRPN TAMBOUR : il encapsule chaque
  * commande nommée dans un SysEx court, préfixé par l'identifiant universel non

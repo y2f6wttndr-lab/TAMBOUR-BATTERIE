@@ -3,7 +3,7 @@
 /**
  * TAMBOUR BATTERIE — test du flux « timecode par MIDI » (interface/ui-dj-midi.js).
  * Le pont iPad mini envoie 10 CC sur le canal 15 (CC 20–29) par trame ; ici on fabrique les mêmes octets que le Swift
- * (PontMini/MidiTcSender.swift) et on vérifie que DJMIDI.recv reconstruit bien vitesse, position, qualité, époque et
+ * (plateformes/PontMini/PontMini/MidiTcSender.swift) et on vérifie que DJMIDI.recv reconstruit bien vitesse, position, qualité, époque et
  * horodatage, puis appelle TB.dj.ext().
  */
 const fs = require('fs');

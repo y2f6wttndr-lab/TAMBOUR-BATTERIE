@@ -40,6 +40,11 @@ Le plugin iOS local étend aussi la gestion des entrées et des sorties :
 - les catalogues d'entrées et de sorties sont séparés et identifiables de façon
   stable (`listMIDIPorts`, `sourceId`, `destinationId`), avec repli sur
   `deviceNumber` ;
+- si deux endpoints annoncent le même `uniqueID` (deux SMC-Mixer identiques), le
+  second reçoit le suffixe `#2` : les deux appareils restent distincts au lieu
+  de s'écraser dans le pont. L'identifiant est attribué une fois par endpoint
+  et conservé pendant la connexion : l'ordre d'énumération de CoreMIDI ne peut
+  plus échanger le Pi et un SMC après un rebranchement ;
 - les horodatages CoreMIDI sont convertis en millisecondes pour le pont
   JavaScript.
 

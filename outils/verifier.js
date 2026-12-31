@@ -230,8 +230,8 @@ const requis = [
   'plugins/tambour-natif/ios/Sources/TambourNatifPlugin/TambourNatifPlugin.swift',
   'plugins/tambour-natif/ios/Sources/MixfaderPont/TBMixfader.m',
   'plugins/tambour-natif/ios/Sources/MixfaderPont/include/TBMixfader.h',
-  'LinkKit.xcframework/Info.plist',
-  'MixfaderSDK_iOS.framework/Info.plist',
+  'plugins/tambour-natif/vendor/LinkKit.xcframework/Info.plist',
+  'plugins/tambour-natif/vendor/MixfaderSDK_iOS.framework/Info.plist',
   'scripts/build-ipa.sh',
   'scripts/servir.js',
   'outils/fichier-unique.py'
@@ -261,7 +261,7 @@ if (estFichier(pluginPkg) && estFichier(pluginSpm)) {
       erreurs.push(`plugins/tambour-natif/Package.swift : produit « ${attendu} » attendu (référencé par CapApp-SPM)`);
     }
     // les deux binaires du module doivent être à la racine : xcodebuild les copie dans le paquet avant compilation
-    for (const f of ['LinkKit.xcframework/Info.plist', 'MixfaderSDK_iOS.framework/Info.plist']) {
+    for (const f of ['plugins/tambour-natif/vendor/LinkKit.xcframework/Info.plist', 'plugins/tambour-natif/vendor/MixfaderSDK_iOS.framework/Info.plist']) {
       if (!estFichier(path.join(ROOT, f))) erreurs.push(`module natif incomplet : ${f} absent`);
     }
   } catch (e) {

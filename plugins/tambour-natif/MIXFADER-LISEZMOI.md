@@ -2,7 +2,7 @@
 
 - Le SDK est celui de Djit SAS (Mixfader), sous licence Apache 2.0 : la mention de copyright reste dans le framework.
 - Le dossier `MixfaderSDK_iOS.framework` (copié depuis `MixfaderSampleIOS/Pods/MixfaderSDKCocoa/` du dépôt
-  MixfaderSDKSample) doit être à la RACINE du dépôt, à côté de `LinkKit.xcframework`.
+  MixfaderSDKSample) est rangé dans `plugins/tambour-natif/vendor/`, à côté de `LinkKit.xcframework`.
 - `outils/ios-preparer.sh` en garde l'arm64 et en fait un xcframework dans `plugins/tambour-natif/`.
 - Le pont est en Objective-C (`ios/Sources/MixfaderPont/`) : il appelle le SDK avec ses noms exacts, attend que le
   Bluetooth soit prêt avant de chercher, active l'envoi de la position du fader, et se reconnecte tout seul.

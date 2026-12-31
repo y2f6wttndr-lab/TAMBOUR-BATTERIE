@@ -43,6 +43,6 @@ assignables recâblées sur le moteur audio isolé à briques.
 - **Capacitor** (MIT) — enveloppe iOS.
 - **@capacitor/filesystem** (MIT) — dossier TAMBOUR dans l'app Fichiers.
 - **@eugabrielsilva/capacitor-midi-device** (MIT) — Web MIDI sur iPad (CoreMIDI).
-- **Mixfader SDK** de Djit SAS, Apache 2.0 — le fichier `LICENSE.txt` reste dans `MixfaderSDK_iOS.framework`.
+- **Mixfader SDK** de Djit SAS, Apache 2.0 — le fichier `LICENSE.txt` reste dans `plugins/tambour-natif/vendor/MixfaderSDK_iOS.framework`.
 - **Ableton Link / LinkKit** — © Ableton AG. La licence de LinkKit doit être vérifiée avant toute diffusion
-  de l'IPA ; le binaire est fourni tel quel dans `LinkKit.xcframework`.
+  de l'IPA ; le binaire est fourni tel quel dans `plugins/tambour-natif/vendor/LinkKit.xcframework`.

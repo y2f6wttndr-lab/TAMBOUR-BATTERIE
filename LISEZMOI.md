@@ -1,4 +1,23 @@
-# Sources — chaîne d'assemblage
+# Organisation du dépôt et chaîne d'assemblage
+
+## Organisation
+
+| Emplacement | Rôle |
+|---|---|
+| `index.html`, `audiotester.html`, `midi-ios.js` | pages et pont MIDI de l'application web (racine exigée par le build) |
+| `interface/`, `moteur/`, `assets/`, `fonts/`, `mod/` | application embarquée dans l'IPA |
+| `sources/` | fragments sources assemblés ; le manifeste est `sources/assemblage.json` |
+| `outils/` | assembleur, vérificateur et suites de tests |
+| `scripts/` | fabrication de l'IPA et serveur local |
+| `plugins/` | modules natifs Capacitor ; `plugins/tambour-natif/vendor/` contient `LinkKit.xcframework` et `MixfaderSDK_iOS.framework` |
+| `plateformes/` | programmes compagnons : `pupitre-mackie/` (pupitre Raspberry Pi) et `PontMini/` (passerelle iPad mini) |
+| `.github/` | intégration continue |
+
+La documentation, les notes, les anciens plans et les archives de build sont
+rangés dans le dossier voisin `../doc/` (hors dépôt). Le fichier `tambour-batterie.html`
+est un livrable généré, requis par les tests après `python outils/fichier-unique.py`.
+
+## Chaîne d'assemblage
 
 Les sorties suivantes ne s'éditent pas à la main. Elles sont concaténées depuis
 ce dossier par `outils/assembler.js` :
@@ -43,7 +62,7 @@ vérification au lieu de produire une application incohérente.
 - Les fragments sont en UTF-8, sans BOM et en LF. Chaque fragment finit par un
   saut de ligne.
 - La cible est la concaténation exacte des fragments, avec ses fins de ligne
-  (voir `assemblage.json`). L'assembleur n'ajoute ni en-tête, ni date, ni hash.
+  (voir `sources/assemblage.json`). L'assembleur n'ajoute ni en-tête, ni date, ni hash.
 - Un fragment identique partagé par plusieurs cibles n'existe qu'une fois.
   `sources/commun/effets-jeu.js` contient le processeur `tb-pfx` unique, partagé
   par les worklets `engine/worklet.js`, `synthe-worklet.js` et
@@ -55,8 +74,8 @@ vérification au lieu de produire une application incohérente.
   des sections existantes, puis contrôlé octet pour octet avant toute
   modification.
 - Le 2026-12-16, avant ce découpage, la copie de travail a été resynchronisée
-  sur la version courante du dossier source : voir
-  `docs/refacto/SYNCHRONISATION.md`.
+  sur la version courante du dossier source : voir l'archive
+  `../doc/docs/refacto/SYNCHRONISATION.md`.
 
 ## Emplacements des traitements principaux
 

@@ -26,6 +26,7 @@ function contexteMidi(avecWebMidi, modePont, ports) {
       kit: { v: [{ type: 'drum', root: 60 }, { type: 'fm', root: 60 }] }, bpm: 120
     },
     ctx: { currentTime: 0, resume() { return Promise.resolve(); } }, KIND: ['drum', 'fm'],
+    playing: false, transport: { beat: () => null },
     hit() { appels.hit++; }, noteOn() { appels.on++; }, noteOff() { appels.off++; },
     ctl() {}, allOff() {},
     ext: {
@@ -35,8 +36,9 @@ function contexteMidi(avecWebMidi, modePont, ports) {
     sync: { set() { appels.sync++; } }
   };
   const ST = { clockIn: 2, smcNames: {}, learnMode: false, ledMode: 'notes', autoSmc: true, smcSwap: false, smcProfile: true };
+  const horloge = { t: 0 };
   const ctx = vm.createContext({
-    console, performance: { now: () => 0 },
+    console, performance: { now: () => horloge.t },
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
     requestAnimationFrame: () => 0, document: {},
     navigator, window: modePont ? { TambourMIDI: { mode: modePont } } : {},
@@ -47,7 +49,7 @@ function contexteMidi(avecWebMidi, modePont, ports) {
   for (const f of ['interface/outils-communs.js', 'interface/etat.js', 'interface/midi.js']) {
     vm.runInContext(lire(f), ctx, { filename: f });
   }
-  return { ctx, MIDI: vm.runInContext('MIDI', ctx), appels, ST };
+  return { ctx, MIDI: vm.runInContext('MIDI', ctx), appels, ST, horloge, TB };
 }
 
 const dispo = contexteMidi(true, 'natif');
@@ -86,18 +88,34 @@ assert.strictEqual(dispo.appels.sync, 2);
 /* transport : quand HORLOGE RECEIVE est actif, FA/FB/FC doivent piloter le moteur */
 dispo.ST.clockIn = 2;
 const sourceHorloge = { port: { id: 'source-horloge-essai' } };
-dispo.MIDI.test.onMsg([0xF8], sourceHorloge, 0);
+const startAvant = dispo.appels.start;
+// Le FA arrive sans aucune impulsion préalable (maître qui vient de démarrer, verrou vide) :
+// il doit à lui seul ouvrir le verrou et lancer la lecture — c'est le cas « ▶ ne fait rien ».
 dispo.MIDI.test.onMsg([0xFA], sourceHorloge, 0);
-assert.strictEqual(dispo.appels.start, 1, 'FA reçu : TB.ext.start()');
+assert.strictEqual(dispo.appels.start - startAvant, 1, 'FA reçu sans verrou : TB.ext.start()');
+dispo.MIDI.test.onMsg([0xF8], sourceHorloge, 0);
+assert.ok(dispo.appels.pulse >= 1, 'F8 reçu après le FA : TB.ext.pulse()');
 dispo.MIDI.test.onMsg([0xFB], sourceHorloge, 0);
 assert.strictEqual(dispo.appels.cont, 1, 'FB reçu : TB.ext.cont()');
 dispo.MIDI.test.onMsg([0xFC], sourceHorloge, 0);
 assert.strictEqual(dispo.appels.stop, 1, 'FC reçu : TB.ext.stop()');
+// Après une pause de plus d'une seconde (verrou expiré), le FA suivant du maître doit repartir.
+dispo.horloge.t = 5000;
+const startApresPause = dispo.appels.start;
+dispo.MIDI.test.onMsg([0xFA], sourceHorloge, 0);
+assert.strictEqual(dispo.appels.start - startApresPause, 1, 'FA après expiration du verrou : la lecture repart');
+// Un esclave qui entre en RECEIVE tout en recevant déjà l'horloge (sans FA) rejoint le maître.
+dispo.ST.clockIn = 2;
+dispo.horloge.t = 9000;
+const startAvantJoin = dispo.appels.start;
+dispo.MIDI.test.onMsg([0xF8], sourceHorloge, 0);
+assert.strictEqual(dispo.appels.start - startAvantJoin, 1, 'première impulsion d’un maître qui joue déjà : l’esclave démarre');
 // Hors RECEIVE, l'horloge et le transport MIDI sont ignorés (les notes restent traitées plus haut).
 dispo.ST.clockIn = 0;
+const startHors = dispo.appels.start;
 dispo.MIDI.test.onMsg([0xF8], sourceHorloge, 0);
 dispo.MIDI.test.onMsg([0xFA], sourceHorloge, 0);
-assert.strictEqual(dispo.appels.start, 1, 'FA hors RECEIVE ne doit pas relancer le transport');
+assert.strictEqual(dispo.appels.start, startHors, 'FA hors RECEIVE ne doit pas relancer le transport');
 
 /* moniteur : rien n'est formaté ni empilé tant qu'il est fermé */
 assert.strictEqual(dispo.MIDI.monRev, 0);
@@ -167,6 +185,18 @@ for (const attendu of ['.midi-appareils', '.midi-appareil.actif', '.midi-led', '
   d = t.MIDI.devices.find((x) => x.key === cle);
   assert.strictEqual(d.txDernier, 0, 'le message envoyé doit horodater l’indicateur ENVOYÉ');
   assert.strictEqual(d.txN, 1);
+
+  // [SYNCHRO · HORLOGE SORTIE] même en mode LINK, l'horloge MIDI sort vers un appareil non-LINK
+  // (séquenceur hardware) : elle est calée sur le transport et le tempo actifs (ici ceux du LINK).
+  t.ST.syncMode = 'link'; t.ST.syncRole = 'slave';
+  t.TB.playing = true; t.TB.transport.beat = () => 0;
+  recus.length = 0;
+  t.MIDI.clockOutRefresh();
+  assert.ok(recus.some((m) => m[0] === 0xFA), 'en mode LINK, le départ MIDI (FA) part vers la sortie MIDI');
+  assert.ok(recus.some((m) => m[0] === 0xF8), 'en mode LINK, les impulsions (F8) partent vers la sortie MIDI');
+  t.MIDI.clockOutStop(true);
+  assert.ok(recus.some((m) => m[0] === 0xFC), 'l’arrêt MIDI (FC) est envoyé aux appareils');
+  t.ST.syncMode = 'off'; t.TB.playing = false; t.TB.transport.beat = () => null;
 
   // Un appareil retiré disparaît et son compteur est oublié : un rebranchement repart à zéro.
   entree.state = 'disconnected'; sortie.state = 'disconnected';

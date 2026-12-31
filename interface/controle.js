@@ -176,7 +176,11 @@ const CTRL = (() => {
     if (r.kind === 'sq') { const E = MODES.encSet(r.set)[r.n]; if (!E) return; let g = 0, x = E.x(); while (g++ < 64 && Math.abs(v - x) > 0.5 / 64) { E.d(v > x ? 1 : -1); const y = E.x(); if (y === x) break; if ((v - y) * (v - x) < 0) { if (Math.abs(v - y) > Math.abs(v - x)) E.d(v > y ? 1 : -1); break; } x = y; } CTRL.emit('pattern', ST.sel); return; }
     if (r.kind === 'dj') { if (r.key === 'xf') TB.dj.setXf(v); else if (r.key === 'curve') TB.dj.setCut(v); else if (r.key === 'pitch') TB.dj.pitch(r.k, v); else TB.dj.vol(r.k, v); return; }
     if (r.kind === 'x') { r.x.set(r.a, v); return; }
-    if (r.key === 'bpm') TB.setBpm(v); else if (r.key === 'shuf') TB.S.pat.shuf = v; else if (r.key === 'grv') TB.S.pat.grv = v; else if (r.key === 'galgo') TB.S.pat.galgo = Math.max(0, Math.min(3, v | 0));
+    if (r.key === 'bpm') {
+      // [SYNCHRO · ESCLAVE] le tempo appartient au maître : aucun BPM local ne doit faire sauter la grille.
+      if (esclaveSynchronise()) { if (typeof UI !== 'undefined' && UI.toast) UI.toast((ST.syncMode === 'midi-receive' ? 'MIDI ESCLAVE' : 'LINK ESCLAVE') + ' · TEMPO COMMANDÉ PAR LE MAÎTRE'); return; }
+      TB.setBpm(v);
+    } else if (r.key === 'shuf') TB.S.pat.shuf = v; else if (r.key === 'grv') TB.S.pat.grv = v; else if (r.key === 'galgo') TB.S.pat.galgo = Math.max(0, Math.min(3, v | 0));
   }
   function getPath(o, k) { const ks = k.split('.'); if (ks.length === 2) { const m = ks[0].match(/^op(\d)$/); if (m) return o.ops[+m[1] - 1][ks[1]]; return o[ks[0]][ks[1]]; } return o[k]; }
   function defaultOf(r) {
@@ -190,6 +194,7 @@ const CTRL = (() => {
   function commitSoon(ms) { clearTimeout(commitT); commitT = setTimeout(() => { TB.commit(); TB.save(); saveSoon(); }, ms == null ? 450 : ms); }
   const api = {
     resolve, meta: (id) => meta(resolve(id)),
+    transportDistant,   // [SYNCHRO · ESCLAVE] ordre de lecture/arrêt reçu du maître (non bloqué par le verrou local)
     seqPotActive, sqTarget, GM_SEQ: GM_SEQ_POT,   // [MATRICE] prédicat, cible et table des modes séquenceur (controle.js, pages.js, ui-pistes.js)
     isAction: (id) => { const r = resolve(id); return !!r && r.kind === 'act'; },
     get: (id) => { const r = resolve(id); return r && r.kind !== 'act' ? getV(r) : null; },
@@ -289,10 +294,33 @@ const CTRL = (() => {
   }
   // ---- actions (boutons) ----
   const held = new Map();
+  // [SYNCHRO · ESCLAVE] Cet iPad reçoit-il son tempo, son départ et son arrêt d'un maître ?
+  // Les modes sont exclusifs (SYNCHRO) : MIDI RECEIVE, ou LINK en rôle ESCLAVE quand un maître est présent.
+  // Dans ce cas ses propres gestes de transport et de tempo sont ignorés : il ne peut ni lancer/arrêter
+  // la lecture, ni imposer un BPM, donc il ne décale jamais son horloge ni celle du maître.
+  function esclaveSynchronise() {
+    if (ST.syncMode === 'midi-receive') return true;
+    // En LINK, le rôle EFFECTIF compte : un second MAÎTRE qui perd l'élection est bien un esclave.
+    // Un esclave sans maître (masterId vide) et un maître effectif gardent la main sur leur transport.
+    return ST.syncMode === 'link' && typeof LINK !== 'undefined' && LINK.on && LINK.state
+      && !!LINK.state.masterId && !LINK.state.master;
+  }
+  // Commande de transport envoyée par le maître (appelée par LINK) : elle s'applique même sur un esclave,
+  // contrairement à un geste local, qui est refusé par fire() ci-dessous.
+  function transportDistant(play) {
+    if (play) TB.play();
+    else { TB.stop(); ST.pos.fill(-1); if (typeof AUTO !== 'undefined') AUTO.clearHist(); }
+    emit('state', 'playstop'); saveSoon();
+  }
   // vel : vélocité (0–1) d'une note MIDI apprise ou d'un pad touché ; absente = jeu par défaut
   function fire(id, on, vel) {
     const r = resolve(id); if (!r || r.kind !== 'act') return;
     const i = r.arg != null && !isNaN(+r.arg) ? +r.arg : ST.sel;
+    // [SYNCHRO · ESCLAVE] le départ et l'arrêt appartiennent au maître : un geste local ne fait rien.
+    if (on !== false && (r.name === 'play' || r.name === 'playstop' || r.name === 'stop') && esclaveSynchronise()) {
+      if (typeof UI !== 'undefined' && UI.toast) UI.toast((ST.syncMode === 'midi-receive' ? 'MIDI ESCLAVE' : 'LINK ESCLAVE') + ' · DÉPART ET ARRÊT COMMANDÉS PAR LE MAÎTRE');
+      emit('state', id); return;
+    }
     if (r.x) { r.x.fire(r, on, vel); if (on !== false) { emit('state', id); saveSoon(); } return; }
     if (on === false) {
       if (r.name === 'trig') release(i);

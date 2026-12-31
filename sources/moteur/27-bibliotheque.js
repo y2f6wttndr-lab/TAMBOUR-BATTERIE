@@ -25,7 +25,7 @@ function patMetaCopy(){return{
  lay:Array.isArray(S.lay)?clone(S.lay):null,act:Array.isArray(S.act)?S.act.slice():null,dj:{xf:DJ.xf,cut:DJ.cut,curve:DJ.curve,ham:DJ.ham}};}
 function patMetaApply(m){
  if(!m||typeof m!=='object')return false;
- if(m.bpm!=null&&isFinite(+m.bpm))S.bpm=clamp(+m.bpm,20,420);
+ if(m.bpm!=null&&isFinite(+m.bpm))S.bpm=BPM_VERROU||clamp(+m.bpm,20,420);
  if(m.quant!=null)S.quant=m.quant|0;
  if(m.launch!=null){S.launch=clamp(m.launch|0,0,5);emit({type:'dj'});}
  if('djfx' in m&&Array.isArray(m.djfx)&&m.djfx.length===16){S.djfx=m.djfx.slice();DJFX.slot=S.djfx.slice();emit({type:'djfx',k:-1});}

@@ -27650,21 +27650,14 @@ const PISTES = (() => {
         if (n.startsWith('ENVOIS')) return { v: 'sends', t: n };
         return { v: n.startsWith('DELAY') ? 'delay' : n.startsWith('BUS') ? 'bus' : 'rev', t: n.startsWith('DELAY') ? 'DELAY' : n.startsWith('BUS') ? 'COMPRESSEUR BUS' : 'RÉVERB · COMP' };
       }
-      const pg = PARAMS.pages(i)[ST.page] || { k: [] }, ks = pg.k, has = (k) => ks.includes(k);
+      const pg = PARAMS.pages(i)[ST.page] || { k: [] }, ks = pg.k, has = (k) => ks.includes(k), al = ((TB.modules && TB.modules[kv.type]) || {}).alias || {}, cutK = al.cut || 'cut', resK = al.res || 'res', filt = has('ftype') || has(cutK) || has(resK);
       if (kv.type === 'drum') return ks.includes('cutoff') ? { v: 'dfilt', t: 'FILTRE' } : { v: 'drum', t: 'DECAY' };
       const op = ks.map((k) => /^op(\d)\./.exec(k || '')).find((m) => m);
       if (kv.type === 'fm' && op) { const n = ks[0] && /^op\d\./.test(ks[0]) ? +op[1] : 0; return { v: 'ops', n, t: n ? 'OPÉRATEUR ' + n : 'OPÉRATEURS', keys: n ? ['a', 'd', 's', 'r'].map((x) => 'op' + n + '.' + x) : null }; }
       if (has('lfoRate')) return { v: 'mod', t: 'LFO · ENV 2' };
-      // [COURBE PAR PAGE] une courbe n'est dessinée que si la page affichée règle vraiment ce qu'elle montre.
-      // Avant, toute page sans LFO ni opérateur FM retombait sur l'ADSR : les six pages de NAPPES (TIMBRE, VOIX,
-      // MIX, PRINCIPAL…), comme celles de VOIX, ANIMAUX, FM, 303, Bassline, TTS, Acoustique et Échantillons,
-      // dessinaient la même enveloppe et elle bougeait au moindre réglage de la piste. Les pages sans rapport
-      // n'affichent plus rien ; celles qui n'ont que le filtre montrent sa réponse, sans fausse enveloppe.
-      const md = (TB.modules && TB.modules[kv.type]) || {}, al = md.alias || {};
-      const cutK = al.cut || 'cut', resK = al.res || 'res';
-      const filt = has('ftype') || has(cutK) || has(resK);
+      // [COURBE PAR PAGE] une courbe n'est dessinée que si la page règle vraiment ce qu'elle montre.
       if (['atk', 'dec', 'sus', 'rel'].every(has)) return { v: 'adsr', t: 'ENVELOPPE', keys: ['atk', 'dec', 'sus', 'rel'], filt };
-      if (filt) return { v: 'filt', t: 'FILTRE', cutK, resK };
+      if (filt) { const fc = cutK === 'acut' ? 30 * Math.pow(2, (p[cutK] == null ? 0.3 : p[cutK]) * 8.2) : cutK !== 'cut' ? 20 * Math.pow(1000, p[cutK] == null ? 1 : p[cutK]) : (p[cutK] || 18000); return { v: 'dfilt', t: 'FILTRE', fc, res: p[resK] == null ? 0 : p[resK], ft: p.ftype | 0 }; }
       return { v: 'none', t: pg.n || '' };
     }
     function sigOf(V) {
@@ -27675,11 +27668,7 @@ const PISTES = (() => {
       if (ST.fxMode) return V.v + JSON.stringify(V.v === 'delay' ? K.bbd : V.v === 'bus' ? K.bus : [K.rev, K.mst]);
       return V.v + (V.n || '') + ST.sel + kv.algo + '|' + kv.mode + '|' + kv.filt + JSON.stringify(kv.p);
     }
-    // une enveloppe ADSR → 4 points (x, y) sur 0..1
-    function adsrPts(a, d, su, r, lv = 1) {
-      const ta = 0.04 + tw(a) * 0.26, td = ta + 0.03 + tw(d) * 0.27, ts = 0.7, tr = Math.min(1, ts + 0.03 + tw(r) * 0.27);
-      return [[0, 0], [ta, lv], [td, su * lv], [ts, su * lv], [tr, 0]];
-    }
+    const adsrPts = (a, d, su, r, lv = 1) => { const ta = 0.04 + tw(a) * 0.26, td = ta + 0.03 + tw(d) * 0.27, ts = 0.7, tr = Math.min(1, ts + 0.03 + tw(r) * 0.27); return [[0, 0], [ta, lv], [td, su * lv], [ts, su * lv], [tr, 0]]; };   // enveloppe ADSR → 4 points
     function drawEnv() {
       const V = curveView(), s = sigOf(V) + (document.body.classList.contains('leger') ? 'L' : '') + '|' + cubeHex('vert') + cubeHex('ambre');
       if (envT.textContent !== V.t) envT.textContent = V.t;
@@ -27708,17 +27697,6 @@ const PISTES = (() => {
       }, 120), o);
       switch (V.v) {
         case 'none': break;   // [GLOBAL] pages sans courbe (groove, son signature, démasquage)
-        case 'filt': {
-          // réponse du filtre seule (page qui règle le filtre sans les quatre réglages d'enveloppe)
-          const md = (TB.modules && TB.modules[kv.type]) || {}, al = md.alias || {};
-          const cutK = V.cutK || al.cut || 'cut', resK = V.resK || al.res || 'res';
-          let fc = p[cutK], res = p[resK] == null ? 0 : p[resK];
-          if (cutK === 'acut') fc = 30 * Math.pow(2, (fc == null ? 0.3 : fc) * 8.2);
-          else if (cutK !== 'cut') fc = 20 * Math.pow(1000, fc == null ? 1 : fc);
-          filterResp(fc || 18000, res, p.ftype | 0, { fill: cubeC('vert', .18) });
-          txt(fc >= 1000 ? (fc / 1000).toFixed(1) + ' kHz' : Math.round(fc || 0) + ' Hz', 22, 30);
-          break;
-        }
         case 'adsr': {
           if (V.filt) filterResp(p.cut || 18000, p.res || 0, p.ftype | 0, { w: 2, a: 0.45, thin: true, dash: [6, 6] });
           const pts = adsrPts(p.atk == null ? 0.005 : p.atk, p.dec == null ? 0.3 : p.dec, p.sus == null ? 1 : p.sus, p.rel == null ? 0.3 : p.rel);
@@ -27772,8 +27750,8 @@ const PISTES = (() => {
           break;
         }
         case 'dfilt': {
-          const fc = 20 * Math.pow(1000, p.cutoff == null ? 1 : p.cutoff);
-          filterResp(fc, 0.15, [0, 2, 1][kv.filt | 0] | 0, { fill: cubeC('vert', .18) });
+          const fc = V.fc != null ? V.fc : 20 * Math.pow(1000, p.cutoff == null ? 1 : p.cutoff), res = V.res != null ? V.res : 0.15, ft = V.ft != null ? V.ft : [0, 2, 1][kv.filt | 0] | 0;
+          filterResp(fc, res, ft, { fill: cubeC('vert', .18) });
           txt(fc >= 1000 ? (fc / 1000).toFixed(1) + ' kHz' : Math.round(fc) + ' Hz', 22, 30);
           break;
         }

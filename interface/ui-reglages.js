@@ -192,10 +192,11 @@ const REG = (() => {
       if (typeof COLORS !== 'undefined') out.push(...COLORS.panel({ line }));
       return out;
     },
-    // [SYNCHRO] l'autorité de tempo/transport : OFF · LINK · MIDI (TAMBOUR suit l'horloge MIDI reçue).
-    // L'horloge MIDI (émission et réception) est une route indépendante : elle ne change jamais le mode de synchro.
+    // [SYNCHRO] l'autorité de tempo/transport : OFF · LINK · MIDI. En LINK et en MIDI, le rôle MAÎTRE/ESCLAVE
+    // décide ; en MIDI le MAÎTRE émet l'horloge, l'ESCLAVE la reçoit et la suit.
+    // Hors SYNCHRO MIDI (OFF/LINK), l'horloge MIDI envoi/réception reste une route indépendante.
     sync() {
-      const st = h('span', { class: 'rtxt' }), ap = h('span', { class: 'rtxt' }), clk = h('span', { class: 'rtxt' }), audioLk = h('span', { class: 'rtxt' }, '—');
+      const st = h('span', { class: 'rtxt' }), ap = h('span', { class: 'rtxt' }), clk = h('span', { class: 'rtxt' }), envoi = h('span', { class: 'rtxt' }, '—'), audioLk = h('span', { class: 'rtxt' }, '—');
       let modeBusy = false, roleBusy = false;
       const setSel = (el, k) => { [...el.children].forEach((c, i) => c.classList.toggle('on', i === k)); };
       const roleDe = () => (ST.syncRole === 'slave' ? 'slave' : 'master');
@@ -233,7 +234,7 @@ const REG = (() => {
         const mode = ST.syncMode, role = roleDe();
         const etat = mode === 'off' ? 'OFF'
           : mode === 'link' ? 'LINK ' + (role === 'slave' ? 'ESCLAVE' : 'MAÎTRE')
-          : 'MIDI · ESCLAVE DE L’HORLOGE';
+          : 'MIDI ' + (role === 'slave' ? 'ESCLAVE' : 'MAÎTRE');
         if (mode === 'link') {
           if (!LINK.available) st.textContent = etat + ' · INDISPONIBLE ICI (APP iPAD SEULEMENT)';
           else if (!s) st.textContent = etat + ' · DÉMARRAGE…';
@@ -245,8 +246,9 @@ const REG = (() => {
           }
           if (s && s.enabled && s.error) st.textContent += ' · ' + String(s.error).toUpperCase();
         } else if (mode === 'midi') {
-          const src = typeof MIDI !== 'undefined' ? MIDI.syncSource : '';
-          st.textContent = etat + (!ST.clockIn ? ' · RÉCEPTION HORLOGE NON' : src ? ' · SOURCE VERROUILLÉE' : ' · EN ATTENTE D’UNE IMPULSION');
+          const src = typeof MIDI !== 'undefined' ? (MIDI.syncSourceName || MIDI.syncSource) : '';
+          if (role === 'slave') st.textContent = etat + (!ST.clockIn ? ' · RÉCEPTION HORLOGE NON' : src ? ' · SOURCE VERROUILLÉE' + (src ? ' · ' + src : '') : ' · EN ATTENTE D’UNE IMPULSION');
+          else st.textContent = etat + (!ST.clockOut ? ' · HORLOGE NON ÉMISE' : ' · HORLOGE ÉMISE');
         } else st.textContent = etat + ' · AUCUNE SYNCHRO';
         ap.textContent = !LINK.available ? 'APP iPAD SEULEMENT' : !s ? '—' : n === 0 ? 'AUCUN APPAREIL' : n === 1 ? '1 APPAREIL' : n + ' APPAREILS';
         if (s && s.enabled && n) ap.textContent += ' · ' + (s.tempo ? s.tempo.toFixed(2) : '—') + ' BPM · TEMPS ' + (s.phase != null ? (s.phase + 1).toFixed(1) : '—') + ' / ' + LINK.quantum + (s.startStop ? ' · LECTURE PARTAGÉE' : '');
@@ -259,11 +261,15 @@ const REG = (() => {
         const now = performance.now(), sf = (MIDI.clockFollow | 0), rc = (MIDI.clock | 0);
         if (sf !== lastSuivie) { lastSuivie = sf; tSuivie = now; }
         if (rc !== lastRecue) { lastRecue = rc; tRecue = now; }
+        const masterMidi = ST.syncMode === 'midi' && ST.syncRole !== 'slave';
         let t;
-        if (!ST.clockIn) t = ST.syncMode === 'midi' ? 'RÉCEPTION NON · SYNCHRO MIDI EN ATTENTE' : 'RÉCEPTION HORLOGE NON';
-        else if (ST.syncMode === 'midi') t = now - tSuivie < 1200 ? 'HORLOGE SUIVIE' + (MIDI.syncSource ? ' · SOURCE ' + MIDI.syncSource : '') : 'EN ATTENTE D’HORLOGE';
+        if (masterMidi) t = now - tRecue < 1200 ? 'IMPULSIONS REÇUES · IGNORÉES (RÔLE MAÎTRE)' : 'IGNORÉE (RÔLE MAÎTRE)';
+        else if (!ST.clockIn) t = ST.syncMode === 'midi' ? 'RÉCEPTION NON · SYNCHRO MIDI EN ATTENTE' : 'RÉCEPTION HORLOGE NON';
+        else if (ST.syncMode === 'midi') t = now - tSuivie < 1200 ? 'HORLOGE SUIVIE' + (MIDI.syncSourceName ? ' · SOURCE ' + MIDI.syncSourceName : MIDI.syncSource ? ' · SOURCE ' + MIDI.syncSource : '') : 'EN ATTENTE D’HORLOGE';
         else t = now - tRecue < 1200 ? 'HORLOGE REÇUE · IGNORÉE (SYNCHRO ' + (ST.syncMode === 'link' ? 'LINK' : 'OFF') + ')' : 'RÉCEPTION : EN ATTENTE';
         if (clk.textContent !== t) clk.textContent = t;
+        const e = ST.clockOut ? 'OUI · HORLOGE ÉMISE' : (masterMidi ? 'NON · HORLOGE NON ÉMISE' : 'NON');
+        if (envoi.textContent !== e) envoi.textContent = e;
       });
       live.push(() => {
         const c = TB.ctx, i = UI.tamponInfo;
@@ -275,20 +281,33 @@ const REG = (() => {
       });
       const rows = [
         line('SYNCHRO', modeSeg, st),
-        h('p', { class: 'rpara' }, 'LA SYNCHRO DÉCIDE QUI PILOTE LE TEMPO ET LE TRANSPORT. OFF : autonome. LINK : entre applications TAMBOUR (rôle MAÎTRE ou ESCLAVE ci-dessous). MIDI : TAMBOUR suit l’horloge MIDI reçue ; il en est l’esclave dès qu’une source est verrouillée.'),
-        line('MIDI CLOCK ENVOI', clkOutSeg, h('span', { class: 'rnote' }, 'TAMBOUR émet l’horloge (24 impulsions par noire, départ, reprise, arrêt) vers les sorties MIDI, jamais vers le SMC-Mixer')),
-        line('MIDI CLOCK RÉCEPTION', clkInSeg, clk),
+        h('p', { class: 'rpara' }, 'LA SYNCHRO DÉCIDE QUI PILOTE LE TEMPO ET LE TRANSPORT. OFF : autonome. LINK : entre applications TAMBOUR. MIDI : horloge MIDI — le rôle MAÎTRE envoie le départ, 24 impulsions par noire et l’arrêt ; le rôle ESCLAVE reçoit l’horloge d’une source verrouillée et suit son tempo et son transport. Un esclave verrouillé ne peut ni lancer/arrêter la lecture, ni imposer un tempo.'),
       ];
+      if (ST.syncMode === 'link' || ST.syncMode === 'midi') {
+        rows.push(line('RÔLE', roleSeg, h('span', { class: 'rnote' }, ST.syncMode === 'midi'
+          ? 'MAÎTRE : TAMBOUR émet l’horloge MIDI et ne suit aucune horloge entrante. ESCLAVE : TAMBOUR suit l’horloge MIDI reçue et n’émet pas.'
+          : 'MAÎTRE : envoie le tempo, le départ et l’arrêt ; les esclaves lui obéissent. ESCLAVE : reçoit tempo, départ et arrêt du maître et ne décide pas.')));
+      }
+      if (ST.syncMode === 'midi') {
+        rows.push(
+          line('MIDI CLOCK ENVOI', envoi, h('span', { class: 'rnote' }, 'COMMANDÉ PAR LE RÔLE : émission en MAÎTRE (24 impulsions par noire, départ, reprise, arrêt, jamais vers le SMC-Mixer), arrêtée en ESCLAVE')),
+          line('MIDI CLOCK RÉCEPTION', clk, h('span', { class: 'rnote' }, 'COMMANDÉE PAR LE RÔLE : suivie en ESCLAVE (une seule source verrouillée), ignorée en MAÎTRE'))
+        );
+      } else {
+        rows.push(
+          line('MIDI CLOCK ENVOI', clkOutSeg, h('span', { class: 'rnote' }, 'TAMBOUR émet l’horloge (24 impulsions par noire, départ, reprise, arrêt) vers les sorties MIDI, jamais vers le SMC-Mixer')),
+          line('MIDI CLOCK RÉCEPTION', clkInSeg, clk)
+        );
+      }
       if (ST.syncMode === 'link') {
         rows.push(
-          line('RÔLE', roleSeg, h('span', { class: 'rnote' }, 'MAÎTRE : envoie le tempo, le départ et l’arrêt ; les esclaves lui obéissent. ESCLAVE : reçoit tempo, départ et arrêt du maître et ne décide pas.')),
           line('APPAREILS CONNECTÉS', ap),
           line('DÉCALAGE', dec, decV, h('span', { class: 'rnote' }, 'pour cet iPad seulement, si sa sortie audio est plus lente que la référence')),
           line('AUDIO', audioLk, h('span', { class: 'rnote' }, 'LE GRAPHE (48 000 Hz) ET LE QUANTUM (128 FRAMES · 2,67 ms) SONT IDENTIQUES SUR TOUS LES iPAD ; LE TAMPON RÉEL EST CELUI ACCORDÉ PAR iOS ET PEUT DIFFÉRER SELON LE MODÈLE.'))
         );
       }
       rows.push(
-        h('p', { class: 'rpara' }, 'L’HORLOGE MIDI EST UNE ROUTE INDÉPENDANTE DE LA SYNCHRO : elle s’émet ou se reçoit dans n’importe quel mode. Reçue hors SYNCHRO MIDI, elle est ignorée (comptée, sans piloter tempo ni transport). L’HORLOGE MIDI n’a pas de canal : tous les appareils du port la voient. Les notes, contrôleurs et programmes MIDI, eux, circulent sur 16 canaux (omni ou canal choisi) et sont toujours reçus.'),
+        h('p', { class: 'rpara' }, 'HORS SYNCHRO MIDI (OFF OU LINK), L’HORLOGE MIDI ENVOI ET RÉCEPTION RESTENT DES ROUTES INDÉPENDANTES : reçue, elle est comptée mais ne pilote ni tempo ni transport. L’HORLOGE MIDI n’a pas de canal : tous les appareils du port la voient. Les notes, contrôleurs et programmes MIDI, eux, circulent sur 16 canaux (omni ou canal choisi) et sont toujours reçus.'),
         h('p', { class: 'rpara' }, 'LINK TAMBOUR fonctionne uniquement entre applications TAMBOUR. Le mode Ableton Link vers Ableton Live ou djay demande une autorisation multicast d’Apple qui n’est pas accordée à cette signature.')
       );
       return rows;

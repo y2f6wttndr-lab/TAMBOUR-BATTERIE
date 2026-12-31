@@ -8,8 +8,8 @@ const MIDI = (() => {
   const M = {
     acc: null, ok: false, status: navigator.requestMIDIAccess ? 'MIDI inactif · touchez ACTIVER' : 'Web MIDI indisponible sur ce navigateur (Safari, iPad, iPhone). Tout reste jouable au doigt.',
     ins: [], outs: [], maps: [], learn: null, tail: null, mon: [], monRev: 0, clock: 0, clockFollow: 0, act: {}, smcSeen: false, navLearn: null, monOn: false, off: false,
-    // [SYNCHRO] verrou d'horloge : en SYNCHRO MIDI, une seule source commande le tempo et le transport.
-    syncSource: '', syncLastPulse: 0
+    // [SYNCHRO] verrou d'horloge : en SYNCHRO MIDI + rôle ESCLAVE, une seule source commande le tempo et le transport.
+    syncSource: '', syncSourceName: '', syncLastPulse: 0
   };
   // [ACTIVITÉ MIDI] compteurs et date du dernier message par appareil, relevés avant routage (M.act reste réservé au jeu).
   const TRAFIC = new Map();
@@ -19,14 +19,19 @@ const MIDI = (() => {
   let clockTimer = 0;
   let followCache = null;
   const VERROU_SILENCE_MS = 1000;
-  // [SYNCHRO / MIDI CLOCK] indépendants : syncMode = autorité ('off', 'link', 'midi' = suit l'horloge reçue) ;
-  // clockIn / clockOut = route d'horloge MIDI (recevoir et/ou émettre), quel que soit le mode de synchro. Repli sans ST.syncMode.
+  // [SYNCHRO / MIDI CLOCK] syncMode = autorité ('off', 'link', 'midi') ; en SYNCHRO MIDI, syncRole décide :
+  //   MAÎTRE  = TAMBOUR émet l'horloge (clockOut) et ignore l'horloge reçue ;
+  //   ESCLAVE = TAMBOUR suit l'horloge reçue (clockIn) et n'émet pas.
+  // En OFF et LINK, clockIn / clockOut restent deux routes indépendantes (la réception y est comptée puis ignorée).
+  // Repli sans ST.syncMode pour les bancs d'essai isolés.
   const syncCourant = () => typeof ST === 'undefined' ? 'off' : typeof ST.syncMode === 'string' ? ST.syncMode : (ST.clockIn | 0) > 0 ? 'midi' : 'off';
+  const roleCourant = () => typeof ST === 'undefined' ? 'master' : ST.syncRole === 'slave' ? 'slave' : 'master';
   const horlogeRecueActive = () => typeof ST !== 'undefined' && (ST.clockIn | 0) > 0;
-  const horlogeEnvoyeeActive = () => typeof ST !== 'undefined' && !!ST.clockOut;
-  const suitHorloge = () => syncCourant() === 'midi' && horlogeRecueActive();
+  const horlogeEnvoyeeActive = () => typeof ST !== 'undefined' && !!ST.clockOut && !(syncCourant() === 'midi' && roleCourant() === 'slave');
+  const suitHorloge = () => syncCourant() === 'midi' && roleCourant() === 'slave' && horlogeRecueActive();
   const sourceCle = (x) => (x && x.port && x.port.id) || (x && x.key) || (x && x.phys) || '';
-  function libererSource() { M.syncSource = ''; M.syncLastPulse = 0; }
+  const nomSource = (x) => (x && (x.label || x.name || (x.port && x.port.name))) || sourceCle(x);
+  function libererSource() { M.syncSource = ''; M.syncSourceName = ''; M.syncLastPulse = 0; }
   function verrouExpire(now) { if (M.syncSource && now - M.syncLastPulse > VERROU_SILENCE_MS) libererSource(); }
   // Une horloge entrante est-elle l'autorité verrouillée de TAMBOUR ? (SYNCHRO MIDI + impulsion récente)
   function verrouActif() { if (!suitHorloge()) return false; verrouExpire(performance.now()); return !!M.syncSource; }
@@ -158,13 +163,13 @@ const MIDI = (() => {
       if (s === 0xF8) {
         M.clock++; if (!receive) return;
         verrouExpire(now);
-        if (!M.syncSource) { if (!src) return; M.syncSource = src; if (!TB.playing) TB.ext.start(); }   // 1re impulsion d'un maître : verrou + joint un maître qui joue déjà
+        if (!M.syncSource) { if (!src) return; M.syncSource = src; M.syncSourceName = nomSource(x); if (!TB.playing) TB.ext.start(); }   // 1re impulsion d'un maître : verrou + joint un maître qui joue déjà
         if (M.syncSource !== src) return;
         M.syncLastPulse = now; M.clockFollow++; TB.ext.pulse(ts); return;
       }
       if (!receive) return; verrouExpire(now);
       // FA/FB/FC ouvrent eux-mêmes le verrou : après une pause le FA du maître n'est plus ignoré.
-      if (!M.syncSource) M.syncSource = src; if (!M.syncSource || M.syncSource !== src) return; M.syncLastPulse = now;
+      if (!M.syncSource) { M.syncSource = src; M.syncSourceName = nomSource(x); } if (!M.syncSource || M.syncSource !== src) return; M.syncLastPulse = now;
       if (s === 0xFA) TB.ext.start(); else if (s === 0xFB) TB.ext.cont(); else if (s === 0xFC) TB.ext.stop(); return;
     }
     // position de morceau (F2, en double croches) et choix de séquence (F3, 1–64) : source verrouillée uniquement
@@ -777,7 +782,7 @@ const MIDI = (() => {
     get learning() { return M.learn; }, get mon() { return M.mon; }, get monRev() { return M.monRev; }, get clock() { return M.clock; }, get clockFollow() { return M.clockFollow; }, get smcSeen() { return M.smcSeen; },
     enable, setEnabled, bind, route, retarget, panic, envoyer, inject, virtual, removeVirtual, learnStart, learnCancel, forget, mapsFor, sigText, uncatch, ghost, keyOf, syncLeds, ledsOff, active,
     clockOutRefresh, clockOutStop, rafraichirSuivi, couperSuivi, verrouActif,
-    get syncSource() { return M.syncSource; }, get syncLockAge() { return M.syncSource ? performance.now() - M.syncLastPulse : null; },
+    get syncSource() { return M.syncSource; }, get syncSourceName() { return M.syncSourceName; }, get syncLockAge() { return M.syncSource ? performance.now() - M.syncLastPulse : null; },
     onNote(fn) { if (typeof fn !== 'function') return () => {}; abonnesNote.add(fn); return () => abonnesNote.delete(fn); },
     cfg, isSmcDev, roleOf, pageOf, testMeter, unknownFaders, navLearnStart, navLearnSkip, get navLearn() { return M.navLearn; }, NAVNAMES, NAVLBL, NAVDEF, get devices() { return devList(); },
     toggleSmcClav, clearSmcClav, get smcClav() { return smcClav; },

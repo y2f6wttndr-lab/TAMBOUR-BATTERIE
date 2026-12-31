@@ -6,13 +6,15 @@
  * TAMBOUR utilise donc son propre transport de session : Bonjour + UDP unicast
  * (TambourLinkLocal.swift), qui ne demande que l'autorisation « Réseau local ».
  *
- * La page montre la SYNCHRO : OFF · LINK · MIDI (TAMBOUR suit l'horloge MIDI reçue). En LINK, le rôle
- * MAÎTRE/ESCLAVE et les appareils connectés. LINK partage le tempo, une grille à 16 temps et le départ/arrêt.
+ * La page montre la SYNCHRO : OFF · LINK · MIDI, et le rôle MAÎTRE/ESCLAVE en LINK comme en MIDI.
+ * En LINK, le rôle MAÎTRE/ESCLAVE et les appareils connectés ; LINK partage le tempo, une grille à 16 temps
+ * et le départ/arrêt. En MIDI, le MAÎTRE émet l'horloge MIDI (départ, 24 impulsions par noire, arrêt) et ne
+ * suit aucune horloge entrante ; l'ESCLAVE suit l'horloge MIDI reçue et n'émet pas.
  * [RÔLE MAÎTRE / ESCLAVE] En LINK, le rôle explicite décide de tout : le MAÎTRE donne le tempo et
  * commande TOUJOURS le départ et l'arrêt ; l'ESCLAVE reçoit ces trois informations et ne décide pas.
  * SYNC START/STOP n'est plus qu'un verrou de l'ancien mode automatique (bancs d'essai sans ST.syncRole).
- * [HORLOGE MIDI] L'émission et la réception d'horloge MIDI sont une route indépendante de la SYNCHRO
- * (elle ne change jamais qui pilote TAMBOUR) ; seule la SYNCHRO MIDI suit l'horloge reçue.
+ * [HORLOGE MIDI] En OFF et LINK, l'émission et la réception d'horloge MIDI restent des routes
+ * indépendantes de la SYNCHRO (la réception y est comptée, sans piloter TAMBOUR).
  *
  * [VERROU RAPIDE] La grille suit le iPad en lecture qui a lancé la session (référence
  * annoncée dans chaque message, la plus petite en cas de démarrages simultanés). Quand CE
@@ -574,15 +576,21 @@ const SYNCHRO = (() => {
     // Une autre demande est arrivée pendant l'arrêt : elle établira le mode final.
     if (g !== generation) return true;
     ST.syncMode = mode;
-    // SYNCHRO MIDI : TAMBOUR suit l'horloge reçue ; on active la réception d'horloge pour que le mode
-    // fonctionne (l'émission reste indépendante et n'est pas modifiée).
-    if (mode === 'midi') ST.clockIn = 1;
+    // SYNCHRO MIDI : le rôle pilote la route d'horloge. MAÎTRE = émission, aucun suivi de l'entrée ;
+    // ESCLAVE = réception et suivi, aucune émission (pas de renvoi de l'horloge vers son maître).
+    if (mode === 'midi') {
+      const esclave = ST.syncRole === 'slave';
+      ST.clockIn = esclave ? 1 : 0;
+      ST.clockOut = esclave ? 0 : 1;
+    }
     try { CTRL.saveUI(); } catch (e) { /* stockage indisponible */ }
     try {
       if (typeof MIDI !== 'undefined' && MIDI.rafraichirSuivi) MIDI.rafraichirSuivi();
       if (mode === 'link') {
         const ok = await LINK.setEnabled(true);
         if (!ok) { LETAT.error = LINK.err || 'LINK INDISPONIBLE'; }
+      } else if (mode === 'midi') {
+        if (typeof MIDI !== 'undefined' && MIDI.clockOutRefresh) MIDI.clockOutRefresh(ST.syncRole === 'slave');
       }
       CTRL.emit('sync');
       return !LETAT.error;
@@ -606,12 +614,22 @@ const SYNCHRO = (() => {
     });
     return chaine;
   }
-  // [SYNCHRO · RÔLE] changer le rôle pour LINK sans couper la session ; sans effet hors LINK.
+  // [SYNCHRO · RÔLE] changer le rôle pour LINK (sans couper la session) ou pour MIDI
+  // (le rôle bascule alors la route d'horloge : MAÎTRE émet, ESCLAVE reçoit et suit).
   function setRole(role) {
     if (role !== 'master' && role !== 'slave') return Promise.resolve(false);
     ST.syncRole = role;
+    if (ST.syncMode === 'midi') {
+      const esclave = role === 'slave';
+      ST.clockIn = esclave ? 1 : 0;
+      ST.clockOut = esclave ? 0 : 1;
+    }
     try { CTRL.saveUI(); } catch (e) { /* stockage indisponible */ }
     if (ST.syncMode === 'link') { try { LINK.tick(); } catch (e) { /* rien */ } }
+    else if (ST.syncMode === 'midi') {
+      try { if (typeof MIDI !== 'undefined' && MIDI.rafraichirSuivi) MIDI.rafraichirSuivi(); } catch (e) { /* rien */ }
+      try { if (typeof MIDI !== 'undefined' && MIDI.clockOutRefresh) MIDI.clockOutRefresh(role === 'slave'); } catch (e) { /* rien */ }
+    }
     try { CTRL.emit('sync'); } catch (e) { /* rien */ }
     return Promise.resolve(true);
   }

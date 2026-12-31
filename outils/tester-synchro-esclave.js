@@ -5,10 +5,11 @@
  *
  * Modèle vérifié ici :
  *   - SYNCHRO = OFF · LINK · MIDI ; seul ce réglage décide qui pilote tempo et transport.
- *   - MIDI CLOCK ENVOI / RÉCEPTION sont des routes indépendantes de la SYNCHRO.
- *   - En LINK, rôle MAÎTRE / ESCLAVE (effectif quand un maître est présent).
- *   - En SYNCHRO MIDI, TAMBOUR suit l'horloge reçue : ses gestes locaux de lecture / arrêt / tempo
- *     sont ignorés SEULEMENT quand une horloge est réellement verrouillée ; sinon il garde la main.
+ *   - En LINK et en MIDI, rôle MAÎTRE / ESCLAVE.
+ *   - En SYNCHRO MIDI : le MAÎTRE émet l'horloge et ignore l'entrée, l'ESCLAVE suit l'horloge reçue.
+ *     En ESCLAVE, les gestes locaux de lecture / arrêt / tempo sont ignorés SEULEMENT quand une horloge
+ *     est réellement verrouillée ; sinon il garde la main.
+ *   - En OFF et LINK, MIDI CLOCK ENVOI / RÉCEPTION restent des routes indépendantes de la SYNCHRO.
  *   - L'ordre reçu du maître (CTRL.transportDistant) s'applique toujours.
  *   - Migration des anciennes sauvegardes ('midi-receive', 'midi-send', sans syncMode).
  *
@@ -26,6 +27,10 @@ assert.ok(reglages.includes("seg(['OFF', 'LINK', 'MIDI']"), 'la SYNCHRO doit pro
 assert.ok(reglages.includes("line('MIDI CLOCK ENVOI'"), 'le réglage MIDI CLOCK ENVOI doit être indépendant de SYNCHRO');
 assert.ok(reglages.includes("line('MIDI CLOCK RÉCEPTION'"), 'le réglage MIDI CLOCK RÉCEPTION doit être indépendant de SYNCHRO');
 assert.ok(!/MIDI SEND|MIDI RECEIVE/.test(reglages), 'les anciens modes exclusifs MIDI SEND / MIDI RECEIVE ne doivent plus être proposés');
+assert.ok(reglages.includes("ST.syncMode === 'link' || ST.syncMode === 'midi'"), 'le rôle MAÎTRE/ESCLAVE doit être proposé aussi en SYNCHRO MIDI');
+const lien = fs.readFileSync(path.join(ROOT, 'interface/ui-link.js'), 'utf8');
+assert.ok(/function setRole\(role\)[\s\S]*?ST\.clockIn = esclave \? 1 : 0;[\s\S]*?ST\.clockOut = esclave \? 0 : 1;/.test(lien),
+  'changer de rôle en SYNCHRO MIDI doit basculer la route d’horloge (MAÎTRE émet, ESCLAVE reçoit)');
 
 const log = { toasts: [], plays: 0, stops: 0, bpms: [] };
 const TB = {
@@ -63,11 +68,11 @@ const charger = (o) => {
   assert.strictEqual(CTRL.loadUI(), true, 'sauvegarde lisible');
 };
 charger({ syncMode: 'midi-receive', syncRole: 'slave' });
-assert.strictEqual(ST.syncMode, 'midi'); assert.strictEqual(ST.clockIn, 1); assert.strictEqual(ST.clockOut, 0, 'MIDI RECEIVE → SYNCHRO MIDI + réception');
+assert.strictEqual(ST.syncMode, 'midi'); assert.strictEqual(ST.syncRole, 'slave'); assert.strictEqual(ST.clockIn, 1); assert.strictEqual(ST.clockOut, 0, 'MIDI RECEIVE → SYNCHRO MIDI + ESCLAVE (réception)');
 charger({ syncMode: 'midi-send', syncRole: 'master' });
-assert.strictEqual(ST.syncMode, 'off'); assert.strictEqual(ST.clockOut, 1); assert.strictEqual(ST.clockIn, 0, 'MIDI SEND → SYNCHRO OFF + émission');
+assert.strictEqual(ST.syncMode, 'midi'); assert.strictEqual(ST.syncRole, 'master'); assert.strictEqual(ST.clockOut, 1); assert.strictEqual(ST.clockIn, 0, 'MIDI SEND → SYNCHRO MIDI + MAÎTRE (émission)');
 charger({ clockIn: 2, clockOut: true, linkRole: 'maitre' });
-assert.strictEqual(ST.syncMode, 'midi'); assert.strictEqual(ST.clockIn, 1); assert.strictEqual(ST.clockOut, 1, 'ancien clockIn → suit l’horloge ; émission conservée');
+assert.strictEqual(ST.syncMode, 'midi'); assert.strictEqual(ST.syncRole, 'slave'); assert.strictEqual(ST.clockIn, 1); assert.strictEqual(ST.clockOut, 0, 'ancien clockIn → SYNCHRO MIDI + ESCLAVE');
 stockage['tambour5.link'] = JSON.stringify({ on: true });
 charger({ linkRole: 'esclave' });
 assert.strictEqual(ST.syncMode, 'link'); assert.strictEqual(ST.syncRole, 'slave', 'ancien LINK actif → SYNCHRO LINK');
@@ -76,6 +81,12 @@ charger({ linkRole: 'maitre' });
 assert.strictEqual(ST.syncMode, 'off', 'ancien LINK éteint → SYNCHRO OFF');
 charger({ syncMode: 'link', syncRole: 'master', clockOut: true, clockIn: 1 });
 assert.strictEqual(ST.syncMode, 'link'); assert.strictEqual(ST.clockOut, 1); assert.strictEqual(ST.clockIn, 1, 'LINK + horloge MIDI indépendante conservés');
+charger({ syncMode: 'midi', syncRole: 'master', clockOut: true, clockIn: 1 });
+assert.strictEqual(ST.syncMode, 'midi'); assert.strictEqual(ST.syncRole, 'slave'); assert.strictEqual(ST.clockIn, 1); assert.strictEqual(ST.clockOut, 0, 'ancien SYNCHRO MIDI (sans syncModel) → ESCLAVE, comme avant');
+charger({ syncModel: 3, syncMode: 'midi', syncRole: 'master', clockIn: 0, clockOut: 1 });
+assert.strictEqual(ST.syncRole, 'master'); assert.strictEqual(ST.clockOut, 1); assert.strictEqual(ST.clockIn, 0, 'nouveau modèle : MAÎTRE MIDI conservé, émission seule');
+charger({ syncModel: 3, syncMode: 'midi', syncRole: 'slave', clockIn: 1, clockOut: 1 });
+assert.strictEqual(ST.syncRole, 'slave'); assert.strictEqual(ST.clockIn, 1); assert.strictEqual(ST.clockOut, 0, 'nouveau modèle : ESCLAVE MIDI, réception seule');
 
 // 1. LINK · MAÎTRE : ses gestes locaux commandent, comme avant.
 reset(); ST.syncMode = 'link'; ST.syncRole = 'master'; ST.clockIn = 1; ST.clockOut = 1; verrouMidi(true); ctx.LINK = { on: true, state: { masterId: 'moi', master: true } };
@@ -105,7 +116,7 @@ CTRL.fire('playstop'); CTRL.set01('bpm', 0.5);
 espererInchange();
 
 // 4. SYNCHRO MIDI avec horloge verrouillée : TAMBOUR est l'esclave de l'horloge, ses gestes locaux ne décident rien.
-reset(); ST.syncMode = 'midi'; ST.syncRole = 'master'; ST.clockIn = 1; ST.clockOut = 1; verrouMidi(true);
+reset(); ST.syncMode = 'midi'; ST.syncRole = 'slave'; ST.clockIn = 1; ST.clockOut = 0; verrouMidi(true);
 ctx.LINK = { on: true, state: { masterId: 'maitre', master: false } };
 CTRL.fire('playstop'); CTRL.fire('play'); CTRL.fire('stop'); CTRL.set01('bpm', 0.5);
 espererInchange();
@@ -113,7 +124,7 @@ assert.ok(log.toasts.some((t) => /MIDI ESCLAVE/.test(t)), 'en SYNCHRO MIDI, l’
 CTRL.transportDistant(true); assert.strictEqual(log.plays, 1, 'l’ordre reçu du maître s’applique aussi en SYNCHRO MIDI');
 
 // 5. SYNCHRO MIDI sans horloge verrouillée : rien ne pilote, TAMBOUR garde la main (même si un état LINK traîne).
-reset(); ST.syncMode = 'midi'; ST.clockIn = 1; ST.clockOut = 1; verrouMidi(false);
+reset(); ST.syncMode = 'midi'; ST.syncRole = 'slave'; ST.clockIn = 1; ST.clockOut = 0; verrouMidi(false);
 ctx.LINK = { on: true, state: { masterId: 'maitre', master: false } };
 CTRL.fire('playstop'); CTRL.set01('bpm', 0.25);
 assert.strictEqual(log.plays, 1, 'SYNCHRO MIDI sans verrou : lecture locale possible');
@@ -135,4 +146,12 @@ reset(); ST.syncMode = 'midi'; ST.clockIn = 1; ST.clockOut = 1; verrouMidi(false
 ctx.LINK = { on: true, state: { masterId: 'maitre', master: false } };
 CTRL.fire('playstop'); assert.strictEqual(log.plays, 1, 'en SYNCHRO MIDI sans verrou, l’état LINK résiduel n’impose pas le rôle esclave');
 
-console.log('✓ synchro : SYNCHRO (OFF/LINK/MIDI) seule décide de l’autorité ; rôle effectif, verrou MIDI conditionnel, migration et horloge indépendante');
+// 8. SYNCHRO MIDI · MAÎTRE : même avec une horloge entrante verrouillée, il garde la main (il n'est pas esclave).
+reset(); ST.syncMode = 'midi'; ST.syncRole = 'master'; ST.clockIn = 0; ST.clockOut = 1; verrouMidi(true);
+ctx.LINK = { on: true, state: { masterId: 'maitre', master: false } };
+CTRL.fire('playstop'); CTRL.set01('bpm', 0.5);
+assert.strictEqual(log.plays, 1, 'MAÎTRE MIDI : la lecture locale reste possible');
+assert.deepStrictEqual(log.bpms, [140], 'MAÎTRE MIDI : le tempo local reste possible');
+assert.ok(!log.toasts.some((t) => /MIDI ESCLAVE/.test(t)), 'MAÎTRE MIDI : aucun refus « MIDI ESCLAVE »');
+
+console.log('✓ synchro : SYNCHRO (OFF/LINK/MIDI), rôles MAÎTRE/ESCLAVE en LINK et MIDI, verrou MIDI conditionnel, migration et horloge MIDI');

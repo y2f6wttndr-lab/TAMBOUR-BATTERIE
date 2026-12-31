@@ -18,6 +18,9 @@ const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..');
 const source = fs.readFileSync(path.join(ROOT, 'interface/controle.js'), 'utf8');
+const reglages = fs.readFileSync(path.join(ROOT, 'interface/ui-reglages.js'), 'utf8');
+assert.ok(reglages.includes("['OFF', 'LINK', 'MIDI SEND', 'MIDI RECEIVE']"),
+  'les modes MIDI SEND et MIDI RECEIVE doivent être proposés dans SYNCHRO');
 const log = { toasts: [], plays: 0, stops: 0, bpms: [] };
 const TB = {
   S: { bpm: 120, pat: {} },

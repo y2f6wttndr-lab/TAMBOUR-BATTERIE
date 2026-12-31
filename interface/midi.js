@@ -591,12 +591,12 @@ const MIDI = (() => {
   // Boutons : note-on vers TOUTES les sorties de l'appareil (127 = allumé, 0 = éteint ; le SMC ignore les note-off).
   // Appelé à chaque image : seul ce qui a changé est envoyé ; les boutons sont tous renvoyés toutes les 3 s (SMC rebranché…).
   const send = (d, msg) => { let ok = false; for (const o of d.outs) { try { o.port.send(msg); ok = true; } catch (e) { /* sortie fermée */ } } if (ok) noterTrafic(d.key, 'tx'); };
-  // ---------- horloge de sortie MIDI : départ, impulsions (24 par noire) et arrêt vers les appareils MIDI (sauf SMC). Elle suit le transport et le tempo actifs, quel que soit le mode de synchro (LINK, MIDI ou OFF) ----------
+  // ---------- horloge de sortie (mode MIDI SEND) : départ, impulsions (24 par noire) et arrêt aux appareils MIDI (sauf SMC) ----------
   // Les impulsions sont calées sur l'horloge audio (ctx.currentTime) et envoyées AVEC un horodatage Web MIDI (base performance.now) :
   // le port les émet à l'instant juste (Chrome), le pont midi-ios.js les planifie, au lieu de la gigue du setInterval.
   function clockOut() {
     // sorties de tous les appareils sauf le SMC (une sortie compte même si son entrée n'est pas branchée)
-    const outs = M.acc ? M.outs.filter((o) => !isSmcDev(o.phys)) : [];
+    const outs = M.acc && modeCourant() === 'midi-send' ? M.outs.filter((o) => !isSmcDev(o.phys)) : [];
     if (!outs.length) { CK.on = false; return; }
     // repli sans horodatage si une sortie refuse le second argument (ou est déjà fermée)
     const all = (msg, ts) => outs.forEach((o) => {
@@ -625,8 +625,8 @@ const MIDI = (() => {
       CK.n = n; n++;
     }
   }
-  // [TIMERS] aucun minuteur permanent : il n'existe que si une sortie MIDI non-SMC existe.
-  // L'arrivée/le départ d'un port (bind) et l'ouverture du MIDI appellent clockOutRefresh().
+  // [TIMERS] aucun minuteur permanent : il n'existe que si MIDI SEND est actif ET qu'une sortie non-SMC existe.
+  // Le changement d'option, l'arrivée/le départ d'un port (bind) et l'ouverture du MIDI appellent clockOutRefresh().
   function clockOutStop(envoyerFC) {
     const tournait = CK.on; if (clockTimer) { clearTimeout(clockTimer); clockTimer = 0; } CK.on = false;
     if (tournait && envoyerFC !== false && M.acc && !M.off) {
@@ -637,14 +637,14 @@ const MIDI = (() => {
   }
   function clockOutTick() {
     clockTimer = 0;
-    if (!M.acc || M.off) { CK.on = false; return; }
+    if (!M.acc || M.off || modeCourant() !== 'midi-send') { CK.on = false; return; }
     if (!M.outs.some((o) => !isSmcDev(o.phys))) { CK.on = false; return; }
     clockOut();
     if (!clockTimer) clockTimer = setTimeout(clockOutTick, 8);
   }
   function clockOutRefresh() {
     clockOutStop(false);
-    clockOutTick();
+    if (modeCourant() === 'midi-send') clockOutTick();
   }
   // ---------- envoi d'un message (pads MIDI du sampler…) : dev = clé d'une sortie, ou '' = toutes les sorties sauf le SMC ----------
   // ts : heure performance.now() de l'envoi (le séquenceur programme à l'avance) ; rend le nombre de sorties qui ont reçu le message

@@ -24129,12 +24129,12 @@ const MIDI = (() => {
   // Boutons : note-on vers TOUTES les sorties de l'appareil (127 = allumé, 0 = éteint ; le SMC ignore les note-off).
   // Appelé à chaque image : seul ce qui a changé est envoyé ; les boutons sont tous renvoyés toutes les 3 s (SMC rebranché…).
   const send = (d, msg) => { let ok = false; for (const o of d.outs) { try { o.port.send(msg); ok = true; } catch (e) { /* sortie fermée */ } } if (ok) noterTrafic(d.key, 'tx'); };
-  // ---------- horloge de sortie MIDI : départ, impulsions (24 par noire) et arrêt vers les appareils MIDI (sauf SMC). Elle suit le transport et le tempo actifs, quel que soit le mode de synchro (LINK, MIDI ou OFF) ----------
+  // ---------- horloge de sortie (mode MIDI SEND) : départ, impulsions (24 par noire) et arrêt aux appareils MIDI (sauf SMC) ----------
   // Les impulsions sont calées sur l'horloge audio (ctx.currentTime) et envoyées AVEC un horodatage Web MIDI (base performance.now) :
   // le port les émet à l'instant juste (Chrome), le pont midi-ios.js les planifie, au lieu de la gigue du setInterval.
   function clockOut() {
     // sorties de tous les appareils sauf le SMC (une sortie compte même si son entrée n'est pas branchée)
-    const outs = M.acc ? M.outs.filter((o) => !isSmcDev(o.phys)) : [];
+    const outs = M.acc && modeCourant() === 'midi-send' ? M.outs.filter((o) => !isSmcDev(o.phys)) : [];
     if (!outs.length) { CK.on = false; return; }
     // repli sans horodatage si une sortie refuse le second argument (ou est déjà fermée)
     const all = (msg, ts) => outs.forEach((o) => {
@@ -24163,8 +24163,8 @@ const MIDI = (() => {
       CK.n = n; n++;
     }
   }
-  // [TIMERS] aucun minuteur permanent : il n'existe que si une sortie MIDI non-SMC existe.
-  // L'arrivée/le départ d'un port (bind) et l'ouverture du MIDI appellent clockOutRefresh().
+  // [TIMERS] aucun minuteur permanent : il n'existe que si MIDI SEND est actif ET qu'une sortie non-SMC existe.
+  // Le changement d'option, l'arrivée/le départ d'un port (bind) et l'ouverture du MIDI appellent clockOutRefresh().
   function clockOutStop(envoyerFC) {
     const tournait = CK.on; if (clockTimer) { clearTimeout(clockTimer); clockTimer = 0; } CK.on = false;
     if (tournait && envoyerFC !== false && M.acc && !M.off) {
@@ -24175,14 +24175,14 @@ const MIDI = (() => {
   }
   function clockOutTick() {
     clockTimer = 0;
-    if (!M.acc || M.off) { CK.on = false; return; }
+    if (!M.acc || M.off || modeCourant() !== 'midi-send') { CK.on = false; return; }
     if (!M.outs.some((o) => !isSmcDev(o.phys))) { CK.on = false; return; }
     clockOut();
     if (!clockTimer) clockTimer = setTimeout(clockOutTick, 8);
   }
   function clockOutRefresh() {
     clockOutStop(false);
-    clockOutTick();
+    if (modeCourant() === 'midi-send') clockOutTick();
   }
   // ---------- envoi d'un message (pads MIDI du sampler…) : dev = clé d'une sortie, ou '' = toutes les sorties sauf le SMC ----------
   // ts : heure performance.now() de l'envoi (le séquenceur programme à l'avance) ; rend le nombre de sorties qui ont reçu le message
@@ -32922,20 +32922,17 @@ const REG = (() => {
       if (typeof COLORS !== 'undefined') out.push(...COLORS.panel({ line }));
       return out;
     },
-    // [SYNCHRO] deux choix : MIDI ou LINK, et MAÎTRE ou ESCLAVE. Le mode stocké reste
-    // 'off', 'link', 'midi-send' ou 'midi-receive' ; syncRole garde le rôle.
+    // [SYNCHRO] modes exclusifs : OFF · LINK · MIDI SEND (maître de l'horloge) · MIDI RECEIVE (esclave).
+    // Le mode stocké est 'off', 'link', 'midi-send' ou 'midi-receive' ; en LINK, syncRole garde le rôle.
     sync() {
       const st = h('span', { class: 'rtxt' }), ap = h('span', { class: 'rtxt' }), clk = h('span', { class: 'rtxt' });
       let modeBusy = false, roleBusy = false;
       const setSel = (el, k) => { [...el.children].forEach((c, i) => c.classList.toggle('on', i === k)); };
-      const sourceDe = (m) => (m === 'link' ? 'link' : (m === 'midi-send' || m === 'midi-receive') ? 'midi' : 'off');
       const roleDe = () => (ST.syncRole === 'slave' ? 'slave' : 'master');
-      const SOURCES = ['off', 'midi', 'link'];
-      const sourceSeg = seg(['OFF', 'MIDI', 'LINK'], SOURCES.indexOf(sourceDe(ST.syncMode)), async (v) => {
+      const MODES = ['off', 'link', 'midi-send', 'midi-receive'];
+      const modeSeg = seg(['OFF', 'LINK', 'MIDI SEND', 'MIDI RECEIVE'], Math.max(0, MODES.indexOf(ST.syncMode)), async (v) => {
         modeBusy = true;
-        const src = SOURCES[v];
-        const mode = src === 'link' ? 'link' : src === 'midi' ? (roleDe() === 'slave' ? 'midi-receive' : 'midi-send') : 'off';
-        if (!(await SYNCHRO.setMode(mode))) toast((SYNCHRO.error || 'CHANGEMENT DE MODE IMPOSSIBLE').toUpperCase());
+        if (!(await SYNCHRO.setMode(MODES[v]))) toast((SYNCHRO.error || 'CHANGEMENT DE MODE IMPOSSIBLE').toUpperCase());
         modeBusy = false; open('sync');
       });
       const roleSeg = seg(['MAÎTRE', 'ESCLAVE'], roleDe() === 'slave' ? 1 : 0, async (v) => {
@@ -32949,8 +32946,9 @@ const REG = (() => {
       live.push(() => {
         const s = LINK.state, n = s ? (s.peers | 0) : 0;
         const mode = ST.syncMode, role = roleDe();
-        const source = sourceDe(mode);
-        const etat = source === 'off' ? 'OFF' : source === 'link' ? 'LINK ' + (role === 'slave' ? 'ESCLAVE' : 'MAÎTRE') : 'MIDI ' + (role === 'slave' ? 'ESCLAVE' : 'MAÎTRE');
+        const etat = mode === 'off' ? 'OFF'
+          : mode === 'link' ? 'LINK ' + (role === 'slave' ? 'ESCLAVE' : 'MAÎTRE')
+          : mode === 'midi-send' ? 'MIDI SEND · MAÎTRE' : 'MIDI RECEIVE · ESCLAVE';
         if (mode === 'link') {
           if (!LINK.available) st.textContent = etat + ' · INDISPONIBLE ICI (APP iPAD SEULEMENT)';
           else if (!s) st.textContent = etat + ' · DÉMARRAGE…';
@@ -32968,7 +32966,7 @@ const REG = (() => {
         else st.textContent = etat + ' · AUCUNE SYNCHRO';
         ap.textContent = !LINK.available ? 'APP iPAD SEULEMENT' : !s ? '—' : n === 0 ? 'AUCUN APPAREIL' : n === 1 ? '1 APPAREIL' : n + ' APPAREILS';
         if (s && s.enabled && n) ap.textContent += ' · ' + (s.tempo ? s.tempo.toFixed(2) : '—') + ' BPM · TEMPS ' + (s.phase != null ? (s.phase + 1).toFixed(1) : '—') + ' / ' + LINK.quantum + (s.startStop ? ' · LECTURE PARTAGÉE' : '');
-        if (!modeBusy) setSel(sourceSeg, SOURCES.indexOf(source));
+        if (!modeBusy) setSel(modeSeg, Math.max(0, MODES.indexOf(mode)));
         if (!roleBusy) setSel(roleSeg, role === 'slave' ? 1 : 0);
       });
       let lastC = -1, tC = 0;
@@ -32980,12 +32978,12 @@ const REG = (() => {
         if (clk.textContent !== t) clk.textContent = t;
       });
       const rows = [
-        line('SYNCHRO', sourceSeg, st),
-        line('RÔLE', roleSeg, h('span', { class: 'rnote' }, 'MAÎTRE : envoie le tempo, le départ et l’arrêt ; les esclaves lui obéissent. ESCLAVE : reçoit tempo, départ et arrêt du maître et ne décide pas.')),
-        h('p', { class: 'rpara' }, 'UN SEUL MODE À LA FOIS. OFF : aucune synchronisation externe. MIDI : le MAÎTRE envoie l’horloge, le départ et l’arrêt ; l’ESCLAVE reçoit le tempo et suit le départ et l’arrêt. LINK : le MAÎTRE envoie le tempo, la phase, le départ et l’arrêt ; l’ESCLAVE suit. Dans les deux cas, l’ESCLAVE ne peut ni lancer ni arrêter la lecture, ni imposer un tempo.'),
+        line('SYNCHRO', modeSeg, st),
+        h('p', { class: 'rpara' }, 'UN SEUL MODE À LA FOIS. OFF : aucune synchronisation externe. LINK : entre applications TAMBOUR (le maître envoie tempo, phase, départ et arrêt ; l’esclave suit). MIDI SEND : TAMBOUR est maître de l’horloge MIDI (départ, 24 impulsions par noire, arrêt) et l’envoie aux appareils MIDI branchés. MIDI RECEIVE : TAMBOUR suit une source d’horloge MIDI verrouillée. L’esclave ne peut ni lancer ni arrêter la lecture, ni imposer un tempo.'),
       ];
       if (ST.syncMode === 'link') {
         rows.push(
+          line('RÔLE', roleSeg, h('span', { class: 'rnote' }, 'MAÎTRE : envoie le tempo, le départ et l’arrêt ; les esclaves lui obéissent. ESCLAVE : reçoit tempo, départ et arrêt du maître et ne décide pas.')),
           line('APPAREILS CONNECTÉS', ap),
           line('DÉCALAGE', dec, decV, h('span', { class: 'rnote' }, 'pour cet iPad seulement, si sa sortie audio est plus lente que la référence'))
         );
@@ -32994,7 +32992,7 @@ const REG = (() => {
       }
       rows.push(
         h('p', { class: 'rpara' }, 'LINK TAMBOUR fonctionne uniquement entre applications TAMBOUR. Le mode Ableton Link vers Ableton Live ou djay demande une autorisation multicast d’Apple qui n’est pas accordée à cette signature.'),
-        h('p', { class: 'rpara' }, 'Hors MIDI ESCLAVE, les messages d’horloge et de transport MIDI entrants sont ignorés ; les notes et contrôleurs MIDI continuent de fonctionner. L’HORLOGE MIDI SORT vers tous les appareils MIDI (sauf le SMC-Mixer), calée sur le transport et le tempo actifs : en LINK elle suit le tempo LINK, en MIDI elle suit l’horloge MIDI. Un appareil sans LINK (séquenceur hardware) peut donc la recevoir.')
+        h('p', { class: 'rpara' }, 'HORLOGE SEND : TAMBOUR envoie départ, impulsions et arrêt aux appareils MIDI branchés (jamais au SMC-Mixer). HORLOGE RECEIVE : TAMBOUR suit une seule source d’horloge MIDI ; hors MIDI RECEIVE, les messages d’horloge et de transport MIDI entrants sont ignorés. Les notes et contrôleurs continuent de fonctionner dans tous les modes.')
       );
       return rows;
     },
@@ -37696,7 +37694,7 @@ if (typeof CTRL !== 'undefined') {
 <!-- profil Mackie étendu du nouveau pupitre Pi (pupitre-mackie/) -->
 <script>
 /* interface/ui-mackie-ext.js */
-/* TAMBOUR — profil Mackie étendu du nouveau pupitre Pi (pupitre-mackie/).
+/* TAMBOUR — profil Mackie étendu du nouveau pupitre Pi (plateformes/pupitre-mackie/).
  *
  * Le pupitre Mackie étendu n'envoie plus aucun NRPN TAMBOUR : il encapsule chaque
  * commande nommée dans un SysEx court, préfixé par l'identifiant universel non
@@ -37757,8 +37755,8 @@ const MACKIE_EXT = (() => {
  * TAMBOUR utilise donc son propre transport de session : Bonjour + UDP unicast
  * (TambourLinkLocal.swift), qui ne demande que l'autorisation « Réseau local ».
  *
- * La page montre le mode (OFF, MIDI ou LINK), le rôle (MAÎTRE ou ESCLAVE) et les appareils
- * connectés. Le protocole partage le tempo, une grille de temps à 16 temps et le départ/arrêt.
+ * La page montre le mode exclusif OFF · LINK · MIDI SEND · MIDI RECEIVE ; en LINK, le rôle
+ * MAÎTRE/ESCLAVE et les appareils connectés. LINK partage le tempo, une grille à 16 temps et le départ/arrêt.
  * [RÔLE MAÎTRE / ESCLAVE] Dans l'application, le rôle explicite décide de tout : le MAÎTRE
  * donne le tempo et commande TOUJOURS le départ et l'arrêt ; l'ESCLAVE reçoit ces trois
  * informations et ne décide pas. SYNC START/STOP n'est plus qu'un verrou de l'ancien mode
@@ -38315,8 +38313,7 @@ const SYNCHRO = (() => {
     try { TB.sync.set('midi', false); } catch (e) { /* rien */ }
     try { TB.sync.set('link', false); } catch (e) { /* rien */ }
     try { if (typeof MIDI !== 'undefined' && MIDI.couperSuivi) MIDI.couperSuivi(); } catch (e) { /* rien */ }
-    // [SYNCHRO · HORLOGE SORTIE] l'horloge MIDI envoyée aux autres appareils suit le mode choisi :
-    // elle n'est pas coupée par un changement LINK ↔ MIDI (le transport et le tempo restent continus).
+    try { if (typeof MIDI !== 'undefined' && MIDI.clockOutStop) MIDI.clockOutStop(true); } catch (e) { /* rien */ }
     try { await LINK.setEnabled(false); } catch (e) { /* le transport est déjà réputé arrêté */ }
   }
   async function appliquer(mode, g) {
@@ -38333,6 +38330,8 @@ const SYNCHRO = (() => {
       if (mode === 'link') {
         const ok = await LINK.setEnabled(true);
         if (!ok) { LETAT.error = LINK.err || 'LINK INDISPONIBLE'; }
+      } else if (mode === 'midi-send') {
+        if (typeof MIDI !== 'undefined' && MIDI.clockOutRefresh) MIDI.clockOutRefresh();
       } else if (mode === 'midi-receive') {
         /* le moteur suit déjà l'horloge MIDI autorisée par rafraichirSuivi() */
       }

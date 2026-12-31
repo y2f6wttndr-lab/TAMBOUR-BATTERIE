@@ -6,8 +6,8 @@
  * TAMBOUR utilise donc son propre transport de session : Bonjour + UDP unicast
  * (TambourLinkLocal.swift), qui ne demande que l'autorisation « Réseau local ».
  *
- * La page montre le mode (OFF, MIDI ou LINK), le rôle (MAÎTRE ou ESCLAVE) et les appareils
- * connectés. Le protocole partage le tempo, une grille de temps à 16 temps et le départ/arrêt.
+ * La page montre le mode exclusif OFF · LINK · MIDI SEND · MIDI RECEIVE ; en LINK, le rôle
+ * MAÎTRE/ESCLAVE et les appareils connectés. LINK partage le tempo, une grille à 16 temps et le départ/arrêt.
  * [RÔLE MAÎTRE / ESCLAVE] Dans l'application, le rôle explicite décide de tout : le MAÎTRE
  * donne le tempo et commande TOUJOURS le départ et l'arrêt ; l'ESCLAVE reçoit ces trois
  * informations et ne décide pas. SYNC START/STOP n'est plus qu'un verrou de l'ancien mode
@@ -564,8 +564,7 @@ const SYNCHRO = (() => {
     try { TB.sync.set('midi', false); } catch (e) { /* rien */ }
     try { TB.sync.set('link', false); } catch (e) { /* rien */ }
     try { if (typeof MIDI !== 'undefined' && MIDI.couperSuivi) MIDI.couperSuivi(); } catch (e) { /* rien */ }
-    // [SYNCHRO · HORLOGE SORTIE] l'horloge MIDI envoyée aux autres appareils suit le mode choisi :
-    // elle n'est pas coupée par un changement LINK ↔ MIDI (le transport et le tempo restent continus).
+    try { if (typeof MIDI !== 'undefined' && MIDI.clockOutStop) MIDI.clockOutStop(true); } catch (e) { /* rien */ }
     try { await LINK.setEnabled(false); } catch (e) { /* le transport est déjà réputé arrêté */ }
   }
   async function appliquer(mode, g) {
@@ -582,6 +581,8 @@ const SYNCHRO = (() => {
       if (mode === 'link') {
         const ok = await LINK.setEnabled(true);
         if (!ok) { LETAT.error = LINK.err || 'LINK INDISPONIBLE'; }
+      } else if (mode === 'midi-send') {
+        if (typeof MIDI !== 'undefined' && MIDI.clockOutRefresh) MIDI.clockOutRefresh();
       } else if (mode === 'midi-receive') {
         /* le moteur suit déjà l'horloge MIDI autorisée par rafraichirSuivi() */
       }

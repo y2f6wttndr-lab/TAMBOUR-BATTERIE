@@ -186,14 +186,16 @@ for (const attendu of ['.midi-appareils', '.midi-appareil.actif', '.midi-led', '
   assert.strictEqual(d.txDernier, 0, 'le message envoyé doit horodater l’indicateur ENVOYÉ');
   assert.strictEqual(d.txN, 1);
 
-  // [SYNCHRO · HORLOGE SORTIE] même en mode LINK, l'horloge MIDI sort vers un appareil non-LINK
-  // (séquenceur hardware) : elle est calée sur le transport et le tempo actifs (ici ceux du LINK).
-  t.ST.syncMode = 'link'; t.ST.syncRole = 'slave';
+  // [SYNCHRO · HORLOGE SORTIE] l'horloge MIDI ne sort qu'en mode MIDI SEND (TAMBOUR maître).
+  // En LINK, OFF ou MIDI RECEIVE, TAMBOUR n'émet aucune horloge (pas de renvoi vers lui-même).
   t.TB.playing = true; t.TB.transport.beat = () => 0;
-  recus.length = 0;
-  t.MIDI.clockOutRefresh();
-  assert.ok(recus.some((m) => m[0] === 0xFA), 'en mode LINK, le départ MIDI (FA) part vers la sortie MIDI');
-  assert.ok(recus.some((m) => m[0] === 0xF8), 'en mode LINK, les impulsions (F8) partent vers la sortie MIDI');
+  for (const mode of ['off', 'link', 'midi-receive']) {
+    t.ST.syncMode = mode; recus.length = 0; t.MIDI.clockOutRefresh();
+    assert.strictEqual(recus.length, 0, 'aucune horloge MIDI sortante en mode ' + mode);
+  }
+  t.ST.syncMode = 'midi-send'; recus.length = 0; t.MIDI.clockOutRefresh();
+  assert.ok(recus.some((m) => m[0] === 0xFA), 'en mode MIDI SEND, le départ MIDI (FA) part vers la sortie MIDI');
+  assert.ok(recus.some((m) => m[0] === 0xF8), 'en mode MIDI SEND, les impulsions (F8) partent vers la sortie MIDI');
   t.MIDI.clockOutStop(true);
   assert.ok(recus.some((m) => m[0] === 0xFC), 'l’arrêt MIDI (FC) est envoyé aux appareils');
   t.ST.syncMode = 'off'; t.TB.playing = false; t.TB.transport.beat = () => null;

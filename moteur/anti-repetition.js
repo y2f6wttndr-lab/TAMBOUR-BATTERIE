@@ -1,7 +1,9 @@
-/* TAMBOUR·5 — anti-répétition des sons tirés au hasard (E1, E2).
+/* TAMBOUR·5 — anti-répétition des sons tirés au hasard (E1, E2) et des motifs d'ambiance.
  * Empreinte analytique 6D calculée depuis les paramètres (jamais dans le DSP),
  * distance euclidienne pondérée par famille et anneau de 24 empreintes par
- * contexte piste/famille. La sélection des candidats est faite par TB_SOUND.
+ * contexte piste/famille. La sélection des candidats est faite par TB_SOUND ;
+ * pour les motifs, empreinteMotif() résume les 8 pistes (densité, syncope,
+ * rahats, basses, texture, nappe) et le contexte est le genre d'ambiance.
  */
 const TB_REPETITION = (() => {
   'use strict';
@@ -17,7 +19,8 @@ const TB_REPETITION = (() => {
     bassline: [1.1, 1, 1, 1, 1.2, 1.1],
     acoustique: [1, 1.2, 1.1, 1, 1.1, 1],
     tts: [1, 1.2, 1, 1, 1.2, 1.1],
-    sample: [1, 1, 1, 1, .8, 1]
+    sample: [1, 1, 1, 1, .8, 1],
+    motif: [1, 1, 1, 1.1, 1.1, 1.1]
   };
   const TAILLE = 24, MAX_ESSAIS = 8, MAX_CONTEXTES = 64;
   let seuil = .003;
@@ -196,6 +199,44 @@ const TB_REPETITION = (() => {
   }
   function res(q) { return c(v(q, 'res', 0), 0, 1); }
 
+  // [MOTIFS] statistiques d'une piste : densité, syncope, rahats, tenue, position moyenne, variété des notes.
+  function statsMotif(T, L) {
+    const s = (T && Array.isArray(T.s)) ? T.s : [];
+    let n = 0, off = 0, rats = 0, sumGt = 0, sumPos = 0;
+    const notes = new Set();
+    for (let j = 0; j < L; j++) {
+      const x = s[j];
+      if (!x || !x.on) continue;
+      n++;
+      if (j % 4 !== 0) off++;
+      rats += Math.max(1, +x.rat || 1) - 1;
+      sumGt += Math.max(.01, +x.gt || 1);
+      sumPos += j;
+      notes.add(+x.nt || 0);
+    }
+    return {
+      n, d: n / L, off: n ? off / n : 0, rats: n ? rats / n : 0,
+      gt: n ? sumGt / n : 0, pos: n ? sumPos / (n * L) : 0,
+      vari: cl(notes.size / 4)
+    };
+  }
+  // Empreinte d'un motif 8 pistes (S.pat.t) : six dimensions dans [0, 1].
+  // T5 (bourdon tenu) est identique partout : elle n'entre pas dans l'empreinte.
+  function empreinteMotif(tracks) {
+    if (!Array.isArray(tracks) || tracks.length < 8) return [0, 0, 0, 0, 0, 0];
+    const L = Math.max(1, Math.min(64, ((tracks[0] && tracks[0].len) | 0) || 16));
+    const k = statsMotif(tracks[0], L), p = statsMotif(tracks[1], L), s = statsMotif(tracks[2], L), h = statsMotif(tracks[3], L);
+    const b = statsMotif(tracks[5], L), t = statsMotif(tracks[6], L), n = statsMotif(tracks[7], L);
+    return [
+      cl(.45 * k.d + .25 * k.off + .30 * k.pos),
+      cl(.40 * ((p.d + s.d) / 2) + .25 * ((p.off + s.off) / 2) + .35 * ((p.pos + s.pos) / 2)),
+      cl(.45 * h.d + .25 * h.off + .20 * h.pos + .10 * cl(h.rats / 2)),
+      cl(.45 * b.d + .25 * b.vari + .30 * b.pos),
+      cl(.45 * t.d + .25 * t.vari + .30 * t.pos),
+      cl(.45 * n.d + .25 * n.vari + .30 * n.pos)
+    ];
+  }
+
   function distanceEntre(famille, a, b) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== 6 || b.length !== 6) return Infinity;
     const poids = POIDS[famille] || POIDS.defaut;
@@ -253,7 +294,7 @@ const TB_REPETITION = (() => {
   return {
     DIMENSIONS, POIDS, TAILLE, MAX_ESSAIS, get seuil() { return seuil; },
     definirSeuil(x) { const n = +x; if (Number.isFinite(n) && n >= 0 && n <= 2) seuil = n; return seuil; },
-    empreinte, distanceEntre, distance, retenir,
+    empreinte, empreinteMotif, distanceEntre, distance, retenir,
     anneau, vider, exporter, importer, nbContextes: () => anneaux.size
   };
 })();

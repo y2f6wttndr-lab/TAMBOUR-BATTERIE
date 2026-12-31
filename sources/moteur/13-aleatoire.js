@@ -36,7 +36,7 @@ function nominaliser(kv) {
 function familleRandomConnue(t) {
   return t === 'drum' || t === 'voix' || t === 'animal' || t === 'nappe' || t === 'fm' || !!modOf(t);
 }
-function tirerAvecControle(i, style, ch, brut, sansMemoire) {
+function tirerAvecControle(i, style, ch, brut, sansMemoire, fort) {
   const kv = S.kit.v[i], t = kv.type;
   if (!familleRandomConnue(t)) {
     signalerTirage('aleatoire', 'famille inconnue, repli sur FM', t);
@@ -52,6 +52,12 @@ function tirerAvecControle(i, style, ch, brut, sansMemoire) {
   }
   if (typeof TB_SOUND === 'undefined') { brut(st, ca); return kv; }
   const opts = { sr: srTirage(), harmoniques: TB_SOUND.HARMONIQUES || 4, contexte: sansMemoire ? null : i };
+  if (fort) {
+    // [AMBIANCES · CHANGEMENT MARQUÉ] le tirage cherche le candidat le plus éloigné de la mémoire
+    // glissante (8 candidats, max-min) et repart sans ancre de continuité vers le son précédent.
+    opts.maxMin = true;
+    if (typeof TB_SOUND.oublier === 'function') TB_SOUND.oublier(kv);
+  }
   if (t === 'drum') opts.frequence = (k) => frequenceDrum(k);
   const r = TB_SOUND.tenter(t, kv, opts, () => brut(st, ca));
   if (!r.ok) {
@@ -60,7 +66,7 @@ function tirerAvecControle(i, style, ch, brut, sansMemoire) {
   } else synchroniserTirage(i);
   return kv;
 }
-function randStyleControle(i, style, ch, w, sansMemoire) { return tirerAvecControle(i, style, ch, (st, ca) => randStyle(i, st, ca, w), sansMemoire); }
+function randStyleControle(i, style, ch, w, sansMemoire, fort) { return tirerAvecControle(i, style, ch, (st, ca) => randStyle(i, st, ca, w), sansMemoire, fort); }
 function randFullControle(i, sansMemoire) { return tirerAvecControle(i, null, null, () => randFull(i), sansMemoire); }
 function moduleFresh(kv){const t=kv.type,old=kv.p,d=DEFS[t]();
  if(t=='sample'){d.bank=old.bank||'';d.smp=old.smp|0;d.map=old.map|0;}

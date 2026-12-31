@@ -13,6 +13,8 @@
  *   <script src="midi-ios.js"></script>
  *
  * Diagnostic : window.TambourMIDI.log (tableau de messages)
+ * Compteurs : window.TambourMIDI.compteurs, remis à zéro par
+ *             window.TambourMIDI.reinitialiserCompteurs()
  *
  * Limites connues (dues au module natif) :
  *  - les messages de toutes les entrées ouvertes arrivent mélangés
@@ -27,6 +29,12 @@
   var T = (window.TambourMIDI = window.TambourMIDI || {});
   T.log = T.log || [];
   T.version = '1.0';
+  // Compteurs de validation : ils portent sur les messages effectivement
+  // délivrés à l'application, après découpage des paquets CoreMIDI.
+  T.compteurs = { paquets: 0, noteOn: 0, noteOff: 0, sysex: 0, autres: 0 };
+  T.reinitialiserCompteurs = function () {
+    Object.keys(T.compteurs).forEach(function (k) { T.compteurs[k] = 0; });
+  };
   function note(msg) {
     T.log.push(new Date().toISOString().slice(11, 19) + ' ' + msg);
     if (T.log.length > 80) T.log.shift();
@@ -338,6 +346,11 @@
       if (opened[i].state === 'connected' && opened[i]._hasMidiListener()) { target = opened[i]; break; }
     }
     if (!target) return;
+    var statut = bytes[0] & 0xF0;
+    if (statut === 0x90 && bytes[2] > 0) T.compteurs.noteOn++;
+    else if (statut === 0x80 || (statut === 0x90 && bytes[2] === 0)) T.compteurs.noteOff++;
+    else if (statut === 0xF0) T.compteurs.sysex++;
+    else T.compteurs.autres++;
     target.dispatchEvent({ type: 'midimessage', data: bytes, timeStamp: performance.now(), receivedTime: performance.now() });
   }
 
@@ -396,6 +409,7 @@
     var bytes = toBytes(m);
     if (!bytes) return;
     T.received = (T.received || 0) + 1;
+    T.compteurs.paquets++;
     decoderOctets(bytes);
   }
 

@@ -312,6 +312,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = ETAT;
  *   <script src="midi-ios.js"><\/script>
  *
  * Diagnostic : window.TambourMIDI.log (tableau de messages)
+ * Compteurs : window.TambourMIDI.compteurs, remis à zéro par
+ *             window.TambourMIDI.reinitialiserCompteurs()
  *
  * Limites connues (dues au module natif) :
  *  - les messages de toutes les entrées ouvertes arrivent mélangés
@@ -326,6 +328,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = ETAT;
   var T = (window.TambourMIDI = window.TambourMIDI || {});
   T.log = T.log || [];
   T.version = '1.0';
+  // Compteurs de validation : ils portent sur les messages effectivement
+  // délivrés à l'application, après découpage des paquets CoreMIDI.
+  T.compteurs = { paquets: 0, noteOn: 0, noteOff: 0, sysex: 0, autres: 0 };
+  T.reinitialiserCompteurs = function () {
+    Object.keys(T.compteurs).forEach(function (k) { T.compteurs[k] = 0; });
+  };
   function note(msg) {
     T.log.push(new Date().toISOString().slice(11, 19) + ' ' + msg);
     if (T.log.length > 80) T.log.shift();
@@ -637,6 +645,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = ETAT;
       if (opened[i].state === 'connected' && opened[i]._hasMidiListener()) { target = opened[i]; break; }
     }
     if (!target) return;
+    var statut = bytes[0] & 0xF0;
+    if (statut === 0x90 && bytes[2] > 0) T.compteurs.noteOn++;
+    else if (statut === 0x80 || (statut === 0x90 && bytes[2] === 0)) T.compteurs.noteOff++;
+    else if (statut === 0xF0) T.compteurs.sysex++;
+    else T.compteurs.autres++;
     target.dispatchEvent({ type: 'midimessage', data: bytes, timeStamp: performance.now(), receivedTime: performance.now() });
   }
 
@@ -695,6 +708,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = ETAT;
     var bytes = toBytes(m);
     if (!bytes) return;
     T.received = (T.received || 0) + 1;
+    T.compteurs.paquets++;
     decoderOctets(bytes);
   }
 
@@ -5239,6 +5253,10 @@ const TB_SOUND = (() => {
     let raisons = [];
     const rep = (typeof TB_REPETITION !== 'undefined') ? TB_REPETITION : ((typeof globalThis !== 'undefined' && globalThis.TB_REPETITION) || null);
     const util = !!(rep && options && options.contexte != null);
+    // [ANTI-RÉPÉTITION FORTE] maxMin : on tire les 8 candidats valides et on garde le plus éloigné
+    // de la mémoire glissante, au lieu de s'arrêter au premier qui dépasse le seuil. Utilisé par les
+    // ambiances (MÉMOIRE › AMBIANCES) pour que le changement de sons se voie et s'entende.
+    const maxMin = !!(options && options.maxMin);
     let meilleur = null;
     for (let essai = 0; essai < 8; essai++) {
       stats.essais++;
@@ -5269,7 +5287,7 @@ const TB_SOUND = (() => {
       const fp = rep.empreinte(famille, kv);
       const dist = rep.distance(famille, options.contexte, fp);
       stats.candidatsValides++;
-      if (dist >= rep.seuil) {
+      if (!maxMin && dist >= rep.seuil) {
         stats.selectionsSeuil++;
         if (ancrage) stats.ancrages++;
         memoriser(kv, famille);
@@ -5320,10 +5338,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { TB_RNG, 
 </script>
 <script>
 /* moteur/anti-repetition.js */
-/* TAMBOUR·5 — anti-répétition des sons tirés au hasard (E1, E2).
+/* TAMBOUR·5 — anti-répétition des sons tirés au hasard (E1, E2) et des motifs d'ambiance.
  * Empreinte analytique 6D calculée depuis les paramètres (jamais dans le DSP),
  * distance euclidienne pondérée par famille et anneau de 24 empreintes par
- * contexte piste/famille. La sélection des candidats est faite par TB_SOUND.
+ * contexte piste/famille. La sélection des candidats est faite par TB_SOUND ;
+ * pour les motifs, empreinteMotif() résume les 8 pistes (densité, syncope,
+ * rahats, basses, texture, nappe) et le contexte est le genre d'ambiance.
  */
 const TB_REPETITION = (() => {
   'use strict';
@@ -5339,7 +5359,8 @@ const TB_REPETITION = (() => {
     bassline: [1.1, 1, 1, 1, 1.2, 1.1],
     acoustique: [1, 1.2, 1.1, 1, 1.1, 1],
     tts: [1, 1.2, 1, 1, 1.2, 1.1],
-    sample: [1, 1, 1, 1, .8, 1]
+    sample: [1, 1, 1, 1, .8, 1],
+    motif: [1, 1, 1, 1.1, 1.1, 1.1]
   };
   const TAILLE = 24, MAX_ESSAIS = 8, MAX_CONTEXTES = 64;
   let seuil = .003;
@@ -5518,6 +5539,44 @@ const TB_REPETITION = (() => {
   }
   function res(q) { return c(v(q, 'res', 0), 0, 1); }
 
+  // [MOTIFS] statistiques d'une piste : densité, syncope, rahats, tenue, position moyenne, variété des notes.
+  function statsMotif(T, L) {
+    const s = (T && Array.isArray(T.s)) ? T.s : [];
+    let n = 0, off = 0, rats = 0, sumGt = 0, sumPos = 0;
+    const notes = new Set();
+    for (let j = 0; j < L; j++) {
+      const x = s[j];
+      if (!x || !x.on) continue;
+      n++;
+      if (j % 4 !== 0) off++;
+      rats += Math.max(1, +x.rat || 1) - 1;
+      sumGt += Math.max(.01, +x.gt || 1);
+      sumPos += j;
+      notes.add(+x.nt || 0);
+    }
+    return {
+      n, d: n / L, off: n ? off / n : 0, rats: n ? rats / n : 0,
+      gt: n ? sumGt / n : 0, pos: n ? sumPos / (n * L) : 0,
+      vari: cl(notes.size / 4)
+    };
+  }
+  // Empreinte d'un motif 8 pistes (S.pat.t) : six dimensions dans [0, 1].
+  // T5 (bourdon tenu) est identique partout : elle n'entre pas dans l'empreinte.
+  function empreinteMotif(tracks) {
+    if (!Array.isArray(tracks) || tracks.length < 8) return [0, 0, 0, 0, 0, 0];
+    const L = Math.max(1, Math.min(64, ((tracks[0] && tracks[0].len) | 0) || 16));
+    const k = statsMotif(tracks[0], L), p = statsMotif(tracks[1], L), s = statsMotif(tracks[2], L), h = statsMotif(tracks[3], L);
+    const b = statsMotif(tracks[5], L), t = statsMotif(tracks[6], L), n = statsMotif(tracks[7], L);
+    return [
+      cl(.45 * k.d + .25 * k.off + .30 * k.pos),
+      cl(.40 * ((p.d + s.d) / 2) + .25 * ((p.off + s.off) / 2) + .35 * ((p.pos + s.pos) / 2)),
+      cl(.45 * h.d + .25 * h.off + .20 * h.pos + .10 * cl(h.rats / 2)),
+      cl(.45 * b.d + .25 * b.vari + .30 * b.pos),
+      cl(.45 * t.d + .25 * t.vari + .30 * t.pos),
+      cl(.45 * n.d + .25 * n.vari + .30 * n.pos)
+    ];
+  }
+
   function distanceEntre(famille, a, b) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== 6 || b.length !== 6) return Infinity;
     const poids = POIDS[famille] || POIDS.defaut;
@@ -5575,7 +5634,7 @@ const TB_REPETITION = (() => {
   return {
     DIMENSIONS, POIDS, TAILLE, MAX_ESSAIS, get seuil() { return seuil; },
     definirSeuil(x) { const n = +x; if (Number.isFinite(n) && n >= 0 && n <= 2) seuil = n; return seuil; },
-    empreinte, distanceEntre, distance, retenir,
+    empreinte, empreinteMotif, distanceEntre, distance, retenir,
     anneau, vider, exporter, importer, nbContextes: () => anneaux.size
   };
 })();
@@ -17173,7 +17232,7 @@ function nominaliser(kv) {
 function familleRandomConnue(t) {
   return t === 'drum' || t === 'voix' || t === 'animal' || t === 'nappe' || t === 'fm' || !!modOf(t);
 }
-function tirerAvecControle(i, style, ch, brut, sansMemoire) {
+function tirerAvecControle(i, style, ch, brut, sansMemoire, fort) {
   const kv = S.kit.v[i], t = kv.type;
   if (!familleRandomConnue(t)) {
     signalerTirage('aleatoire', 'famille inconnue, repli sur FM', t);
@@ -17189,6 +17248,12 @@ function tirerAvecControle(i, style, ch, brut, sansMemoire) {
   }
   if (typeof TB_SOUND === 'undefined') { brut(st, ca); return kv; }
   const opts = { sr: srTirage(), harmoniques: TB_SOUND.HARMONIQUES || 4, contexte: sansMemoire ? null : i };
+  if (fort) {
+    // [AMBIANCES · CHANGEMENT MARQUÉ] le tirage cherche le candidat le plus éloigné de la mémoire
+    // glissante (8 candidats, max-min) et repart sans ancre de continuité vers le son précédent.
+    opts.maxMin = true;
+    if (typeof TB_SOUND.oublier === 'function') TB_SOUND.oublier(kv);
+  }
   if (t === 'drum') opts.frequence = (k) => frequenceDrum(k);
   const r = TB_SOUND.tenter(t, kv, opts, () => brut(st, ca));
   if (!r.ok) {
@@ -17197,7 +17262,7 @@ function tirerAvecControle(i, style, ch, brut, sansMemoire) {
   } else synchroniserTirage(i);
   return kv;
 }
-function randStyleControle(i, style, ch, w, sansMemoire) { return tirerAvecControle(i, style, ch, (st, ca) => randStyle(i, st, ca, w), sansMemoire); }
+function randStyleControle(i, style, ch, w, sansMemoire, fort) { return tirerAvecControle(i, style, ch, (st, ca) => randStyle(i, st, ca, w), sansMemoire, fort); }
 function randFullControle(i, sansMemoire) { return tirerAvecControle(i, null, null, () => randFull(i), sansMemoire); }
 function moduleFresh(kv){const t=kv.type,old=kv.p,d=DEFS[t]();
  if(t=='sample'){d.bank=old.bank||'';d.smp=old.smp|0;d.map=old.map|0;}
@@ -17676,14 +17741,19 @@ const AMB=[
  {id:'retro8bit',n:'Rétro 8-bit',bpm:130,shuf:0,char:'sec',drums:['kick','metal','snare','hat'],fm:'orgue',tex:{type:'animal',style:'insecte',preset:'CRICKET'},pad:'cristal',arp:{mode:0,rate:5,oct:2},g:'ATMOSPHÈRE'}];
 // applique les sons d'une ambiance ; avecT5 = la piste 5 change aussi de son (motif 8 pistes avec changement des sons).
 // Le tempo et le shuffle ne sont PAS touchés ici : c'est l'appelant qui les règle pour l'ambiance complète.
+// [ANTI-RÉPÉTITION FORTE] chaque son d'ambiance est tiré en mode max-min (8 candidats, le plus éloigné de la
+// mémoire glissante TB_REPETITION) et sans ancre vers le son précédent : les styles restent ceux du genre,
+// mais deux appuis successifs sur la même ambiance donnent des sons nettement différents. Les plages des
+// pistes tonales (FM, texture, nappe, T5) sont élargies (w plus grand) pour que le changement s'entende.
+function sonAmbiance(i,style,ch,w){return randStyleControle(i,style,ch,w==null?1.35:w,false,true);}
 function ambianceSons(A,avecT5){
- A.drums.forEach((st,i)=>{if(S.kit.v[i].type!=='drum')setType(i,'drum');randStyleControle(i,st,A.char);});
- if(S.kit.v[5].type!=='fm')setType(5,'fm');randStyleControle(5,A.fm);
+ A.drums.forEach((st,i)=>{if(S.kit.v[i].type!=='drum')setType(i,'drum');sonAmbiance(i,st,A.char,1.35);});
+ if(S.kit.v[5].type!=='fm')setType(5,'fm');sonAmbiance(5,A.fm,'',1.8);
  const tt=A.tex.type;if(S.kit.v[6].type!==tt)setType(6,tt);
- if(avecT5){randStyleControle(6,A.tex.style);}   // variante 8 sons : la texture change aussi, dans son style
- else{const ok=tt==='animal'?presetAnimal(6,A.tex.preset):presetVoix(6,A.tex.preset);if(!ok)randStyleControle(6,A.tex.style);}
- if(S.kit.v[7].type!=='nappe')setType(7,'nappe');randStyleControle(7,A.pad);
- if(avecT5)randStyleControle(4,'','',1.35);
+ if(avecT5){sonAmbiance(6,A.tex.style,'',1.8);}   // variante 8 sons : la texture change aussi, dans son style
+ else{const ok=tt==='animal'?presetAnimal(6,A.tex.preset):presetVoix(6,A.tex.preset);if(!ok)sonAmbiance(6,A.tex.style,'',1.8);}
+ if(S.kit.v[7].type!=='nappe')setType(7,'nappe');sonAmbiance(7,A.pad,'',1.8);
+ if(avecT5)sonAmbiance(4,'','',1.8);
  Object.assign(arpCfg(5),A.arp);
  S.kit.amb=A.id;   // [MOTIF DU STYLE] le genre de l'ambiance : c'est lui que reprend le motif du style
  applyParams();emit({type:'ambiance',id:A.id});emit({type:'arp',v:5});return A.id;}
@@ -17764,19 +17834,107 @@ function ambPut(v,str,o){
   }else if(R()<.08)st.acc=1;
  }
 }
+// [ANTI-RÉPÉTITION DES MOTIFS] la figure AMBP reste la signature du genre ; chaque appui en tire une variante :
+// pas faibles retirés ou ajoutés, fantômes, fills de fin, notes de basse / texture / nappe déplacées dans la gamme,
+// rahats variés. Six candidates sont produites et TB_REPETITION retient celle dont l'empreinte (empreinteMotif)
+// est la plus éloignée des motifs récents du même genre : deux appuis successifs ne rejouent pas le même motif.
+const NB_MOTIFS=6;
+function ambVarieDrums(G,len){
+ const bases=[G.k,G.p,G.s,G.h],pAdd=[0,.13,.055,.11],pDel=[0,.30,.14,.26];   // le kick ne reçoit pas de fantôme : sa grille est la signature du genre
+ for(let v=0;v<4;v++){
+  const T=S.pat.t[v],src=String(bases[v]||'').replace(/[^0-9]/g,''),rolls=v===3&&!!G.rolls;
+  for(let j=0;j<len;j++){
+   const d=+(src[j%src.length]||0),st=T.s[j];
+   if(!d){
+    if(R()<pAdd[v]&&!(v===0&&j%4===0)){   // fantôme : jamais un temps fort du kick (la signature du genre reste lisible)
+     st.on=1;st.pr=pick(v===3?[2,2,3]:[3,3,4]);st.acc=0;st.rat=1;st.nt=0;st.gt=1;
+    }
+    continue;
+   }
+   if(d<=6&&R()<pDel[v]){st.on=0;continue;}   // pas faible retiré : la densité bouge d'un appui à l'autre
+   st.on=1;st.pr=AMBPR[d]||0;st.acc=d===8||(j%4===0&&R()<.25)?1:0;st.nt=0;st.gt=1;st.rat=1;
+   if(d<=7&&R()<.35)st.pr=clamp(st.pr+pick([-1,1]),0,4);   // probabilité du pas variable
+  }
+  if(v===3)for(let j=0;j<len;j++){
+   const st=T.s[j];if(!st.on)continue;
+   if(rolls&&j>=len/2&&R()<.34)st.rat=pick([2,3,4]);
+   else if(rolls&&R()<.18)st.rat=pick([2,3]);
+   else if(R()<.10)st.rat=2;
+  }
+ }
+ // fill de fin : une fois sur deux environ, les 4 derniers pas d'une couche se remplissent
+ if(R()<.42){
+  const vf=pick([2,1,2,3]),Tf=S.pat.t[vf],depart=Math.max(0,len-4);
+  for(let j=depart;j<len;j++){
+   const st=Tf.s[j];
+   if(!st.on&&R()<.55){st.on=1;st.pr=0;st.acc=j===len-1||R()<.3?1:0;st.rat=1;st.nt=0;st.gt=1;}
+   else if(st.on&&R()<.35)st.acc=1;
+  }
+ }
+}
+// variante d'une couche mélodique (v : 5 = basse T6, 6 = texture T7, 7 = nappe T8)
+function ambVarieMelodie(G,len,sc,v){
+ const T=S.pat.t[v],src=String((v===5?G.b:v===6?G.v:G.d)||'').replace(/[^0-9]/g,'');
+ const deg=(v===5?G.bd:v===6?G.vd:G.pd)||[0],gtBase=v===5?(G.bg==null?.55:G.bg):v===6?1.2:7.5;
+ const nt=k=>sc[((k%sc.length)+sc.length)%sc.length]+12*Math.floor(k/sc.length);
+ const fort=j=>j===0||j===Math.floor(len/2)||(v===5&&j%4===0);
+ let n=0;
+ for(let j=0;j<len;j++){
+  const d=+(src[j%src.length]||0),st=T.s[j];
+  if(!d){
+   const pPass=v===5?.07:v===6?.12:.03;   // note de passage ajoutée sur un pas vide
+   if(R()<pPass){const passe=deg[n%deg.length]+pick([-1,1,2]);st.on=1;st.nt=nt(passe);st.acc=0;st.pr=pick([2,3]);st.gt=Math.max(.25,gtBase*pick([.5,.75]));}
+   continue;
+  }
+  const f=fort(j);
+  if(d<=6&&!f&&R()<(v===7?.12:.22)){st.on=0;continue;}   // note faible retirée
+  const base=deg[n++%deg.length];let q=base;
+  const r=R();
+  if(!f){                                // temps faibles : voisins de la gamme, parfois une octave
+   if(r<.38)q=base;else if(r<.60)q=base+1;else if(r<.78)q=base-1;
+   else if(r<.90)q=base+2;else q=base+pick([-2,3,sc.length]);
+  }else if(r<.2)q=base+pick([1,-1]);     // temps forts : la note du genre, parfois ornée
+  st.nt=nt(q);st.pr=AMBPR[d]||0;
+  if(d<=6&&R()<.3)st.pr=clamp(st.pr+pick([-1,1]),0,4);
+  st.acc=(v===5&&j%4===0&&R()<.3)||(f&&v!==5&&R()<.2)?1:0;
+  const g=R();                           // durée : quelques notes tenues plus longtemps, d'autres plus courtes
+  st.gt=g<.18?Math.max(.25,gtBase*1.5):g<.32?Math.max(.25,gtBase*.66):gtBase;
+  if(v===7&&g<.10)st.gt=gtBase*pick([.5,2]);
+  st.rat=1;
+ }
+}
+// écrit une candidate complète (figures du genre + variations) dans S.pat.t
+function ambPoser(G,len,sc){
+ ambPut(0,G.k,{len});
+ ambPut(1,G.p,{len});
+ ambPut(2,G.s,{len});
+ ambPut(3,G.h,{len,rolls:G.rolls});
+ ambPut(4,'9000 0000 0000 0000',{len,mel:1,sc,deg:[0],gt:15});                       // T5 : bourdon tenu, fixe
+ ambPut(5,G.b,{len,mel:1,sc,deg:G.bd,gt:G.bg==null?.55:G.bg});                        // T6 : basse (courte, ou 808 tenu)
+ ambPut(6,G.v,{len,mel:1,sc,deg:G.vd,gt:1.2});                                       // T7 : texture
+ ambPut(7,G.d,{len,mel:1,sc,deg:G.pd,gt:7.5});                                       // T8 : nappe
+ ambVarieDrums(G,len);
+ ambVarieMelodie(G,len,sc,5);ambVarieMelodie(G,len,sc,6);ambVarieMelodie(G,len,sc,7);
+}
 // MOTIF DU STYLE : id = une ambiance (vide = celle du kit, sinon une au hasard). Renvoie le genre écrit.
 function ambientMotif(id){
  let gid=AMBP[id]?id:(AMBP[S.kit.amb]?S.kit.amb:'');
  if(!gid)gid=pick(Object.keys(AMBP));
  const G=AMBP[gid],len=G.len|0||16,sc=tonalScale()||SCALES[1];
- ambPut(0,G.k,{len});
- ambPut(1,G.p,{len});
- ambPut(2,G.s,{len});
- ambPut(3,G.h,{len,rolls:G.rolls});
- ambPut(4,'9000 0000 0000 0000',{len,mel:1,sc,deg:[0],gt:15});                       // T5 : bourdon tenu
- ambPut(5,G.b,{len,mel:1,sc,deg:G.bd,gt:G.bg==null?.55:G.bg});                        // T6 : basse (courte, ou 808 tenu)
- ambPut(6,G.v,{len,mel:1,sc,deg:G.vd,gt:1.2});                                       // T7 : texture
- ambPut(7,G.d,{len,mel:1,sc,deg:G.pd,gt:7.5});                                       // T8 : nappe
+ const rep=(typeof TB_REPETITION!=='undefined')?TB_REPETITION:null;
+ const avecRep=!!(rep&&typeof rep.empreinteMotif==='function'&&typeof rep.distance==='function'&&typeof rep.retenir==='function');
+ let meilleur=null,meilleure=-1;
+ for(let k=0;k<(avecRep?NB_MOTIFS:1);k++){
+  ambPoser(G,len,sc);
+  if(!avecRep)break;
+  const fp=rep.empreinteMotif(S.pat.t),d=rep.distance('motif',gid,fp);
+  if(d>meilleure){meilleure=d;meilleur={fp,t:S.pat.t.map(T=>({s:clone(T.s),len:T.len,div:T.div,mul:T.mul,mode:T.mode}))};}
+  if(d===Infinity)break;                 // premier motif du genre : le premier candidat suffit
+ }
+ if(meilleur){
+  for(let i=0;i<NV;i++){const T=S.pat.t[i],m=meilleur.t[i];T.s=m.s;T.len=m.len;T.div=m.div;T.mul=m.mul;T.mode=m.mode;}
+  if(avecRep){try{rep.retenir('motif',gid,meilleur.fp);}catch(e){if(globalThis.journal&&journal.avertir)journal.avertir('motif',e);}}
+ }
  S.kit.amb=gid;                      // le genre retenu : le tempo, le shuffle et le groove global restent ceux de l'ambiance
  for(let i=0;i<NV;i++)resyncTrack(i);
  emit({type:'motif',v:-1});return gid;}
@@ -26281,7 +26439,7 @@ const MEM = (() => {
             TB.save(); UI.kitRev++; CTRL.emit('state', 'all'); draw();
             if (a) toast('MOTIF ' + a.n.toUpperCase() + ' · ' + (TB.S.pat.t[0].len | 0) + ' PAS · LES SONS NE CHANGENT PAS');
           })),
-          h('div', { class: 'pop-s' }, 'LE MOTIF DU STYLE ÉCRIT LES 8 PISTES (PAS, NOTES, ACCENTS, RAHATS) DANS LE GENRE DE L’AMBIANCE APPLIQUÉE · LES SONS NE CHANGENT PAS · ANNULER ↶ REVIENT AU MOTIF D’AVANT'));
+          h('div', { class: 'pop-s' }, 'LE MOTIF DU STYLE ÉCRIT LES 8 PISTES (PAS, NOTES, ACCENTS, RAHATS) DANS LE GENRE DE L’AMBIANCE APPLIQUÉE · VARIÉ À CHAQUE APPUI PAR L’ANTI-RÉPÉTITION (PAS, NOTES ET RAHATS DIFFÉRENTS DES APPUIS PRÉCÉDENTS) · LES SONS NE CHANGENT PAS · ANNULER ↶ REVIENT AU MOTIF D’AVANT'));
         // [MOTIF 8 PISTES AVEC SONS] même motif, mais ambiance complète du style : tempo, shuffle et sons des 8 pistes
         // (T5 comprise). La piste 5 et la texture changent uniquement pour cette variante.
         body.append(h('div', { class: 'pop-s' }, 'MOTIF 8 PISTES AVEC CHANGEMENT DES SONS'),
@@ -26293,7 +26451,7 @@ const MEM = (() => {
             CTRL.saveSoon(); TB.save(); UI.kitRev++; CTRL.emit('state', 'all'); draw();
             if (a) toast('MOTIF + SONS ' + a.n.toUpperCase() + ' · ' + (TB.S.pat.t[0].len | 0) + ' PAS · LES 8 SONS, LE MOTIF, LE SHUFFLE ET LE TEMPO ONT CHANGÉ');
           })),
-          h('div', { class: 'pop-s' }, 'LE MÊME MOTIF 8 PISTES DANS LE GENRE DE L’AMBIANCE, AVEC LES SONS DES 8 PISTES (LA PISTE 5 CHANGE AUSSI), LE TEMPO ET LE SHUFFLE DE CE GENRE · ANNULER ↶ REVIENT AU MOTIF, AUX SONS ET AU SHUFFLE D’AVANT (LE TEMPO RESTE CELUI DU STYLE)'));
+          h('div', { class: 'pop-s' }, 'LE MÊME MOTIF 8 PISTES DANS LE GENRE DE L’AMBIANCE, VARIÉ À CHAQUE APPUI PAR L’ANTI-RÉPÉTITION, AVEC LES SONS DES 8 PISTES (LA PISTE 5 CHANGE AUSSI), LE TEMPO ET LE SHUFFLE DE CE GENRE · CHAQUE APPUI TIRE DES SONS NETTEMENT DIFFÉRENTS DES PRÉCÉDENTS · ANNULER ↶ REVIENT AU MOTIF, AUX SONS ET AU SHUFFLE D’AVANT (LE TEMPO RESTE CELUI DU STYLE)'));
         body.append(h('div', { class: 'pop-s' }, 'L’ARPÈGE DE LA PISTE 6 (FM) EST PRÉPARÉ POUR CHAQUE AMBIANCE : ALLUMEZ-LE DANS CLAVIER › ARPÈGE.'),
           h('div', { class: 'pop-s' }, 'LES SECTIONS HIP-HOP, CLUB / ÉLECTRO ET ROCK TIRENT LEURS BATTERIES DANS LES STYLES DE GENRE (TECHNO KICK, TRAP 808, DNB SNARE…) : CES STYLES SONT AUSSI DANS STYLE (ÉCRAN D’ÉDITION), OÙ SON DANS LE STYLE EN TIRE UN AUTRE DU MÊME GENRE.'));
       }

@@ -370,6 +370,41 @@ const reset = () => { TB.load(defauts()); TB.commit(); };
     assert.strictEqual(JSON.stringify(TB.S.pat.t[i]), motifAvant[i], 'une annulation doit remettre le motif de la piste ' + (i + 1));
   }
 
+  // [ANTI-RÉPÉTITION DES MOTIFS ET DES SONS D'AMBIANCE] plusieurs appuis successifs sur MOTIF + SONS ne
+  // rejouent ni le même motif ni les mêmes sons : les motifs passent par empreinteMotif / l'anneau du genre,
+  // et les sons par la sélection max-min du module anti-répétition.
+  reset();
+  REP.vider();
+  TB.random.seed(909090);
+  const signatureMotif = () => TB.S.pat.t.map((T) => {
+    const a = [];
+    for (let j = 0; j < T.len; j++) {
+      const s = T.s[j];
+      if (s && s.on) a.push(j + ':' + (s.nt || 0) + ':' + (s.rat || 1));
+    }
+    return a.join(',');
+  });
+  let precedent = null;
+  for (let appui = 0; appui < 5; appui++) {
+    assert.strictEqual(TB.ambiance.motifSons('techno'), 'techno');
+    const sig = signatureMotif();
+    const fps = TB.S.kit.v.map((kv) => ({ type: kv.type, fp: REP.empreinte(kv.type, kv) }));
+    if (precedent) {
+      let pistesChangees = 0;
+      for (let i = 0; i < 8; i++) if (sig[i] !== precedent.sig[i]) pistesChangees++;
+      assert.ok(pistesChangees >= 4, 'un appui sur MOTIF + SONS doit changer au moins 4 pistes du motif (appui ' + (appui + 1) + ' : ' + pistesChangees + ')');
+      let total = 0;
+      for (let i = 0; i < 8; i++) {
+        const d = REP.distanceEntre(fps[i].type, fps[i].fp, precedent.fps[i].fp);
+        total += d;
+        if (i >= 5) assert.ok(d > 0.05, 'piste ' + (i + 1) + ' : changement de son trop faible (' + d.toFixed(3) + ')');
+      }
+      assert.ok(total / 8 > 0.15, 'les sons d’un appui à l’autre doivent être nettement différents (distance moyenne ' + (total / 8).toFixed(3) + ')');
+    }
+    precedent = { sig, fps };
+  }
+  assert.ok(REP.anneau('motif', 'techno').length >= 4, 'la mémoire anti-répétition des motifs doit retenir les appuis');
+
   console.log('✓ tests mémoire : toutes les vérifications ont réussi');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

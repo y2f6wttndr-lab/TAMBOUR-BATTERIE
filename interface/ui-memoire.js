@@ -361,7 +361,7 @@ const MEM = (() => {
             TB.save(); UI.kitRev++; CTRL.emit('state', 'all'); draw();
             if (a) toast('MOTIF ' + a.n.toUpperCase() + ' · ' + (TB.S.pat.t[0].len | 0) + ' PAS · LES SONS NE CHANGENT PAS');
           })),
-          h('div', { class: 'pop-s' }, 'LE MOTIF DU STYLE ÉCRIT LES 8 PISTES (PAS, NOTES, ACCENTS, RAHATS) DANS LE GENRE DE L’AMBIANCE APPLIQUÉE · LES SONS NE CHANGENT PAS · ANNULER ↶ REVIENT AU MOTIF D’AVANT'));
+          h('div', { class: 'pop-s' }, 'LE MOTIF DU STYLE ÉCRIT LES 8 PISTES (PAS, NOTES, ACCENTS, RAHATS) DANS LE GENRE DE L’AMBIANCE APPLIQUÉE · VARIÉ À CHAQUE APPUI PAR L’ANTI-RÉPÉTITION (PAS, NOTES ET RAHATS DIFFÉRENTS DES APPUIS PRÉCÉDENTS) · LES SONS NE CHANGENT PAS · ANNULER ↶ REVIENT AU MOTIF D’AVANT'));
         // [MOTIF 8 PISTES AVEC SONS] même motif, mais ambiance complète du style : tempo, shuffle et sons des 8 pistes
         // (T5 comprise). La piste 5 et la texture changent uniquement pour cette variante.
         body.append(h('div', { class: 'pop-s' }, 'MOTIF 8 PISTES AVEC CHANGEMENT DES SONS'),
@@ -373,7 +373,7 @@ const MEM = (() => {
             CTRL.saveSoon(); TB.save(); UI.kitRev++; CTRL.emit('state', 'all'); draw();
             if (a) toast('MOTIF + SONS ' + a.n.toUpperCase() + ' · ' + (TB.S.pat.t[0].len | 0) + ' PAS · LES 8 SONS, LE MOTIF, LE SHUFFLE ET LE TEMPO ONT CHANGÉ');
           })),
-          h('div', { class: 'pop-s' }, 'LE MÊME MOTIF 8 PISTES DANS LE GENRE DE L’AMBIANCE, AVEC LES SONS DES 8 PISTES (LA PISTE 5 CHANGE AUSSI), LE TEMPO ET LE SHUFFLE DE CE GENRE · ANNULER ↶ REVIENT AU MOTIF, AUX SONS ET AU SHUFFLE D’AVANT (LE TEMPO RESTE CELUI DU STYLE)'));
+          h('div', { class: 'pop-s' }, 'LE MÊME MOTIF 8 PISTES DANS LE GENRE DE L’AMBIANCE, VARIÉ À CHAQUE APPUI PAR L’ANTI-RÉPÉTITION, AVEC LES SONS DES 8 PISTES (LA PISTE 5 CHANGE AUSSI), LE TEMPO ET LE SHUFFLE DE CE GENRE · CHAQUE APPUI TIRE DES SONS NETTEMENT DIFFÉRENTS DES PRÉCÉDENTS · ANNULER ↶ REVIENT AU MOTIF, AUX SONS ET AU SHUFFLE D’AVANT (LE TEMPO RESTE CELUI DU STYLE)'));
         body.append(h('div', { class: 'pop-s' }, 'L’ARPÈGE DE LA PISTE 6 (FM) EST PRÉPARÉ POUR CHAQUE AMBIANCE : ALLUMEZ-LE DANS CLAVIER › ARPÈGE.'),
           h('div', { class: 'pop-s' }, 'LES SECTIONS HIP-HOP, CLUB / ÉLECTRO ET ROCK TIRENT LEURS BATTERIES DANS LES STYLES DE GENRE (TECHNO KICK, TRAP 808, DNB SNARE…) : CES STYLES SONT AUSSI DANS STYLE (ÉCRAN D’ÉDITION), OÙ SON DANS LE STYLE EN TIRE UN AUTRE DU MÊME GENRE.'));
       }

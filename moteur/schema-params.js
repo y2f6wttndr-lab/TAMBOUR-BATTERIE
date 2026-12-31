@@ -222,6 +222,10 @@ const TB_SOUND = (() => {
     let raisons = [];
     const rep = (typeof TB_REPETITION !== 'undefined') ? TB_REPETITION : ((typeof globalThis !== 'undefined' && globalThis.TB_REPETITION) || null);
     const util = !!(rep && options && options.contexte != null);
+    // [ANTI-RÉPÉTITION FORTE] maxMin : on tire les 8 candidats valides et on garde le plus éloigné
+    // de la mémoire glissante, au lieu de s'arrêter au premier qui dépasse le seuil. Utilisé par les
+    // ambiances (MÉMOIRE › AMBIANCES) pour que le changement de sons se voie et s'entende.
+    const maxMin = !!(options && options.maxMin);
     let meilleur = null;
     for (let essai = 0; essai < 8; essai++) {
       stats.essais++;
@@ -252,7 +256,7 @@ const TB_SOUND = (() => {
       const fp = rep.empreinte(famille, kv);
       const dist = rep.distance(famille, options.contexte, fp);
       stats.candidatsValides++;
-      if (dist >= rep.seuil) {
+      if (!maxMin && dist >= rep.seuil) {
         stats.selectionsSeuil++;
         if (ancrage) stats.ancrages++;
         memoriser(kv, famille);

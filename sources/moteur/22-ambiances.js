@@ -28,14 +28,19 @@ const AMB=[
  {id:'retro8bit',n:'Rétro 8-bit',bpm:130,shuf:0,char:'sec',drums:['kick','metal','snare','hat'],fm:'orgue',tex:{type:'animal',style:'insecte',preset:'CRICKET'},pad:'cristal',arp:{mode:0,rate:5,oct:2},g:'ATMOSPHÈRE'}];
 // applique les sons d'une ambiance ; avecT5 = la piste 5 change aussi de son (motif 8 pistes avec changement des sons).
 // Le tempo et le shuffle ne sont PAS touchés ici : c'est l'appelant qui les règle pour l'ambiance complète.
+// [ANTI-RÉPÉTITION FORTE] chaque son d'ambiance est tiré en mode max-min (8 candidats, le plus éloigné de la
+// mémoire glissante TB_REPETITION) et sans ancre vers le son précédent : les styles restent ceux du genre,
+// mais deux appuis successifs sur la même ambiance donnent des sons nettement différents. Les plages des
+// pistes tonales (FM, texture, nappe, T5) sont élargies (w plus grand) pour que le changement s'entende.
+function sonAmbiance(i,style,ch,w){return randStyleControle(i,style,ch,w==null?1.35:w,false,true);}
 function ambianceSons(A,avecT5){
- A.drums.forEach((st,i)=>{if(S.kit.v[i].type!=='drum')setType(i,'drum');randStyleControle(i,st,A.char);});
- if(S.kit.v[5].type!=='fm')setType(5,'fm');randStyleControle(5,A.fm);
+ A.drums.forEach((st,i)=>{if(S.kit.v[i].type!=='drum')setType(i,'drum');sonAmbiance(i,st,A.char,1.35);});
+ if(S.kit.v[5].type!=='fm')setType(5,'fm');sonAmbiance(5,A.fm,'',1.8);
  const tt=A.tex.type;if(S.kit.v[6].type!==tt)setType(6,tt);
- if(avecT5){randStyleControle(6,A.tex.style);}   // variante 8 sons : la texture change aussi, dans son style
- else{const ok=tt==='animal'?presetAnimal(6,A.tex.preset):presetVoix(6,A.tex.preset);if(!ok)randStyleControle(6,A.tex.style);}
- if(S.kit.v[7].type!=='nappe')setType(7,'nappe');randStyleControle(7,A.pad);
- if(avecT5)randStyleControle(4,'','',1.35);
+ if(avecT5){sonAmbiance(6,A.tex.style,'',1.8);}   // variante 8 sons : la texture change aussi, dans son style
+ else{const ok=tt==='animal'?presetAnimal(6,A.tex.preset):presetVoix(6,A.tex.preset);if(!ok)sonAmbiance(6,A.tex.style,'',1.8);}
+ if(S.kit.v[7].type!=='nappe')setType(7,'nappe');sonAmbiance(7,A.pad,'',1.8);
+ if(avecT5)sonAmbiance(4,'','',1.8);
  Object.assign(arpCfg(5),A.arp);
  S.kit.amb=A.id;   // [MOTIF DU STYLE] le genre de l'ambiance : c'est lui que reprend le motif du style
  applyParams();emit({type:'ambiance',id:A.id});emit({type:'arp',v:5});return A.id;}

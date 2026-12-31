@@ -8,6 +8,12 @@ tonalité et grain. Les formules sont propres à chaque famille (batterie, voix,
 animal, nappe, FM, 303, bassline, acoustique, TTS, échantillon), avec repli
 générique pour un module non prévu.
 
+Pour les motifs d'ambiance, `empreinteMotif(S.pat.t)` résume les 8 pistes en
+six dimensions : kick, percussion + caisse claire, hats (dont rahats), basse,
+texture et nappe (densité, syncope, position moyenne, variété des notes). Le
+bourdon T5, identique dans tous les genres, n'y entre pas. Le contexte de
+l'anneau est l'identifiant du genre (`techno:motif`, `trap:motif`…).
+
 La distance est une euclidienne pondérée par famille (`POIDS`) ; les poids
 renforcent notamment la tonalité sur la batterie et la voix, le grain sur
 l'animal, le centre et la tonalité sur les basses.
@@ -27,6 +33,19 @@ l'animal, le centre et la tonalité sur les basses.
   5. l'anneau et la mémoire d'ancres ne retiennent que le son choisi.
 - Le seuil est **0,003** après calibration (valeur initiale du plan : 0,18,
   trop haute pour l'espace de paramètres réel ; voir E5).
+- **Ambiances (max-min forte)** : `randStyleControle` accepte un 6e argument
+  `fort`. `sources/moteur/22-ambiances.js` l'active pour les sons d'ambiance :
+  les 8 candidats sont tirés, l'ancre de continuité vers le son précédent est
+  effacée, et `TB_SOUND.tenter` retient le candidat le plus éloigné de la
+  mémoire glissante (`options.maxMin`) au lieu du premier au-dessus du seuil.
+  Les plages FM, texture, nappe et T5 sont élargies (`w = 1,8`). Deux appuis
+  successifs sur MOTIF + SONS · 8 PISTES donnent donc des sons nettement
+  différents, ce que vérifie `outils/tester-memoire.js`.
+- **Motifs d'ambiance** : `ambientMotif` tire 6 variantes de la figure du genre
+  (pas faibles retirés ou ajoutés, fantômes, fills de fin, notes de basse /
+  texture / nappe déplacées dans la gamme, rahats variés), calcule leur
+  `empreinteMotif`, et retient celle dont la distance au motif le plus proche
+  de l'anneau du genre est maximale. Le motif retenu entre dans l'anneau.
 - Les presets humains `presetAnimal`, `presetVoix` et `presetModule` alimentent
   aussi la mémoire via `memoirePreset` ; les presets internes utilisés pendant
   un tirage ne sont pas comptés deux fois.
@@ -56,7 +75,8 @@ aurait été un autre refactor sans gain démontré par cet audit.
 | Ambiances | branchées par `randStyleControle` |
 | Presets humains | branchés par `memoirePreset` |
 | Échantillons | branchés via le proxy source/lecture/filtre/enveloppe |
-| Motifs (`genTrack`, `genAll`) | exempts : ce sont des rythmes, pas des sons |
+| Motifs d'ambiance (`ambientMotif`, boutons MOTIF et MOTIF + SONS) | branchés par `empreinteMotif` + sélection max-min (anneau `<genre>:motif`) |
+| Motifs aléatoires (`genTrack`, `genAll`) | exempts : ce sont des rythmes, pas des sons |
 | Notes DJ et modes automatiques | exemptes ; `modes.randB` passe par `randClone` |
 | Fredonnement → MIDI | exempt : hauteur mélodique, pas de tirage de son |
 | DSP / worklets (`Math.random`) | hors périmètre ; 50 occurrences restantes |
@@ -109,6 +129,8 @@ des tirages. La sélection de production est mesurée par E5.
 ## Limites assumées
 
 - Aucun test d'écoute subjective des 500 séries ni validation iPad.
+- L'anti-répétition des motifs d'ambiance est mesurée par les tests mémoire
+  (variation des 8 pistes et de l'anneau), pas par l'audit E5 des sons.
 - Le seuil 0,003 est calibré dans l'espace d'empreinte ; il n'a pas été validé
   perceptivement.
 - Les mémoires sont par piste/famille et ne sont pas partagées entre pistes ;

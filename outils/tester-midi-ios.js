@@ -90,5 +90,30 @@ vm.runInContext(src, ctx, { filename: 'midi-ios.js' });
   assert.deepStrictEqual(recus, [[0xF8], [0xF0, 0x7D, 0x54, 0x4D, 0x43, 0x31, 0xF7], [0x90, 60, 100]],
     'un SysEx à cheval sur deux paquets, avec horloge intercalée, est recollé avant la note suivante');
 
+  // Les paquets CoreMIDI longs dépassent 256 octets : le pont doit conserver
+  // tous les octets, même lorsque la fin du SysEx partage son paquet avec une note.
+  const corpsLong = Array.from({ length: 600 }, (_, i) => (i % 127) + 1);
+  const sysExLong = [0xF0, ...corpsLong, 0xF7];
+  recus.length = 0;
+  envoyer(sysExLong.slice(0, 300));
+  envoyer(sysExLong.slice(300));
+  assert.deepStrictEqual(recus, [sysExLong],
+    'un SysEx de plus de 256 octets, coupé entre deux paquets, doit arriver entier');
+
+  recus.length = 0;
+  envoyer(sysExLong.slice(0, 300));
+  envoyer([...sysExLong.slice(300), 0x90, 36, 100]);
+  assert.deepStrictEqual(recus, [sysExLong, [0x90, 36, 100]],
+    'la note qui suit un long SysEx dans le même paquet ne doit pas être avalée');
+
+  ctx.window.TambourMIDI.reinitialiserCompteurs();
+  envoyer([0x90, 36, 100, 0x90, 38, 100]);
+  envoyer([0x80, 36, 0, 0x90, 38, 0]);
+  assert.deepStrictEqual(
+    { ...ctx.window.TambourMIDI.compteurs },
+    { paquets: 2, noteOn: 2, noteOff: 2, sysex: 0, autres: 0 },
+    'les compteurs doivent séparer les note-on, les note-off et un note-on de vélocité nulle'
+  );
+
   console.log('✓ pont MIDI iOS : paquets découpés, START/STOP livrés avec l’horloge');
 })().catch((e) => { console.error(e); process.exit(1); });

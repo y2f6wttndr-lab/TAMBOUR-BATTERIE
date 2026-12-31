@@ -42,6 +42,9 @@ echo "── vérification des sources"
 node outils/assembler.js --check
 node outils/verifier.js
 
+echo "── test du lecteur MIDI natif (CoreMIDI)"
+bash scripts/tester-midi-natif.sh
+
 echo "── dossier web/"
 rm -rf web out build
 mkdir -p web
@@ -83,6 +86,9 @@ if [ -f package-lock.json ]; then
 else
   npm install --no-audit --no-fund
 fi
+
+echo "── version du module MIDI natif"
+node outils/verifier-midi-natif.js
 
 echo "── projet iOS (Swift Package Manager)"
 if [ "${REFAIRE_IOS:-0}" = "1" ]; then rm -rf ios; fi
@@ -149,9 +155,11 @@ xcodebuild -project App.xcodeproj -scheme App \
 STATUT=$?
 if [ "$STATUT" -ne 0 ]; then
   echo "── reprise avec la cible App (sans schéma)"
+  # -target n'accepte pas -derivedDataPath (réservé aux schémas) : on fixe SYMROOT
+  # pour déposer le produit au même endroit que la compilation par schéma.
   xcodebuild -project App.xcodeproj -target App \
     -configuration Release -sdk iphoneos \
-    -derivedDataPath "$ROOT/build" \
+    SYMROOT="$ROOT/build/Build/Products" OBJROOT="$ROOT/build/Build/Intermediates.noindex" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
     PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
     CURRENT_PROJECT_VERSION="$BUILD_NUMBER" MARKETING_VERSION="$MARKETING_VERSION" \
@@ -191,6 +199,7 @@ shasum -a 256 "out/${APP_NAME}.ipa" | tee "out/SHA256SUMS" "out/SHA256SUMS-${ROL
   echo "version=${MARKETING_VERSION}"
   echo "build=${BUILD_NUMBER}"
   echo "commit=$(git rev-parse --short HEAD 2>/dev/null || echo 'sans-git')"
+  echo "midi_natif=$(node outils/verifier-midi-natif.js --court)"
   echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "xcode=$(xcodebuild -version | head -1)"
   echo "signature=aucune"

@@ -218,8 +218,9 @@ function applyParams(){
 const LATK='tambour5.latence.v3',LATH={min:0,normale:'interactive',stable:'balanced',large:'playback'},LATD='stable';
 function latPref(){try{const v=STORE.lireTexte(LATK);return v in LATH?v:LATD;}catch(e){return LATD;}}
 function setLatPref(v){try{STORE.ecrireTexte(LATK,v);}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }}
-// [ÉCO] mode léger pour les iPad qui crépitent (iPad mini, Air 2) : moteur à 24 kHz, grand tampon, drive sans suréchantillonnage,
+// [ÉCO] mode léger pour les iPad qui crépitent (iPad mini, Air 2) : grand tampon, drive sans suréchantillonnage,
 // réverbe de 1,6 s au plus, 4 voix par synthé au plus. Lu au démarrage du son (il faut relancer). Les rendus WAV restent en qualité pleine.
+// [FRÉQUENCE] aucune fréquence n'est imposée par l'app : Web Audio suit celle que l'iPad accorde (22 050 Hz ici).
 // [QUALITÉ] trois niveaux, du plus léger au plus lourd : 0 BASSE (= ÉCO), 1 MOYENNE, 2 HAUTE. Lu au démarrage du son (il faut relancer).
 const ECOK='tambour5.eco',QK='tambour5.qualite',QN=['basse','moyenne','haute'];
 function qualPref(){try{const v=STORE.lireTexte(QK);const i=QN.indexOf(v);if(i>=0)return i;if(STORE.lireTexte(ECOK)==='1')return 0;}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }return 2;}
@@ -227,7 +228,7 @@ let QUAL=qualPref();let ECO=QUAL===0,MOY=QUAL===1;
 function setQual(q){q=Math.max(0,Math.min(2,q|0));try{STORE.ecrireTexte(QK,QN[q]);}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }}// s'applique au prochain démarrage du son
 function setEco(b){setQual(b?0:2);}
 const AIR2K='tambour5.air2';let AIR2=(()=>{try{return STORE.lireTexte(AIR2K)==='1';}catch(e){return false;}})();
-// [AIR 2] Première ouverture : l'Air 2 reçoit ÉCO (24 kHz, tampon playback) si rien n'a encore été choisi.
+// [AIR 2] Première ouverture : l'Air 2 reçoit ÉCO (tampon playback) si rien n'a encore été choisi.
 // Appelé avant tampon() et init(), car le tampon natif et le contexte lisent déjà ces préférences. Un choix
 // valide, même égal aux anciennes valeurs par défaut, n'est jamais remplacé ; une préférence absente est complétée.
 async function preparerDefautsAppareil(){
@@ -329,7 +330,8 @@ async function init(){if(LIVE)return TB;
  // ils gardent la valeur du chargement, comme avant.
  QUAL=qualPref();ECO=QUAL===0;MOY=QUAL===1;
  await sessionLecture();
- const AC=window.AudioContext||window.webkitAudioContext;let c;const lh=latPref();let tsr=0;try{const t=JSON.parse(STORE.lireTexte('tambour5.audio.test')||'{}');tsr=t.sr|0;}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }const co=ECO?{latencyHint:'playback',sampleRate:24000}:{latencyHint:LATH[lh]};if(tsr)co.sampleRate=tsr;try{c=new AC(co);}catch(e){try{const co2=Object.assign({},co);delete co2.sampleRate;c=new AC(co2);}catch(e2){c=new AC();}}
+ // [FRÉQUENCE] aucun sampleRate demandé : l'iPad décide (22 050 Hz sur cet iPad) et Safari peut ignorer l'option. Tout le moteur lit ctx.sampleRate après création.
+ const AC=window.AudioContext||window.webkitAudioContext;let c;const lh=latPref();const co=ECO?{latencyHint:'playback'}:{latencyHint:LATH[lh]};try{c=new AC(co);}catch(e){c=new AC();}
  loadRC(c);if(!GOV.t)GOV.t=setInterval(govTick,500);await loadWorklet(c);sondeMoteur(c);LIVE=buildGraph(c);use(LIVE);brancherHorlogeAudio(c);lfoSt.t=ctx.currentTime;syncKinds();for(let i=0;i<NV;i++)if(KIND[i]!='drum'&&!playerOf(i))mkNode(i);applyParams();actApply();
  for(const id in MODS)if(MODS[id].player&&MODS[id].player.init)try{MODS[id].player.init(API);}catch(e){console.warn(e);}
  dmqDemarre();   // [DÉMASQUAGE] EQ entre les pistes (28-demasquage.js), si le kit l'a allumée

@@ -812,10 +812,10 @@
  * un contexte déjà réglé, exactement comme le faisait init() dans 04-audio.js.
  *
  * Qualités (comme l'application) :
- *   'basse'   → 24 kHz, tampon « playback », drive sans suréchantillonnage,
+ *   'basse'   → fréquence réelle de l'iPad, tampon « playback », drive sans suréchantillonnage,
  *               réverbération courte, 4 voix par synthé (iPad anciens)
- *   'moyenne' → taux natif, tampon « balanced », 8 voix par synthé
- *   'haute'   → taux natif, tampon « balanced »
+ *   'moyenne' → fréquence réelle de l'iPad, tampon « balanced », 8 voix par synthé
+ *   'haute'   → fréquence réelle de l'iPad, tampon « balanced »
  *
  * Licence : GPL-3.0 (voir CREDITS.md).
  */
@@ -837,7 +837,7 @@
       nom: q,
       eco: q === 'basse',
       moyenne: q === 'moyenne',
-      sampleRate: q === 'basse' ? 24000 : null,
+      sampleRate: null,
       polyphonieMax: q === 'basse' ? 4 : q === 'moyenne' ? 8 : 0,
       reverberationMax: q === 'basse' ? 1.6 : q === 'moyenne' ? 3 : 0,
       surEchantillonnage: q !== 'basse',
@@ -849,11 +849,10 @@
     if (opts.contexte) return opts.contexte;
     const AC = G.AudioContext || G.webkitAudioContext;
     if (!AC) throw new Error('AudioContext indisponible : moteur audio impossible');
-    const q = optionsQualite(opts.qualite);
     const latence = opts.latenceHint || (LATENCES[opts.latence] != null ? LATENCES[opts.latence] : 'balanced');
-    // un taux explicite (panneau AUDIO) prime sur le preset de qualité ; sinon la
-    // qualité « basse » garde son 24 kHz historique
-    const taux = opts.sampleRate || (q.eco ? q.sampleRate : null);
+    // un taux explicite reste possible pour les essais/rendus ; en direct, aucun taux n'est
+    // imposé : Web Audio suit la fréquence réelle de l'iPad
+    const taux = opts.sampleRate || null;
     const reglages = {};
     if (latence) reglages.latencyHint = latence;
     if (taux) reglages.sampleRate = taux;
@@ -878,7 +877,6 @@
     estHorsLigne: (c) => !!(G.OfflineAudioContext && c instanceof G.OfflineAudioContext),
   });
 })(globalThis);
-
 /* ===================== noyau/worklet.js ===================== */
 /* TAMBOUR — moteur audio isolé · CHARGEMENT DU WORKLET
  *

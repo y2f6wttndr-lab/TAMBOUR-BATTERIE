@@ -640,11 +640,10 @@ const UI = (() => {
     } catch (e) { /* rien */ }
     return false;
   }
-  // [TAMPON] le tampon de sortie d'iOS suit RÉGLAGES › AUDIO › LATENCE. Le moteur web d'iOS 15 impose sinon 128 échantillons
-  // (2,9 ms) : trop court pour un vieil iPad, le son décroche en rafale et sonne saturé. Le module natif DEMANDE la préférence
-  // à iOS ; il ne désactive JAMAIS la session active de WebKit (setActive(false) : assertion WebKit, coupure, plantage).
-  // La valeur accordée est celle que iOS décide : on l'affiche, sans forcer et sans changer la qualité tout seul.
-  // [CRAQUEMENTS] tailles revues : TRÈS STABLE = 23 ms, STABLE = 12 ms, NORMALE = 9 ms.
+  // [TAMPON] le module natif DEMANDE une préférence de latence à iOS ; iOS/WebKit décide et peut l'ignorer.
+  // Aucune taille en échantillons et aucune fréquence ne sont imposées depuis le banc d'essai : la valeur
+  // obtenue (ioBufferDuration × sampleRate) est celle qui compte et elle est affichée.
+  // [CRAQUEMENTS] tailles revues : TRÈS STABLE = 23 ms, STABLE = 12 ms, NORMALE = 9 ms, MINIMALE = laissé à iOS.
   const TAMPON_MS = { min: 0, normale: 9, stable: 12, large: 23 };
   U.tamponInfo = null;
   let tamponEnCours = null;
@@ -652,15 +651,15 @@ const UI = (() => {
     const NP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
     if (!NP || !NP.audioBuffer) return Promise.resolve(null);
     if (!force && tamponEnCours) return tamponEnCours;
-    let ms = 0, frames = 0, sr = 0;
-    try { const t = JSON.parse(STORE.lireTexte('tambour5.audio.test') || '{}'); frames = t.frames | 0; sr = t.sr | 0; } catch (e) { /* rien */ }
+    let ms = 0;
     try { ms = TAMPON_MS[TB.latency.get()] || 0; } catch (e) { /* rien */ }
-    if (frames && sr) ms = frames / sr * 1000;   // banc d'essai : taille en échantillons
-    if (coupe('tamponNatif')) { ms = 0; frames = 0; sr = 0; }   // [SUSPECTS] 0 = « laisser iOS » : le natif ne redemande plus rien
-    const pr = NP.audioBuffer({ ms, frames, sampleRate: sr, force: !!force }).then((r) => {
-      U.tamponInfo = { demande: ms, frames: frames || null, obtenu: r && r.tamponMs, obtenuFrames: r && r.frames, frequence: r && r.frequence, frequenceDemandee: sr || null, latenceSortieMs: r && r.latenceSortieMs, bluetooth: !!(r && r.bluetooth) };
+    if (coupe('tamponNatif')) ms = 0;   // [SUSPECTS] 0 = « laisser iOS » : le natif ne redemande plus rien
+    const pr = NP.audioBuffer({ ms, force: !!force }).then((r) => {
+      const obtenu = r && r.tamponMs != null ? r.tamponMs : null;
+      const frequence = r && r.frequence != null ? r.frequence : null;
+      U.tamponInfo = { demande: ms, frames: null, obtenu, obtenuFrames: obtenu != null && frequence ? Math.round(obtenu / 1000 * frequence) : null, frequence, frequenceDemandee: null, latenceSortieMs: r && r.latenceSortieMs, bluetooth: !!(r && r.bluetooth) };
       avertirSortie();
-      if (typeof DEV !== 'undefined') DEV.note('son', 'tampon demandé ' + (frames && sr ? frames + ' éch. @ ' + sr + ' Hz' : (ms || 'par iOS') + (ms ? ' ms' : '')) + (force ? ' · RÉAPPLIQUÉ' : '') + ' · obtenu ' + (r && r.tamponMs != null ? r.tamponMs.toFixed(1) + ' ms' : '?') + (r && r.frequence != null ? ' @ ' + Math.round(r.frequence) + ' Hz' : ''));
+      if (typeof DEV !== 'undefined') DEV.note('son', 'tampon demandé ' + (ms || 'par iOS') + (ms ? ' ms' : '') + (force ? ' · RÉAPPLIQUÉ' : '') + ' · obtenu ' + (obtenu != null ? obtenu.toFixed(1) + ' ms' : '?') + (frequence != null ? ' @ ' + Math.round(frequence) + ' Hz' : ''));
       return r;
     }).catch(() => null);
     if (!force) { tamponEnCours = pr; pr.then(() => { if (tamponEnCours === pr) tamponEnCours = null; }); }

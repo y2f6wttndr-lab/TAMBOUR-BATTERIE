@@ -635,30 +635,23 @@ if (typeof module !== 'undefined' && module.exports) module.exports = ETAT;
   function viderMessage() { paquet.enCours = null; paquet.attendus = 0; }
 
   var sourceMessage = null;
-  function estSmcNom(nom) { return /smc/i.test(String(nom || '')); }
-  function estReseauNom(nom) { return isVirtual(nom) && !estSmcNom(nom); }
   function emettreMessage(bytes, deviceNumber) {
-    var target = null, ecoute = [];
-    for (var k = 0; k < opened.length; k++) if (opened[k].state === 'connected' && opened[k]._hasMidiListener()) ecoute.push(opened[k]);
-    if (!ecoute.length) return;
+    var target = null;
     var d = deviceNumber === undefined ? sourceMessage : deviceNumber;
     if (typeof d === 'number' && d >= 0) {
-      for (var j = 0; j < ecoute.length; j++) if (ecoute[j].index === d) { target = ecoute[j]; break; }
+      for (var j = 0; j < opened.length; j++) {
+        if (opened[j].state === 'connected' && opened[j]._hasMidiListener() && opened[j].index === d) { target = opened[j]; break; }
+      }
     }
-    // [ROUTAGE PAR CONTENU] quand le numéro natif est absent ou ne colle pas :
-    //  - les SysEx (dont le Mackie étendu du Pi) vont à une entrée réseau/virtuelle non SMC ;
-    //  - les messages de surface (pitch bend, CC, notes) vont à une entrée SMC.
-    // C'est ce qui permet au Pi et au SMC de fonctionner ensemble sans se les attribuer à tort.
-    var sysex = bytes && bytes.length && bytes[0] === 0xF0;
-    var smcs = ecoute.filter(function (p) { return estSmcNom(p.name); });
-    var reseaux = ecoute.filter(function (p) { return estReseauNom(p.name); });
-    if (sysex) {
-      if (!target || !estReseauNom(target.name)) target = reseaux.length ? reseaux[reseaux.length - 1] : null;
-    } else if (smcs.length && bytes && bytes[0] < 0xF8) {
-      if (!target || !estSmcNom(target.name)) target = (typeof d === 'number' && smcs.filter(function (p) { return p.index === d; })[0]) || smcs[smcs.length - 1];
+    // Repli : si le numéro fourni par le natif ne correspond à aucun port ouvert (ou si un ancien
+    // plugin natif n'envoie pas « device »), remettre au dernier port ouvert comme avant le fork.
+    // Ne jamais laisser un message tomber dans le vide : c'est ce qui rendait l'iPad 6 muet.
+    if (!target) {
+      for (var i = opened.length - 1; i >= 0; i--) {
+        if (opened[i].state === 'connected' && opened[i]._hasMidiListener()) { target = opened[i]; break; }
+      }
     }
-    // Dernier filet : ne jamais laisser tomber un message ; reprendre la dernière entrée qui écoute.
-    if (!target) target = ecoute[ecoute.length - 1];
+    if (!target) return;
     if (!target) return;
     target.dispatchEvent({ type: 'midimessage', data: bytes, timeStamp: performance.now(), receivedTime: performance.now() });
   }

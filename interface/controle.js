@@ -22,6 +22,9 @@ const ST = {
   // [SYNCHRO] une seule autorité, choisie par l'utilisateur : 'off', 'link', 'midi-send' ou 'midi-receive'.
   // Les anciens champs clockIn / clockOut ne sont plus conservés : ils servent uniquement à la migration ci-dessous.
   syncMode: 'off',
+  // [SYNCHRO · RÔLE] maître/esclave, commun à MIDI et LINK. Pour MIDI, le mode actif (SEND/RECEIVE)
+  // fixe le rôle ; pour LINK, le rôle est transmis dans les messages de session.
+  syncRole: 'master',
   sonsDecoupe: 'auto',   // [LOOP → PADS] découpe du loop en CLAVIER : 'auto' (attaques analysées) ou 2, 4, 8, 16, 32, 64 morceaux égaux
   matPads: 64, matPage: 0,   // [PADS PAR PAGE] matrice sample : 8, 16 ou 64 pads carrés par page et page courante
   pos: [-1, -1, -1, -1, -1, -1, -1, -1], flash: [0, 0, 0, 0, 0, 0, 0, 0], regSection: 'role', cubeCols: null,
@@ -547,7 +550,7 @@ const CTRL = (() => {
   function saveUI() {
     try {
       const o = { sel: ST.sel, smc: ST.smc, smcNames: ST.smcNames, styles: ST.styles, chars: ST.chars, light: ST.light, autoSmc: ST.autoSmc, smcProfile: ST.smcProfile, smcSwap: ST.smcSwap,
-        syncMode: ST.syncMode, userMute: ST.userMute, kbZone: ST.kbZone, kbZonePage: ST.kbZonePage, kbPin: ST.kbPin, kbCouleur: ST.kbCouleur, auView: ST.auView, ctrls: ST.ctrls, ledMode: ST.ledMode, ledHold: ST.ledHold, pfxPage: ST.pfxPage, metro: ST.metro, clavSeq: ST.clavSeq, clavSeqPage: ST.clavSeqPage, sonsDecoupe: ST.sonsDecoupe, matPads: ST.matPads, matPage: ST.matPage,
+        syncMode: ST.syncMode, syncRole: ST.syncRole, userMute: ST.userMute, kbZone: ST.kbZone, kbZonePage: ST.kbZonePage, kbPin: ST.kbPin, kbCouleur: ST.kbCouleur, auView: ST.auView, ctrls: ST.ctrls, ledMode: ST.ledMode, ledHold: ST.ledHold, pfxPage: ST.pfxPage, metro: ST.metro, clavSeq: ST.clavSeq, clavSeqPage: ST.clavSeqPage, sonsDecoupe: ST.sonsDecoupe, matPads: ST.matPads, matPage: ST.matPage,
         mpage: ST.mpage, mixBank: ST.mixBank, tips: ST.tips, barBas: ST.barBas, hideT: ST.hideT, projet: ST.projet, ecran: ST.ecran, grille: ST.grille, onde: ST.onde, fxView: ST.fxView, fxEng: ST.fxEng, netOut: ST.netOut, persoId: ST.persoId, knobXY: ST.knobXY, xyA: ST.xyA, xyHold: ST.xyHold, p4mode: ST.p4mode, p4b: ST.p4b, ecranStyle: ST.ecranStyle, ech: ST.ech, kbOct: ST.kbOct, jeu: ST.jeu, netMode: ST.netMode, quatreAuto: ST.quatreAuto, padMirror: ST.padMirror,
         entrees: ST.entrees, veille: ST.veille, facade: ST.facade, fondEcran: ST.fondEcran, cubeCols: ST.cubeCols,   // options SANS MIDI, veille de l'iPad, couleur de façade, fond des écrans, couleurs de l'écran 3D
         fre: ST.fre,                                                  // FREDONNE : entrée micro choisie, rôle, gain, sons appris
@@ -573,6 +576,12 @@ const CTRL = (() => {
         ST.syncMode = modeSynchroMigre(o, linkActif);
         saveSoon();   // après l'import des affectations MIDI, plus bas dans cette même fonction
       }
+      // [SYNCHRO · RÔLE] le mode MIDI fixe le rôle (SEND = maître, RECEIVE = esclave) ; pour LINK,
+      // on reprend le rôle sauvegardé, sinon l'ancien linkRole ('esclave' / 'maitre' / 'bi').
+      ST.syncRole = o.syncRole === 'slave' || o.syncRole === 'master' ? o.syncRole
+        : o.linkRole === 'esclave' ? 'slave' : 'master';
+      if (ST.syncMode === 'midi-send') ST.syncRole = 'master';
+      else if (ST.syncMode === 'midi-receive') ST.syncRole = 'slave';
       // [ROTATION] une seule fois : les copies installées avant la rotation automatique gardaient p4mode 'oui'
       // (portrait forcé, y compris à plat). On repasse ce réglage en AUTO pour que l'iPad puisse pivoter ;
       // ensuite le choix de l'utilisateur (AUTO / TOUJOURS / JAMAIS) reste tel quel.

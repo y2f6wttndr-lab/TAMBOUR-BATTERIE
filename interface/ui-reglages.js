@@ -4,7 +4,7 @@
 const REG = (() => {
   'use strict';
   const { h, key, press, drag, pop, pbtn, seg, toast } = UI;
-  const SECTIONS = [['role', 'RÔLE'], ['skin', 'APPARENCE'], ['sync', 'SYNCHRO'], ['audio', 'AUDIO'], ['midi', 'MIDI'], ['learn', 'AFFECTATIONS'], ['pages', 'PAGES SMC'], ['mapping', 'MAPPING'], ['memoire', 'MÉMOIRE'], ['manettes', 'MANETTES'], ['emp16', 'EMP-16'], ['dev', 'DÉVELOPPEUR'], ['aide', 'AIDE']];
+  const SECTIONS = [['role', 'RÔLE'], ['sauvegarde', 'SAUVEGARDE'], ['skin', 'APPARENCE'], ['sync', 'SYNCHRO'], ['audio', 'AUDIO'], ['midi', 'MIDI'], ['learn', 'AFFECTATIONS'], ['pages', 'PAGES SMC'], ['mapping', 'MAPPING'], ['memoire', 'MÉMOIRE'], ['manettes', 'MANETTES'], ['emp16', 'EMP-16'], ['dev', 'DÉVELOPPEUR'], ['aide', 'AIDE']];
   let body = null, live = [], cur = null, rev = -1;
   const keys = {};
   // [VERSIONS RYTHME / SYNTHÉ] ces rôles à liste blanche de sons n'ont pas le module DJ :
@@ -86,6 +86,36 @@ const REG = (() => {
       } else out.push(h('p', { class: 'rpara' }, 'Les rôles fournis ne se modifient pas : copiez-en un pour le régler à votre goût.'));
       return out;
     },
+    // [RÉGLAGES · SAUVEGARDE] un seul geste enregistre TOUS les réglages de l'appli pour le prochain
+    // démarrage. L'instantané est réappliqué par store.js avant le chargement des autres modules.
+    sauvegarde() {
+      const etat = h('span', { class: 'rtxt' });
+      const montrer = () => {
+        const e = STORE.reglagesEtat();
+        etat.textContent = e.actif
+          ? 'DERNIER ENREGISTREMENT ' + new Date(e.date).toLocaleString('fr-FR') + ' · ' + e.n + ' RÉGLAGES'
+          : 'AUCUNE SAUVEGARDE DES RÉGLAGES';
+      };
+      montrer();
+      const enregistrer = () => {
+        // Les réglages qui vivent hors de l'interface sont d'abord figés depuis l'état courant.
+        try { if (typeof TB !== 'undefined' && TB.qualite) STORE.ecrireTexte('tambour5.qualite', ['basse', 'moyenne', 'haute'][TB.qualite.idx()]); } catch (e) { /* rien */ }
+        try { if (typeof TB !== 'undefined' && TB.latency) STORE.ecrireTexte('tambour5.latence.v3', TB.latency.get()); } catch (e) { /* rien */ }
+        try { if (typeof KEYS !== 'undefined' && KEYS.sauver) KEYS.sauver(); } catch (e) { /* rien */ }
+        try { CTRL.saveUI(); } catch (e) { if (typeof journal !== 'undefined' && journal.avertir) journal.avertir('reglages', e); }
+        const r = STORE.reglagesSauver();
+        if (r && r.ok) {
+          toast('TOUS LES RÉGLAGES ENREGISTRÉS (' + r.n + ') · ACTIFS AU PROCHAIN DÉMARRAGE');
+          if (typeof DEV !== 'undefined' && DEV.note) DEV.note('réglages', 'sauvegarde manuelle : ' + r.n + ' réglages, ' + r.octets + ' caractères');
+        } else toast('SAUVEGARDE DES RÉGLAGES IMPOSSIBLE' + (r && r.erreur ? ' : ' + r.erreur : ''));
+        open('sauvegarde');
+      };
+      return [
+        line('SAUVEGARDER TOUS LES RÉGLAGES', btn('ENREGISTRER TOUS LES RÉGLAGES', enregistrer, 'on'), etat),
+        h('p', { class: 'rpara' }, 'UN SEUL GESTE ENREGISTRE TOUS LES RÉGLAGES DE L’APPLI SUR CET iPAD : INTERFACE, APPARENCE, AUDIO, LATENCE, QUALITÉ, MIDI, SYNCHRO, MAPPING, AFFECTATIONS, CLAVIER, DÉVELOPPEUR. ILS SONT RÉAPPLIQUÉS AUTOMATIQUEMENT AU DÉMARRAGE SUIVANT, AVANT LE CHARGEMENT DE L’INTERFACE.'),
+        h('p', { class: 'rnote' }, 'LE PROJET (MOTIFS, SONS, TEMPO) ET LES BIBLIOTHÈQUES RESTENT SAUVEGARDÉS À PART. LA SAUVEGARDE DES RÉGLAGES SUIT ENSUITE CHAQUE MODIFICATION ; UN ÉCHEC D’ÉCRITURE EST SIGNALÉ. ELLE EST CONSERVÉE TANT QUE L’APP RESTE INSTALLÉE SUR L’iPAD : UNE SUPPRESSION COMPLÈTE DE L’APP L’EFFACE (iOS), COMME LE PROJET.')
+      ];
+    },
     // [SKINS] choix et skins perso (couleurs, image de fond) ; aperçu immédiat
     skin() {
       const out = [], S0 = SKIN.get(SKIN.cur());
@@ -160,16 +190,26 @@ const REG = (() => {
       if (typeof COLORS !== 'undefined') out.push(...COLORS.panel({ line }));
       return out;
     },
-    // [SYNCHRO] un seul mode actif à la fois : OFF, LINK, MIDI SEND ou MIDI RECEIVE.
-    // SYNCHRO.setMode coupe l'ancienne autorité avant d'activer la nouvelle (voir ui-link.js).
+    // [SYNCHRO] deux choix : MIDI ou LINK, et MAÎTRE ou ESCLAVE. Le mode stocké reste
+    // 'off', 'link', 'midi-send' ou 'midi-receive' ; syncRole garde le rôle.
     sync() {
       const st = h('span', { class: 'rtxt' }), ap = h('span', { class: 'rtxt' }), clk = h('span', { class: 'rtxt' });
-      let sBusy = false, modeBusy = false;
+      let sBusy = false, modeBusy = false, roleBusy = false;
       const setSel = (el, k) => { [...el.children].forEach((c, i) => c.classList.toggle('on', i === k)); };
-      const modeSeg = seg(['OFF', 'LINK', 'MIDI SEND', 'MIDI RECEIVE'], Math.max(0, MODES_SYNCHRO.indexOf(ST.syncMode)), async (v) => {
+      const sourceDe = (m) => (m === 'link' ? 'link' : (m === 'midi-send' || m === 'midi-receive') ? 'midi' : 'off');
+      const roleDe = () => (ST.syncRole === 'slave' ? 'slave' : 'master');
+      const SOURCES = ['off', 'midi', 'link'];
+      const sourceSeg = seg(['OFF', 'MIDI', 'LINK'], SOURCES.indexOf(sourceDe(ST.syncMode)), async (v) => {
         modeBusy = true;
-        if (!(await SYNCHRO.setMode(MODES_SYNCHRO[v]))) toast((SYNCHRO.error || 'CHANGEMENT DE MODE IMPOSSIBLE').toUpperCase());
+        const src = SOURCES[v];
+        const mode = src === 'link' ? 'link' : src === 'midi' ? (roleDe() === 'slave' ? 'midi-receive' : 'midi-send') : 'off';
+        if (!(await SYNCHRO.setMode(mode))) toast((SYNCHRO.error || 'CHANGEMENT DE MODE IMPOSSIBLE').toUpperCase());
         modeBusy = false; open('sync');
+      });
+      const roleSeg = seg(['MAÎTRE', 'ESCLAVE'], roleDe() === 'slave' ? 1 : 0, async (v) => {
+        roleBusy = true;
+        if (!(await SYNCHRO.setRole(v ? 'slave' : 'master'))) toast((SYNCHRO.error || 'CHANGEMENT DE RÔLE IMPOSSIBLE').toUpperCase());
+        roleBusy = false; open('sync');
       });
       const syncSeg = seg(['NON', 'OUI'], LINK.startStop ? 1 : 0, async (v) => {
         sBusy = true;
@@ -181,13 +221,18 @@ const REG = (() => {
       dec.addEventListener('input', () => { LINK.setOffset(+dec.value); decV.textContent = LINK.offset + ' ms'; });
       live.push(() => {
         const s = LINK.state, n = s ? (s.peers | 0) : 0;
-        const mode = ST.syncMode;
-        const etat = NOMS_SYNCHRO[mode] || 'OFF';
+        const mode = ST.syncMode, role = roleDe();
+        const source = sourceDe(mode);
+        const etat = source === 'off' ? 'OFF' : source === 'link' ? 'LINK ' + (role === 'slave' ? 'ESCLAVE' : 'MAÎTRE') : 'MIDI ' + (role === 'slave' ? 'ESCLAVE' : 'MAÎTRE');
         if (mode === 'link') {
           if (!LINK.available) st.textContent = etat + ' · INDISPONIBLE ICI (APP iPAD SEULEMENT)';
           else if (!s) st.textContent = etat + ' · DÉMARRAGE…';
           else if (!s.enabled) st.textContent = etat + ' · ARRÊTÉ';
-          else st.textContent = etat + ' · ACTIF';
+          else {
+            st.textContent = etat + ' · ACTIF';
+            if (role === 'slave') st.textContent += s.masterId ? ' · SUIT LE MAÎTRE' : ' · EN ATTENTE DU MAÎTRE';
+            else if (s.conflit) st.textContent += ' · AUTRE MAÎTRE DÉTECTÉ';
+          }
           if (s && s.enabled && s.error) st.textContent += ' · ' + String(s.error).toUpperCase();
         } else if (mode === 'midi-receive') {
           const src = MIDI.syncSource;
@@ -196,7 +241,8 @@ const REG = (() => {
         else st.textContent = etat + ' · AUCUNE SYNCHRO';
         ap.textContent = !LINK.available ? 'APP iPAD SEULEMENT' : !s ? '—' : n === 0 ? 'AUCUN APPAREIL' : n === 1 ? '1 APPAREIL' : n + ' APPAREILS';
         if (s && s.enabled && n) ap.textContent += ' · ' + (s.tempo ? s.tempo.toFixed(2) : '—') + ' BPM · TEMPS ' + (s.phase != null ? (s.phase + 1).toFixed(1) : '—') + ' / ' + LINK.quantum + (s.startStop ? ' · LECTURE PARTAGÉE' : '');
-        if (!modeBusy) setSel(modeSeg, MODES_SYNCHRO.indexOf(mode));
+        if (!modeBusy) setSel(sourceSeg, SOURCES.indexOf(source));
+        if (!roleBusy) setSel(roleSeg, role === 'slave' ? 1 : 0);
         if (!sBusy) setSel(syncSeg, LINK.startStop ? 1 : 0);
       });
       let lastC = -1, tC = 0;
@@ -208,8 +254,9 @@ const REG = (() => {
         if (clk.textContent !== t) clk.textContent = t;
       });
       const rows = [
-        line('MODE DE SYNCHRO', modeSeg, st),
-        h('p', { class: 'rpara' }, 'UN SEUL MODE À LA FOIS. OFF : aucune synchronisation externe. LINK : tempo, position et lecture/arrêt partagés entre iPad TAMBOUR. MIDI SEND : TAMBOUR envoie l’horloge MIDI. MIDI RECEIVE : TAMBOUR suit une seule source d’horloge MIDI, verrouillée à sa première impulsion puis libérée après une seconde de silence.'),
+        line('SYNCHRO', sourceSeg, st),
+        line('RÔLE', roleSeg, h('span', { class: 'rnote' }, 'MAÎTRE : donne le tempo (et le départ/arrêt si SYNC START/STOP est OUI sur les deux appareils). ESCLAVE : suit le maître.')),
+        h('p', { class: 'rpara' }, 'UN SEUL MODE À LA FOIS. OFF : aucune synchronisation externe. MIDI : le MAÎTRE envoie l’horloge MIDI ; l’ESCLAVE suit l’horloge reçue. LINK : le MAÎTRE TAMBOUR donne le tempo et la phase ; l’ESCLAVE suit.'),
       ];
       if (ST.syncMode === 'link') {
         rows.push(
@@ -222,7 +269,7 @@ const REG = (() => {
       }
       rows.push(
         h('p', { class: 'rpara' }, 'LINK TAMBOUR fonctionne uniquement entre applications TAMBOUR. Le mode Ableton Link vers Ableton Live ou djay demande une autorisation multicast d’Apple qui n’est pas accordée à cette signature.'),
-        h('p', { class: 'rpara' }, 'Hors MIDI RECEIVE, les messages d’horloge et de transport MIDI sont ignorés ; les notes et contrôleurs MIDI continuent de fonctionner. En MIDI SEND, l’horloge n’est jamais envoyée au SMC-Mixer.')
+        h('p', { class: 'rpara' }, 'Hors MIDI ESCLAVE, les messages d’horloge et de transport MIDI sont ignorés ; les notes et contrôleurs MIDI continuent de fonctionner. En MIDI MAÎTRE, l’horloge n’est jamais envoyée au SMC-Mixer.')
       );
       return rows;
     },

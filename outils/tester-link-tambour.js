@@ -52,7 +52,7 @@ function avancerTout(ms) {
   for (const d of devices) if (d.box.playing) d.box.beat += ms / 1000 * d.box.bpm / 60;
 }
 
-function creerIPad(id, { bpm = 120, playing = false, beat = 0, horloge = 0 } = {}) {
+function creerIPad(id, { bpm = 120, playing = false, beat = 0, horloge = 0, role = '' } = {}) {
   const d = { id, on: false, inbox: new Map(), pending: [], storage: new Map(), bpm, playing, beat,
     nbPlay: 0, nbStop: 0, syncLink: false, depart: Date.now() };
   const box = { bpm, playing, beat };
@@ -126,6 +126,7 @@ function creerIPad(id, { bpm = 120, playing = false, beat = 0, horloge = 0 } = {
   // horloge : décalage de l'heure murale de cet iPad (timeOrigin), en ms.
   const bac = { window, STORE: store, TB, CTRL, performance: { timeOrigin: 1700000000000 - 1000 + horloge, now: () => clock.now },
     setTimeout: () => 1, clearTimeout: () => {}, console };
+  if (role) bac.ST = { syncMode: 'link', syncRole: role };
   vm.createContext(bac);
   vm.runInContext(`${sourceLink}\n;globalThis.LINK = LINK;`, bac, { filename: 'ui-link.js' });
   Object.assign(d, { box, state: box, LINK: bac.LINK, TB, natif });
@@ -279,5 +280,49 @@ const phase = (d) => ((d.box.beat % 4) + 4) % 4;
   for (const d of devices) await d.LINK.setEnabled(false);
   LATENCE = 0; GIGUE = 0; PONT = 0;
 
-  console.log('✓ LINK TAMBOUR : découverte Bonjour simulée, tempo, lecture/arrêt, phase sur trois iPad, horloges décalées, latence et pont mesurés');
+  // 7. Rôles explicites : le MAÎTRE donne le tempo et la lecture, l'ESCLAVE suit.
+  devices.length = 0; clock.now = 1000;
+  const M1 = creerIPad('00000000-1111-4000-8000-000000000001', { bpm: 120, role: 'master' });
+  const S1 = creerIPad('00000000-2222-4000-8000-000000000002', { bpm: 90, role: 'slave' });
+  await Promise.all([M1.LINK.activate(), S1.LINK.activate()]);
+  await tourner(33, 6);
+  assert.ok(Math.abs(S1.box.bpm - 120) < 0.01, 'l’esclave reçoit le tempo du maître');
+  assert.ok(Math.abs(M1.box.bpm - 120) < 0.01, 'le maître garde son tempo');
+  assert.strictEqual(M1.LINK.state.master, true, 'le maître est effectif');
+  assert.strictEqual(S1.LINK.state.master, false, 'l’esclave n’est pas maître');
+  assert.strictEqual(S1.LINK.state.masterId, M1.id, 'l’esclave identifie le maître');
+  S1.TB.setBpm(140);
+  await tourner(33, 6);
+  assert.ok(Math.abs(S1.box.bpm - 120) < 0.01, 'un changement local d’esclave est ramené au tempo du maître');
+  assert.ok(Math.abs(M1.box.bpm - 120) < 0.01, 'le maître n’est pas influencé par l’esclave');
+  M1.TB.setBpm(130);
+  await tourner(33, 6);
+  assert.ok(Math.abs(S1.box.bpm - 130) < 0.01, 'le changement du maître part vers l’esclave');
+
+  // 8. Lecture/arrêt : le maître commande, l'esclave ne peut pas lancer ni arrêter seul.
+  await Promise.all([M1.LINK.setStartStop(true), S1.LINK.setStartStop(true)]);
+  await tourner(33, 2);
+  M1.pressPlay();
+  await tourner(33, 5);
+  assert.strictEqual(S1.box.playing, true, 'l’esclave suit la lecture du maître');
+  assert.ok(S1.nbPlay >= 1, 'l’ordre de lecture est reçu par l’esclave');
+  S1.box.playing = false;
+  await tourner(33, 4);
+  assert.strictEqual(S1.box.playing, true, 'un esclave ne peut pas s’arrêter seul quand le maître partage la lecture');
+  M1.box.playing = false;
+  await tourner(33, 5);
+  assert.strictEqual(S1.box.playing, false, 'l’arrêt du maître arrête l’esclave');
+
+  // 9. Deux MAÎTRES : le plus petit identifiant reste maître, l'autre est signalé en conflit et suit.
+  await Promise.all([M1.LINK.setEnabled(false), S1.LINK.setEnabled(false)]);
+  devices.length = 0; clock.now = 1000;
+  const MA = creerIPad('10000000-1111-4000-8000-000000000001', { bpm: 120, role: 'master' });
+  const MB = creerIPad('20000000-2222-4000-8000-000000000002', { bpm: 150, role: 'master' });
+  await Promise.all([MA.LINK.activate(), MB.LINK.activate()]);
+  await tourner(33, 6);
+  assert.ok(Math.abs(MB.box.bpm - 120) < 0.01, 'un second MAÎTRE suit le maître principal');
+  assert.strictEqual(MA.LINK.state.conflit, false, 'le maître principal n’est pas en conflit');
+  assert.strictEqual(MB.LINK.state.conflit, true, 'le second MAÎTRE est signalé en conflit');
+
+  console.log('✓ LINK TAMBOUR : découverte Bonjour simulée, tempo, lecture/arrêt, phase sur trois iPad, horloges décalées, latence et pont mesurés, rôles maître/esclave');
 })().catch((e) => { console.error(e && e.stack || e); process.exit(1); });

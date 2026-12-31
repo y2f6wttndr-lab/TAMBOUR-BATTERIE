@@ -36,6 +36,12 @@ const LINK = (() => {
   // Dans l'application, ST.syncMode est toujours défini. Le repli LINK ne sert qu'aux anciens bancs
   // d'essai qui exécutent ce seul module sans interface ni état ST.
   const modeActif = () => (typeof ST !== 'undefined' && typeof ST.syncMode === 'string') ? ST.syncMode : 'link';
+  // [SYNCHRO · RÔLE] 'master' / 'slave' dans l'application ; 'auto' seulement pour ces anciens bancs.
+  // Le rôle est commun à MIDI et LINK : le maître donne le tempo et la lecture, l'esclave suit.
+  const roleActif = () => {
+    if (typeof ST === 'undefined' || ST.syncRole == null) return 'auto';
+    return ST.syncRole === 'slave' ? 'slave' : 'master';
+  };
   const GRID = 16;   // cycle commun aux quanta 4, 8 et 16 temps
   // Ancien modèle (v7) : latence supposée constante. Il ne sert plus qu'avec un pair d'une
   // version antérieure qui n'envoie pas ses dates `ts` / `ack`. Avec les pairs v8, la
@@ -140,7 +146,8 @@ const LINK = (() => {
       && Number.isFinite(p.tn) && typeof p.tb === 'string' && Number.isFinite(p.tv) && p.tv >= 20 && p.tv <= 420
       && Number.isFinite(p.gp) && Number.isFinite(p.pn) && typeof p.pb === 'string' && (p.pv === 0 || p.pv === 1)
       && (p.ss === 0 || p.ss === 1) && Number.isFinite(p._ageMs)
-      && Number.isFinite(p.tw) && (p.pl === 0 || p.pl === 1) && typeof p.rf === 'string';
+      && Number.isFinite(p.tw) && (p.pl === 0 || p.pl === 1) && typeof p.rf === 'string'
+      && (p.mr === undefined || p.mr === 0 || p.mr === 1);
   }
 
   async function tick() {
@@ -198,12 +205,29 @@ const LINK = (() => {
       // influencer le tempo, la phase ou le RTT au réveil.
       if (R.lastTick && now - R.lastTick > 2000) viderMesuresHorloge();
 
+      // [SYNCHRO · RÔLE] rôle explicite : le maître principal est le plus petit identifiant parmi
+      // les appareils qui se déclarent MAÎTRE ; les autres se comportent en esclaves. Le mode
+      // automatique (sans ST, anciens bancs) garde le comportement historique.
+      const role = roleActif();
+      let principal = null;
+      if (role !== 'auto') {
+        const candidats = [];
+        if (role === 'master') candidats.push({ id: R.id, self: true });
+        for (const q of peers) if (q.mr === 1) candidats.push({ id: q.id, self: false, peer: q });
+        candidats.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        principal = candidats[0] || null;
+      }
+      const estMaitre = role !== 'auto' && !!(principal && principal.self);
+      const maitrePair = principal && !principal.self ? principal.peer : null;
+      const conflitMaitre = role === 'master' && !estMaitre && !!principal;
+
       // ---- 1. grille : intègre le temps écoulé (pas de dérive due aux timers) ----
       let dt = (now - R.lastTick) / 1000; if (!(dt > 0)) dt = 0;
       R.grid = phase16(R.grid + dt * R.gridBpm / 60);
       R.lastTick = now;
 
-      // ---- 2. tempo : la modification la plus récente (Lamport) gagne, chacun la relaie ----
+      // ---- 2. tempo : en rôle explicite, le maître principal donne le tempo ; les esclaves suivent.
+      // En mode automatique (anciens bancs), la modification la plus récente gagne, chacun la relaie.
       const ancienBpm = R.gridBpm;
       let maxTN = R.tempo.n, bestT = { n: R.tempo.n, by: R.tempo.by, bpm: R.tempo.bpm };
       for (const q of peers) {
@@ -211,13 +235,30 @@ const LINK = (() => {
         if (newer(q.tn, q.tb, bestT.n, bestT.by)) bestT = { n: q.tn, by: q.tb, bpm: q.tv };
       }
       const bpmHere = +TB.S.bpm;
-      if (Math.abs(bpmHere - R.tempo.bpm) > 0.004) {
-        // changement fait ici (molette, tap, MIDI…) : nouveau numéro, prioritaire sur ce qu'on connaît
-        R.tempo = { n: maxTN + 1, by: R.id, bpm: bpmHere };
-      } else if (newer(bestT.n, bestT.by, R.tempo.n, R.tempo.by)) {
-        R.tempo = bestT;
+      if (role === 'auto') {
+        if (Math.abs(bpmHere - R.tempo.bpm) > 0.004) {
+          // changement fait ici (molette, tap, MIDI…) : nouveau numéro, prioritaire sur ce qu'on connaît
+          R.tempo = { n: maxTN + 1, by: R.id, bpm: bpmHere };
+        } else if (newer(bestT.n, bestT.by, R.tempo.n, R.tempo.by)) {
+          R.tempo = bestT;
+        }
+      } else if (estMaitre) {
+        // Le maître donne le tempo et n'écoute pas les modifications des autres appareils.
+        if (R.tempo.by !== R.id || Math.abs(bpmHere - R.tempo.bpm) > 0.004) R.tempo = { n: maxTN + 1, by: R.id, bpm: bpmHere };
+      } else if (maitrePair) {
+        // L'esclave suit le maître principal (y compris un MAÎTRE en conflit qui perd l'élection).
+        const tv = +maitrePair.tv;
+        if (Number.isFinite(tv) && tv >= 20 && tv <= 420) {
+          R.tempo = { n: Math.max(R.tempo.n, maitrePair.tn), by: maitrePair.id, bpm: tv };
+          if (Math.abs(+TB.S.bpm - tv) > 0.004) {
+            try { TB.setBpm(tv); } catch (e) { L.err = errText(e); }
+          }
+        }
+      } else {
+        // Esclave sans maître : son tempo reste local et ne s'impose pas aux autres.
+        if (Math.abs(bpmHere - R.tempo.bpm) > 0.004) R.tempo = { n: maxTN + 1, by: R.id, bpm: bpmHere };
       }
-      if (Math.abs(+TB.S.bpm - R.tempo.bpm) > 0.004) {
+      if (role === 'auto' && Math.abs(+TB.S.bpm - R.tempo.bpm) > 0.004) {
         try { TB.setBpm(R.tempo.bpm); } catch (e) { L.err = errText(e); }
       }
       R.gridBpm = R.tempo.bpm;
@@ -227,12 +268,13 @@ const LINK = (() => {
       // simplement la nouvelle phase réelle du transport, que tous les suiveurs visent.
       const changeTempo = Math.abs(R.tempo.bpm - ancienBpm) > 0.004;
 
-      // ---- 3. lecture / arrêt partagés, seulement si SYNC START/STOP est activé ----
+      // ---- 3. lecture / arrêt : le maître commande, l'esclave suit (si SYNC START/STOP est activé) ----
       const playingNow = !!TB.playing;
       const aDemarre = playingNow && !R.lastPlaying;
+      const peutAutoriser = role === 'auto' || estMaitre;
       if (playingNow !== R.lastPlaying) {
         R.lastPlaying = playingNow;
-        if (R.startStop) {
+        if (R.startStop && peutAutoriser) {
           if (R.appliedTo !== null && playingNow === R.appliedTo) {
             R.appliedTo = null;   // c'est la fin de l'ordre reçu : surtout ne pas le réémettre
           } else {
@@ -244,34 +286,59 @@ const LINK = (() => {
         }
       }
       if (R.startStop) {
-        let bestP = { n: R.play.n, by: R.play.by, playing: !!R.play.playing };
-        for (const q of peers) {
-          if (q.ss && newer(q.pn, q.pb, bestP.n, bestP.by)) bestP = { n: q.pn, by: q.pb, playing: !!q.pv };
-        }
-        R.play = bestP;
-        if (bestP.playing !== !!TB.playing) {
-          const t = performance.now();
-          if (R.appliedTo !== bestP.playing || t - R.appliedAt > 2000) {
-            R.appliedTo = bestP.playing; R.appliedAt = t;
-            try { CTRL.fire(bestP.playing ? 'play' : 'stop'); } catch (e) { L.err = errText(e); }
+        if (role !== 'auto' && estMaitre) {
+          // maître effectif : sa lecture/arrêt est la référence et il n'obéit à personne
+          R.play = { n: R.play.n, by: R.id, playing: playingNow };
+          R.appliedTo = null; R.lastPlaying = playingNow;
+        } else if (role !== 'auto' && maitrePair && maitrePair.ss) {
+          // esclave : suit le maître principal quand celui-ci partage lecture/arrêt
+          const bestP = { n: maitrePair.pn, by: maitrePair.pb, playing: !!maitrePair.pv };
+          R.play = bestP;
+          if (bestP.playing !== playingNow) {
+            const t = performance.now();
+            if (R.appliedTo !== bestP.playing || t - R.appliedAt > 2000) {
+              R.appliedTo = bestP.playing; R.appliedAt = t;
+              try { CTRL.fire(bestP.playing ? 'play' : 'stop'); } catch (e) { L.err = errText(e); }
+            }
+          } else { R.appliedTo = null; R.lastPlaying = playingNow; }
+        } else if (role !== 'auto') {
+          // esclave sans maître (ou maître qui ne partage pas lecture/arrêt) : transport local
+          R.play = { n: R.play.n, by: R.id, playing: playingNow };
+          R.appliedTo = null; R.lastPlaying = playingNow;
+        } else {
+          let bestP = { n: R.play.n, by: R.play.by, playing: !!R.play.playing };
+          for (const q of peers) {
+            if (q.ss && newer(q.pn, q.pb, bestP.n, bestP.by)) bestP = { n: q.pn, by: q.pb, playing: !!q.pv };
           }
-        } else { R.appliedTo = null; R.lastPlaying = !!TB.playing; }
-      } else { R.appliedTo = null; R.lastPlaying = !!TB.playing; }
+          R.play = bestP;
+          if (bestP.playing !== playingNow) {
+            const t = performance.now();
+            if (R.appliedTo !== bestP.playing || t - R.appliedAt > 2000) {
+              R.appliedTo = bestP.playing; R.appliedAt = t;
+              try { CTRL.fire(bestP.playing ? 'play' : 'stop'); } catch (e) { L.err = errText(e); }
+            }
+          } else { R.appliedTo = null; R.lastPlaying = playingNow; }
+        }
+      } else { R.appliedTo = null; R.lastPlaying = playingNow; }
 
-      // ---- 4. référence de phase : le iPad qui a lancé la lecture, pas une grille au hasard.
-      // Chaque appareil en lecture annonce sa référence (rf). On prend la plus petite annoncée
-      // parmi ceux qui jouent : un nouvel arrivant suit celle du groupe, un démarrage
-      // simultané converge vers la même, et si la référence s'arrête le groupe se réorganise.
+      // ---- 4. référence de phase : en rôle explicite, c'est le maître principal qui donne la grille.
+      // En mode automatique (anciens bancs), on garde l'élection historique (plus petite référence jouante).
       const joue = !!TB.playing;
-      const joueurs = new Set();
-      if (joue) joueurs.add(R.id);
-      for (const q of peers) if (q.pl === 1) joueurs.add(q.id);
-      const claims = [];
-      if (joue && joueurs.has(R.leader)) claims.push(R.leader);
-      for (const q of peers) if (q.pl === 1 && typeof q.rf === 'string' && joueurs.has(q.rf)) claims.push(q.rf);
       let ref = '';
-      if (claims.length) { claims.sort(); ref = claims[0]; }
-      else if (joue) ref = R.id;
+      if (role === 'auto') {
+        const joueurs = new Set();
+        if (joue) joueurs.add(R.id);
+        for (const q of peers) if (q.pl === 1) joueurs.add(q.id);
+        const claims = [];
+        if (joue && joueurs.has(R.leader)) claims.push(R.leader);
+        for (const q of peers) if (q.pl === 1 && typeof q.rf === 'string' && joueurs.has(q.rf)) claims.push(q.rf);
+        if (claims.length) { claims.sort(); ref = claims[0]; }
+        else if (joue) ref = R.id;
+      } else if (estMaitre) {
+        ref = joue ? R.id : '';
+      } else if (maitrePair && maitrePair.pl === 1) {
+        ref = maitrePair.id;
+      }
       const ancienRef = R.leader, refChange = ref !== ancienRef;
       R.leader = ref;
       const bAuDepart = beatAudible(now);
@@ -290,7 +357,7 @@ const LINK = (() => {
       for (const id of Object.keys(R.recus)) ack.push({ i: id, s: R.recus[id].s, r: R.recus[id].t });
       if (ack.length > 32) ack.length = 32;
       const message = {
-        tw: horlogeMurale(now), ts: now, ack, pl: joue ? 1 : 0, rf: ref,
+        tw: horlogeMurale(now), ts: now, ack, pl: joue ? 1 : 0, rf: ref, mr: role === 'master' ? 1 : 0,
         tn: R.tempo.n, tb: R.tempo.by, tv: R.tempo.bpm,
         gp: R.grid, q: L.quantum, ss: R.startStop ? 1 : 0,
         pn: R.startStop ? R.play.n : 0, pb: R.startStop ? R.play.by : '', pv: R.startStop && R.play.playing ? 1 : 0,
@@ -351,7 +418,8 @@ const LINK = (() => {
         tempo: R.tempo.bpm, phase: R.grid % q0(L.quantum), playing: R.startStop ? R.play.playing : !!(b != null && TB.playing),
         startStop: R.startStop, quantum: L.quantum, hostMs: now, leader: ref, running: R.running,
         error: R.error, local: true, rttMs: rttRef, clockMs: clockRef,
-        diag: R.diag, phaseErrorMs: R.phaseErrorMs };
+        diag: R.diag, phaseErrorMs: R.phaseErrorMs,
+        role: role === 'auto' ? '' : role, master: estMaitre, masterId: principal ? principal.id : '', conflit: conflitMaitre };
       L.err = R.error || '';
       TB.sync.set('link', peers.length > 0);
     } catch (e) {
@@ -482,6 +550,8 @@ const SYNCHRO = (() => {
     // Une autre demande est arrivée pendant l'arrêt : elle établira le mode final.
     if (g !== generation) return true;
     ST.syncMode = mode;
+    if (mode === 'midi-send') ST.syncRole = 'master';
+    else if (mode === 'midi-receive') ST.syncRole = 'slave';
     try { CTRL.saveUI(); } catch (e) { /* stockage indisponible */ }
     try {
       if (typeof MIDI !== 'undefined' && MIDI.rafraichirSuivi) MIDI.rafraichirSuivi();
@@ -515,6 +585,21 @@ const SYNCHRO = (() => {
     });
     return chaine;
   }
+  // [SYNCHRO · RÔLE] changer le rôle sans couper LINK ; pour MIDI, SEND/RECEIVE changent avec le rôle.
+  function setRole(role) {
+    if (role !== 'master' && role !== 'slave') return Promise.resolve(false);
+    ST.syncRole = role;
+    try { CTRL.saveUI(); } catch (e) { /* stockage indisponible */ }
+    const mode = ST.syncMode;
+    if (mode === 'midi-send' || mode === 'midi-receive') {
+      const voulu = role === 'master' ? 'midi-send' : 'midi-receive';
+      if (mode === voulu) { try { CTRL.emit('sync'); } catch (e) { /* rien */ } return Promise.resolve(true); }
+      return setMode(voulu);
+    }
+    if (mode === 'link') { try { LINK.tick(); } catch (e) { /* rien */ } }
+    try { CTRL.emit('sync'); } catch (e) { /* rien */ }
+    return Promise.resolve(true);
+  }
   // Au démarrage, seul le mode persisté est appliqué. Un ancien lien actif n'est pas relancé en OFF/SEND/RECEIVE.
   function init() {
     if (initialise) return chaine;
@@ -525,8 +610,9 @@ const SYNCHRO = (() => {
   }
   return {
     modes, noms,
-    setMode, init,
-    get mode() { return ST.syncMode; }, get label() { return noms[ST.syncMode] || 'OFF'; },
+    setMode, setRole, init,
+    get mode() { return ST.syncMode; }, get role() { return ST.syncRole === 'slave' ? 'slave' : 'master'; },
+    get label() { return noms[ST.syncMode] || 'OFF'; },
     get error() { return LETAT.error; }
   };
 })();

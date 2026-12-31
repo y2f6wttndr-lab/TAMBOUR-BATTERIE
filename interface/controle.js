@@ -18,12 +18,27 @@ const ST = {
   mpage: 'mix', mixBank: 0, learnMode: false, tips: false, p4mode: 'auto', padMirror: false,   // [ROTATION] AUTO = suit l'iPad (portrait debout, paysage tourné) · [PAD K16-N3] padMirror = gestes du miroir (coupés : le pad est un contrôleur)
   kbZone: 1, kbZonePage: 0, kbPin: 0, kbCouleur: 'note', auTool: 0, auLay: null, auView: [0, 0, 0, 0, 0, 0, 0, 0], auLane: [null, null, null, null, null, null, null, null],   // auLay = couche d'automation armée {i,k}
   clavSeq: 0, clavSeqPage: 0,   // [SÉQUENCEUR 32 PAS] page CLAVIER du SMC : 0 = clavier 32 notes, 1 = les 32 pas de la piste (page 0 = pas 1–32, 1 = 33–64)
-  styles: [], chars: [], smcNames: {}, light: false, autoSmc: true, smcProfile: true, smcSwap: false, clockIn: 0, clockOut: false, linkRole: 'bi',   // [LINK] 'bi' = bidirectionnel (défaut), 'maitre' = cet iPad décide, 'esclave' = il obéit
+  styles: [], chars: [], smcNames: {}, light: false, autoSmc: true, smcProfile: true, smcSwap: false,
+  // [SYNCHRO] une seule autorité, choisie par l'utilisateur : 'off', 'link', 'midi-send' ou 'midi-receive'.
+  // Les anciens champs clockIn / clockOut ne sont plus conservés : ils servent uniquement à la migration ci-dessous.
+  syncMode: 'off',
   sonsDecoupe: 'auto',   // [LOOP → PADS] découpe du loop en CLAVIER : 'auto' (attaques analysées) ou 2, 4, 8, 16, 32, 64 morceaux égaux
   matPads: 64, matPage: 0,   // [PADS PAR PAGE] matrice sample : 8, 16 ou 64 pads carrés par page et page courante
   pos: [-1, -1, -1, -1, -1, -1, -1, -1], flash: [0, 0, 0, 0, 0, 0, 0, 0], regSection: 'role', cubeCols: null,
   listeners: [], dirty: false
 };
+const MODES_SYNCHRO = ['off', 'link', 'midi-send', 'midi-receive'];
+const NOMS_SYNCHRO = { off: 'OFF', link: 'LINK', 'midi-send': 'MIDI SEND', 'midi-receive': 'MIDI RECEIVE' };
+function modeSynchroValide(m) { return MODES_SYNCHRO.includes(m); }
+// [SYNCHRO · MIGRATION] clockIn > 0 → RECEIVE ; sinon clockOut → SEND ; sinon LINK s'il était activé ; sinon OFF.
+// linkActif vaut null quand l'ancien réglage LINK n'existe pas : dans ce cas le comportement d'avant était LINK allumé.
+function modeSynchroMigre(o, linkActif) {
+  o = o || {};
+  if ((o.clockIn | 0) > 0) return 'midi-receive';
+  if (o.clockOut) return 'midi-send';
+  if (linkActif !== false) return 'link';
+  return 'off';
+}
 const CTRL = (() => {
   'use strict';
   let DEF = null;
@@ -532,7 +547,7 @@ const CTRL = (() => {
   function saveUI() {
     try {
       const o = { sel: ST.sel, smc: ST.smc, smcNames: ST.smcNames, styles: ST.styles, chars: ST.chars, light: ST.light, autoSmc: ST.autoSmc, smcProfile: ST.smcProfile, smcSwap: ST.smcSwap,
-        clockIn: ST.clockIn, clockOut: ST.clockOut, linkRole: ST.linkRole, userMute: ST.userMute, kbZone: ST.kbZone, kbZonePage: ST.kbZonePage, kbPin: ST.kbPin, kbCouleur: ST.kbCouleur, auView: ST.auView, ctrls: ST.ctrls, ledMode: ST.ledMode, ledHold: ST.ledHold, pfxPage: ST.pfxPage, metro: ST.metro, clavSeq: ST.clavSeq, clavSeqPage: ST.clavSeqPage, sonsDecoupe: ST.sonsDecoupe, matPads: ST.matPads, matPage: ST.matPage,
+        syncMode: ST.syncMode, userMute: ST.userMute, kbZone: ST.kbZone, kbZonePage: ST.kbZonePage, kbPin: ST.kbPin, kbCouleur: ST.kbCouleur, auView: ST.auView, ctrls: ST.ctrls, ledMode: ST.ledMode, ledHold: ST.ledHold, pfxPage: ST.pfxPage, metro: ST.metro, clavSeq: ST.clavSeq, clavSeqPage: ST.clavSeqPage, sonsDecoupe: ST.sonsDecoupe, matPads: ST.matPads, matPage: ST.matPage,
         mpage: ST.mpage, mixBank: ST.mixBank, tips: ST.tips, barBas: ST.barBas, hideT: ST.hideT, projet: ST.projet, ecran: ST.ecran, grille: ST.grille, onde: ST.onde, fxView: ST.fxView, fxEng: ST.fxEng, netOut: ST.netOut, persoId: ST.persoId, knobXY: ST.knobXY, xyA: ST.xyA, xyHold: ST.xyHold, p4mode: ST.p4mode, p4b: ST.p4b, ecranStyle: ST.ecranStyle, ech: ST.ech, kbOct: ST.kbOct, jeu: ST.jeu, netMode: ST.netMode, quatreAuto: ST.quatreAuto, padMirror: ST.padMirror,
         entrees: ST.entrees, veille: ST.veille, facade: ST.facade, fondEcran: ST.fondEcran, cubeCols: ST.cubeCols,   // options SANS MIDI, veille de l'iPad, couleur de façade, fond des écrans, couleurs de l'écran 3D
         fre: ST.fre,                                                  // FREDONNE : entrée micro choisie, rôle, gain, sons appris
@@ -544,7 +559,20 @@ const CTRL = (() => {
   function loadUI() {
     try {
       const s = STORE.lireTexte(KEY); if (!s) return false; const o = JSON.parse(s);
-      for (const k of ['sel', 'smc', 'smcNames', 'styles', 'chars', 'light', 'autoSmc', 'smcProfile', 'smcSwap', 'clockIn', 'clockOut', 'linkRole', 'userMute', 'kbZone', 'kbZonePage', 'kbPin', 'kbCouleur', 'auView', 'ctrls', 'ledMode', 'ledHold', 'pfxPage', 'metro', 'mpage', 'mixBank', 'tips', 'barBas', 'hideT', 'projet', 'ecran', 'grille', 'onde', 'fxView', 'fxEng', 'netOut', 'persoId', 'knobXY', 'xyA', 'xyHold', 'p4mode', 'p4b', 'p4selAlt', 'ecranStyle', 'ech', 'kbOct', 'jeu', 'netMode', 'quatreAuto', 'entrees', 'veille', 'facade', 'fondEcran', 'cubeCols', 'fre', 'padMirror', 'clavSeq', 'clavSeqPage', 'sonsDecoupe', 'matPads', 'matPage']) if (o[k] != null) ST[k] = o[k];
+      for (const k of ['sel', 'smc', 'smcNames', 'styles', 'chars', 'light', 'autoSmc', 'smcProfile', 'smcSwap', 'userMute', 'kbZone', 'kbZonePage', 'kbPin', 'kbCouleur', 'auView', 'ctrls', 'ledMode', 'ledHold', 'pfxPage', 'metro', 'mpage', 'mixBank', 'tips', 'barBas', 'hideT', 'projet', 'ecran', 'grille', 'onde', 'fxView', 'fxEng', 'netOut', 'persoId', 'knobXY', 'xyA', 'xyHold', 'p4mode', 'p4b', 'p4selAlt', 'ecranStyle', 'ech', 'kbOct', 'jeu', 'netMode', 'quatreAuto', 'entrees', 'veille', 'facade', 'fondEcran', 'cubeCols', 'fre', 'padMirror', 'clavSeq', 'clavSeqPage', 'sonsDecoupe', 'matPads', 'matPage']) if (o[k] != null) ST[k] = o[k];
+      // [SYNCHRO] migration unique des trois anciens réglages vers syncMode. Une sauvegarde qui possède déjà
+      // un mode valide n'est jamais remigrée, même si d'anciens champs traînaient encore.
+      if (modeSynchroValide(o.syncMode)) {
+        ST.syncMode = o.syncMode;
+      } else {
+        let linkActif = null;
+        try {
+          const lk = STORE.lireTexte('tambour5.link');
+          if (lk) { const l = JSON.parse(lk); if (l && l.on === false) linkActif = false; else if (l) linkActif = true; }
+        } catch (e) { /* réglage LINK illisible : comportement d'avant, LINK allumé */ }
+        ST.syncMode = modeSynchroMigre(o, linkActif);
+        saveSoon();   // après l'import des affectations MIDI, plus bas dans cette même fonction
+      }
       // [ROTATION] une seule fois : les copies installées avant la rotation automatique gardaient p4mode 'oui'
       // (portrait forcé, y compris à plat). On repasse ce réglage en AUTO pour que l'iPad puisse pivoter ;
       // ensuite le choix de l'utilisateur (AUTO / TOUJOURS / JAMAIS) reste tel quel.

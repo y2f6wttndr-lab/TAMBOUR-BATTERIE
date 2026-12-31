@@ -85,13 +85,19 @@ assert.strictEqual(dispo.appels.sync, 2);
 
 /* transport : quand HORLOGE RECEIVE est actif, FA/FB/FC doivent piloter le moteur */
 dispo.ST.clockIn = 2;
-dispo.MIDI.test.onMsg([0xFA], {}, 0);
+const sourceHorloge = { port: { id: 'source-horloge-essai' } };
+dispo.MIDI.test.onMsg([0xF8], sourceHorloge, 0);
+dispo.MIDI.test.onMsg([0xFA], sourceHorloge, 0);
 assert.strictEqual(dispo.appels.start, 1, 'FA reçu : TB.ext.start()');
-dispo.MIDI.test.onMsg([0xFB], {}, 0);
+dispo.MIDI.test.onMsg([0xFB], sourceHorloge, 0);
 assert.strictEqual(dispo.appels.cont, 1, 'FB reçu : TB.ext.cont()');
-dispo.MIDI.test.onMsg([0xFC], {}, 0);
+dispo.MIDI.test.onMsg([0xFC], sourceHorloge, 0);
 assert.strictEqual(dispo.appels.stop, 1, 'FC reçu : TB.ext.stop()');
+// Hors RECEIVE, l'horloge et le transport MIDI sont ignorés (les notes restent traitées plus haut).
 dispo.ST.clockIn = 0;
+dispo.MIDI.test.onMsg([0xF8], sourceHorloge, 0);
+dispo.MIDI.test.onMsg([0xFA], sourceHorloge, 0);
+assert.strictEqual(dispo.appels.start, 1, 'FA hors RECEIVE ne doit pas relancer le transport');
 
 /* moniteur : rien n'est formaté ni empilé tant qu'il est fermé */
 assert.strictEqual(dispo.MIDI.monRev, 0);

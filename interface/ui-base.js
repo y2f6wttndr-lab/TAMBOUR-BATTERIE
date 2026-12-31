@@ -394,8 +394,7 @@ const UI = (() => {
         met.classList.toggle('tick', !!ST.metro.mode && TB.playing && now - U.beat < 90); TB.metro.rec(ST.rec || ST.recHold);
         rec.classList.toggle('lit', !!ST.rec); rec.classList.toggle('blink', !!ST.rec && !TB.playing);
         const b = String(Math.round(TB.S.bpm)); if (b !== lastB) { bpmV.textContent = b; lastB = b; }
-        { const lk = typeof LINK !== 'undefined' ? LINK.badge : ''; const t = lk || 'BPM'; if (bpmK.textContent !== t) { bpmK.textContent = t; bpm.classList.toggle('link', !!lk); } }
-        { const sl = TB.bank.slot, pd = TB.bank.pending, t = pd >= 0 ? 'S' + (sl >= 0 ? sl + 1 : '–') + '→' + (pd + 1) : sl >= 0 ? 'BPM·S' + (sl + 1) : 'BPM'; if (t !== lastK) { bpmK.textContent = t; lastK = t; } bpmK.classList.toggle('pend', pd >= 0); }
+        { const lk = typeof LINK !== 'undefined' ? LINK.badge : '', sl = TB.bank.slot, pd = TB.bank.pending; let t = lk || 'BPM'; if (pd >= 0) t += '·S' + (sl >= 0 ? sl + 1 : '–') + '→' + (pd + 1); else if (sl >= 0) t += '·S' + (sl + 1); if (t !== lastK) { bpmK.textContent = t; lastK = t; } bpmK.classList.toggle('pend', pd >= 0); bpm.classList.toggle('link', !!lk); }
         beat.classList.toggle('on', TB.playing && now - U.beat < 90);
         // ligne d'aide
         const I = PAGES.info(), same = strip(I.le) === strip(I.ri);

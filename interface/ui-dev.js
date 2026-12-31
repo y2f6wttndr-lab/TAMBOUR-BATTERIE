@@ -452,6 +452,24 @@ const DEV = (() => {
     const res = h('pre', { class: 'dev-res' }, rapport ? resume(rapport) + (rapport.fichier ? '\n\n' + rapport.fichier : '') : 'AUCUN TEST POUR L’INSTANT');
     const latRes = h('pre', { class: 'dev-res' }, 'LATENCE DVS : AUCUNE MESURE');
     const direct = h('span', { class: 'rtxt' }, '');
+    const syncDiag = h('pre', { class: 'dev-res' }, 'SYNCHRO : AUCUNE MESURE');
+    K.live(() => {
+      const mode = typeof SYNCHRO !== 'undefined' ? SYNCHRO.label : 'OFF';
+      const n = (v, u, d) => Number.isFinite(v) ? (Number.isInteger(v) ? v : v.toFixed(d == null ? 1 : d)) + u : '—';
+      let t;
+      if (mode === 'LINK' && typeof LINK !== 'undefined') {
+        const d = LINK.diag;
+        t = 'LINK · PAIRS ' + d.pairs + ' · DERNIER MESSAGE ' + n(d.ageMs, ' ms')
+          + ' · RTT ' + n(d.rttMs, ' ms') + ' · DÉCALAGE HORLOGE ' + n(d.clockMs, ' ms')
+          + ' · ÉCART DE PHASE ' + n(d.phaseMs, ' ms') + ' · RECONNEXIONS ' + d.reconnections
+          + ' · REJETÉS ' + d.rejected + ' (DOUBLONS ' + d.duplicates + ', ANCIENS ' + d.outOfOrder + ')';
+      } else if (mode === 'MIDI RECEIVE' && typeof MIDI !== 'undefined') {
+        t = 'MIDI RECEIVE · SOURCE ' + (MIDI.syncSource || 'EN ATTENTE')
+          + ' · ÂGE DERNIÈRE IMPULSION ' + n(MIDI.syncLockAge, ' ms');
+      } else if (mode === 'MIDI SEND') t = 'MIDI SEND · HORLOGE ÉMISE';
+      else t = mode + ' · AUCUNE SYNCHRO ACTIVE';
+      if (syncDiag.textContent !== t) syncDiag.textContent = t;
+    });
     const jl = h('pre', { class: 'dev-res dev-journal' });
     const showJ = () => { jl.textContent = J.slice(-60).reverse().map((e) => e.t.slice(5, 19).replace('T', ' ') + '  ' + e.type.toUpperCase() + '  ' + e.msg).join('\n') || 'JOURNAL VIDE'; };
     showJ();
@@ -521,6 +539,7 @@ const DEV = (() => {
       if (direct.textContent !== d) direct.textContent = d;
     });
     return [
+      K.line('SYNCHRO · DIAGNOSTIC', syncDiag),
       ...(typeof LEARNLOCK !== 'undefined' ? LEARNLOCK.panel(K) : []),
       ...(typeof FXDEV !== 'undefined' ? FXDEV.panel(K) : []),
       ...polyLigne,

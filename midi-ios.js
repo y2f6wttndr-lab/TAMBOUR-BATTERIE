@@ -16,19 +16,21 @@
  * Compteurs : window.TambourMIDI.compteurs, remis à zéro par
  *             window.TambourMIDI.reinitialiserCompteurs()
  *
- * Limites connues (dues au module natif) :
- *  - les messages de toutes les entrées ouvertes arrivent mélangés
- *    (le module ne dit pas de quelle entrée vient un message) ;
- *  - le module ne liste que les entrées : les sorties sont supposées
- *    dans le même ordre (cas du SMC-Mixer, qui a une entrée et une sortie) ;
- *  - le SysEx complet est transmis (nécessaire au profil Mackie étendu du nouveau pupitre Pi).
+ * [MULTI-SOURCES] le plugin natif connecte toutes les entrées demandées et joint un
+ * `sourceId` stable à chaque paquet. Le découpage MIDI (running status, SysEx incomplet)
+ * est tenu PAR SOURCE ; un message ne peut plus être complété par les octets d'une autre.
+ * [HORODATAGE] le paquet porte son heure CoreMIDI d'origine, convertie dans la base de
+ * performance.now() par un décalage constant estimé sur les meilleurs trajets. L'heure
+ * d'arrivée JavaScript ne sert qu'au repli d'un ancien plugin.
+ * [SORTIES] les destinations CoreMIDI sont listées séparément et ciblées par leur
+ * identifiant stable ; l'index d'une entrée n'est jamais utilisé comme index de sortie.
  */
 (function () {
   'use strict';
 
   var T = (window.TambourMIDI = window.TambourMIDI || {});
   T.log = T.log || [];
-  T.version = '1.0';
+  T.version = '2.0';
   // Compteurs de validation : ils portent sur les messages effectivement
   // délivrés à l'application, après découpage des paquets CoreMIDI.
   T.compteurs = { paquets: 0, noteOn: 0, noteOff: 0, sysex: 0, autres: 0 };
@@ -87,12 +89,12 @@
     if (p && typeof p.listMIDIDevices === 'function') return p;
     if (typeof Cap.registerPlugin === 'function') return Cap.registerPlugin(name);
     if (typeof Cap.nativePromise === 'function') {
-      // Appel direct du pont natif (sans @capacitor/core).
       var call = function (method) {
         return function (opts) { return Cap.nativePromise(name, method, opts || {}); };
       };
       return {
         listMIDIDevices: call('listMIDIDevices'),
+        listMIDIPorts: call('listMIDIPorts'),
         openDevice: call('openDevice'),
         sendMIDIMessage: call('sendMIDIMessage'),
         initConnectionListener: call('initConnectionListener'),
@@ -151,16 +153,17 @@
 
   /* ---------- Ports ---------- */
 
-  function makeInput(name, index) {
+  function makeInput(meta, index) {
     var port = new Emitter();
-    port.id = 'in-' + name;
-    port.name = name;
+    port.id = 'in-' + meta.id;
+    port.name = meta.name;
     port.manufacturer = '';
     port.version = '';
     port.type = 'input';
     port.state = 'connected';
     port.connection = 'closed';
     port.index = index;
+    port._nativeId = meta.id;
     port._onmidi = null;
     Object.defineProperty(port, 'onmidimessage', {
       get: function () { return this._onmidi; },
@@ -173,21 +176,23 @@
     return port;
   }
 
-  function makeOutput(name, index) {
+  function makeOutput(meta, index) {
     var port = new Emitter();
-    port.id = 'out-' + name;
-    port.name = name;
+    port.id = 'out-' + meta.id;
+    port.name = meta.name;
     port.manufacturer = '';
     port.version = '';
     port.type = 'output';
     port.state = 'connected';
     port.connection = 'open';
     port.index = index;
+    port._nativeId = meta.id;
     port.send = function (data, timestamp) {
       var bytes = Array.prototype.slice.call(data, 0);
       var doSend = function () {
         if (port.state !== 'connected') return;
-        plugin.sendMIDIMessage({ data: bytes, deviceNumber: port.index })
+        // Le nouveau plugin privilégie destinationId ; l'ancien retombe sur deviceNumber.
+        plugin.sendMIDIMessage({ data: bytes, destinationId: port._nativeId, deviceNumber: port.index })
           .catch(function (e) { note('Erreur envoi ' + port.name + ' : ' + (e && e.message)); });
       };
       var delay = timestamp ? timestamp - performance.now() : 0;
@@ -210,18 +215,15 @@
   var opened = [];       // entrées demandées par l'appli
   var openChain = Promise.resolve();
   var pendingFlush = null;
+  var decodeStates = Object.create(null);
 
-  // Les sources virtuelles (session réseau…) sont ouvertes en premier :
-  // si le module n'écoute qu'une entrée à la fois, c'est l'appareil réel
-  // (ex. SMC-Mixer) qui est ouvert en dernier et reste actif.
+  // Les sources virtuelles (session réseau…) sont ouvertes en premier sans exclure les autres :
+  // le plugin sait désormais connecter plusieurs entrées simultanément.
   function isVirtual(name) { return /network|réseau|session|virtual|iac/i.test(name) ? 1 : 0; }
   function sortOpened() {
     opened.sort(function (a, b) { return isVirtual(b.name) - isVirtual(a.name); });
   }
 
-  // Les demandes d'ouverture faites dans la même boucle (ex.
-  // inputs.forEach(i => i.onmidimessage = f)) sont regroupées puis
-  // exécutées dans l'ordre trié.
   function openInput(port) {
     if (opened.indexOf(port) < 0) opened.push(port);
     sortOpened();
@@ -239,9 +241,10 @@
       p._nativeOpen = true;
       openChain = openChain.then(function () {
         if (p.state !== 'connected') return;
-        return plugin.openDevice({ deviceNumber: p.index }).then(function () {
+        return plugin.openDevice({ sourceId: p._nativeId, deviceNumber: p.index }).then(function (r) {
           p.connection = 'open';
-          note('Entrée ouverte : ' + p.name + ' (#' + p.index + ')');
+          note('Entrée ouverte : ' + p.name + ' (' + p._nativeId + ')');
+          return r;
         });
       }).catch(function (e) {
         p._nativeOpen = false;
@@ -251,49 +254,87 @@
     return openChain;
   }
 
-  // Après un branchement/débranchement, les numéros changent : on rouvre tout.
+  // Après un branchement/débranchement, les identifiants restent prioritaires ; on redemande
+  // l'ouverture de chaque port encore demandé. Le plugin ne déconnecte plus les autres sources.
   function reopenAll() {
     opened.forEach(function (p) { p._nativeOpen = false; });
     if (opened.length) openInput(opened[0]);
   }
 
-  function syncPorts(names) {
-    names = names || [];
+  function normaliserCatalogue(r) {
+    if (r && Array.isArray(r.sources)) {
+      return {
+        sources: r.sources,
+        destinations: Array.isArray(r.destinations) ? r.destinations : []
+      };
+    }
+    // Ancien plugin : noms seuls, sorties supposées dans le même ordre.
+    var names = (r && r.value) || [];
+    return {
+      sources: names.map(function (name, i) { return { id: 'legacy-' + i + '-' + name, name: name }; }),
+      destinations: names.map(function (name, i) { return { id: 'legacy-' + i + '-' + name, name: name }; })
+    };
+  }
+
+  function lireCatalogues() {
+    var f = typeof plugin.listMIDIPorts === 'function' ? plugin.listMIDIPorts : plugin.listMIDIDevices;
+    return f.call(plugin).then(normaliserCatalogue);
+  }
+
+  function syncPorts(sources, destinations) {
+    sources = Array.isArray(sources) ? sources : [];
+    destinations = Array.isArray(destinations) ? destinations : [];
     var changed = [];
-    var seen = {};
-    names.forEach(function (name, i) {
-      seen[name] = true;
-      var inp = access.inputs.get('in-' + name);
+    var seenIn = {}, seenOut = {};
+
+    sources.forEach(function (meta, i) {
+      if (!meta || !meta.id) return;
+      seenIn[meta.id] = true;
+      var id = 'in-' + meta.id;
+      var inp = access.inputs.get(id);
       if (!inp) {
-        inp = makeInput(name, i);
-        access.inputs.set(inp.id, inp);
+        inp = makeInput(meta, i);
+        access.inputs.set(id, inp);
         changed.push(inp);
       } else {
-        inp.index = i;
+        inp.index = i; inp.name = meta.name; inp._nativeId = meta.id;
         if (inp.state !== 'connected') { inp.state = 'connected'; changed.push(inp); }
       }
-      if (T.outputsMirrorInputs !== false) {
-        var out = access.outputs.get('out-' + name);
-        if (!out) {
-          out = makeOutput(name, i);
-          access.outputs.set(out.id, out);
-          changed.push(out);
-        } else {
-          out.index = i;
-          if (out.state !== 'connected') { out.state = 'connected'; changed.push(out); }
-        }
+    });
+
+    // Catalogue des sorties indépendant : aucune hypothèse sur le nombre d'entrées.
+    destinations.forEach(function (meta, i) {
+      if (!meta || !meta.id) return;
+      seenOut[meta.id] = true;
+      var id = 'out-' + meta.id;
+      var out = access.outputs.get(id);
+      if (!out) {
+        out = makeOutput(meta, i);
+        access.outputs.set(id, out);
+        changed.push(out);
+      } else {
+        out.index = i; out.name = meta.name; out._nativeId = meta.id;
+        if (out.state !== 'connected') { out.state = 'connected'; changed.push(out); }
       }
     });
-    [access.inputs, access.outputs].forEach(function (map) {
+
+    [[access.inputs, seenIn], [access.outputs, seenOut]].forEach(function (pair) {
+      var map = pair[0], seen = pair[1];
       Array.from(map.values()).forEach(function (p) {
-        if (!seen[p.name]) {
+        var nativeId = p._nativeId;
+        if (!seen[nativeId]) {
           p.state = 'disconnected';
           p.connection = 'closed';
           map.delete(p.id);
           changed.push(p);
+          if (p.type === 'input') {
+            delete decodeStates[nativeId];
+            opened = opened.filter(function (q) { return q !== p; });
+          }
         }
       });
     });
+
     opened = opened.filter(function (p) { return p.state === 'connected'; });
     changed.forEach(function (p) {
       var ev = { type: 'statechange', port: p };
@@ -328,30 +369,43 @@
     return null;
   }
 
-  // Le module ne dit pas de quelle entrée vient le message : on le remet
-  // UNE seule fois, à la dernière entrée ouverte qui a un écouteur.
-  //
-  // Un paquet CoreMIDI peut contenir PLUSIEURS messages : surtout le flux
-  // d'horloge (F8 F8 …), avec le FA/FC (départ/arrêt) glissé dans le même
-  // paquet. Web MIDI délivre toujours UN message par événement ; sans ce
-  // découpage, midi.js ne lisait que le premier octet (F8) et perdait le
-  // START/STOP qui suivait. On refait donc le travail d'un parseur MIDI.
-  var paquet = { enCours: null, attendus: 0, dernier: 0, sysex: false, sysexData: [] };
+  // [HORODATAGE] CoreMIDI et performance.now() sont deux compteurs monotones du même appareil,
+  // à un décalage constant près. L'observation performance.now() − réception native inclut le
+  // trajet du pont : on garde la PLUS PETITE, qui s'approche du décalage réel sans le dépasser.
+  // L'horodatage du paquet, plus ancien que sa réception, retrouve ainsi sa place dans la base
+  // performance.now() sans la gigue de dispatch vers le fil JavaScript.
+  T.hostOffset = null;
+  function horodatagePerformance(m, now) {
+    if (!Number.isFinite(m.timestampMs) || !Number.isFinite(m.receivedHostMs)) return now;
+    var observation = now - m.receivedHostMs;
+    if (T.hostOffset == null || observation < T.hostOffset) T.hostOffset = observation;
+    var ts = m.timestampMs + T.hostOffset;
+    if (!Number.isFinite(ts)) return now;
+    if (ts > now + 2) ts = now;                 // paquet annoncé dans le futur : repli sûr
+    if (ts < now - 5000) ts = now - 5000;       // très vieux paquet : ne pas fausser les intervalles
+    return ts;
+  }
 
-  function viderMessage() { paquet.enCours = null; paquet.attendus = 0; }
+  function nouvelEtat(port, sourceId) {
+    return {
+      port: port, sourceId: sourceId || '',
+      enCours: null, attendus: 0, dernier: 0, sysex: false, sysexData: []
+    };
+  }
+  function viderMessage(etat) { etat.enCours = null; etat.attendus = 0; }
 
-  function emettreMessage(bytes) {
-    var target = null;
-    for (var i = opened.length - 1; i >= 0; i--) {
-      if (opened[i].state === 'connected' && opened[i]._hasMidiListener()) { target = opened[i]; break; }
-    }
-    if (!target) return;
+  function emettreMessage(etat, bytes, timeStamp, receivedTime) {
+    var target = etat && etat.port;
+    if (!target || target.state !== 'connected' || !target._hasMidiListener()) return;
     var statut = bytes[0] & 0xF0;
     if (statut === 0x90 && bytes[2] > 0) T.compteurs.noteOn++;
     else if (statut === 0x80 || (statut === 0x90 && bytes[2] === 0)) T.compteurs.noteOff++;
     else if (statut === 0xF0) T.compteurs.sysex++;
     else T.compteurs.autres++;
-    target.dispatchEvent({ type: 'midimessage', data: bytes, timeStamp: performance.now(), receivedTime: performance.now() });
+    target.dispatchEvent({
+      type: 'midimessage', data: bytes, timeStamp: timeStamp,
+      receivedTime: receivedTime == null ? performance.now() : receivedTime
+    });
   }
 
   function longueurMessage(status) {
@@ -364,43 +418,42 @@
     return (h === 0xC0 || h === 0xD0) ? 1 : 2;
   }
 
-  // Octet par octet, comme le veut la norme MIDI : un message réel (F8…FF) peut
-  // s'intercaler entre le statut et les données d'un message de canal, et un
-  // message peut continuer dans le paquet suivant.
-  function decoderOctets(bytes) {
+  // [DÉCODAGE PAR SOURCE] l'état (running status, message en cours, SysEx) appartient à `etat`.
+  // Deux sources entrelacées ne partagent plus aucun octet. Un message réel (F8…FF) peut
+  // s'intercaler entre le statut et les données d'un message de canal.
+  function decoderOctets(etat, bytes, timeStamp, receivedTime) {
     for (var i = 0; i < bytes.length; i++) {
       var b = bytes[i];
-      // horloge, FA, FB, FC… : un octet, toujours entier, même au milieu d'un autre message
-      if (b >= 0xF8) { emettreMessage(Uint8Array.of(b)); continue; }
-      // [MACKIE ÉTENDU] le SysEx complet est transmis à l'application (et non plus ignoré) : le profil du nouveau
-      // pupitre Pi l'utilise. Un SysEx inconnu reste sans effet en aval ; plusieurs paquets peuvent le poursuivre.
-      if (paquet.sysex) {
-        if (b === 0xF7) { paquet.sysex = false; emettreMessage(Uint8Array.from([0xF0].concat(paquet.sysexData, [0xF7]))); paquet.sysexData = []; }
-        else if (b < 0x80) paquet.sysexData.push(b);
+      if (b >= 0xF8) { emettreMessage(etat, Uint8Array.of(b), timeStamp, receivedTime); continue; }
+      if (etat.sysex) {
+        if (b === 0xF7) {
+          etat.sysex = false;
+          emettreMessage(etat, Uint8Array.from([0xF0].concat(etat.sysexData, [0xF7])), timeStamp, receivedTime);
+          etat.sysexData = [];
+        } else if (b < 0x80) etat.sysexData.push(b);
         continue;
       }
-      if (b === 0xF0) { paquet.sysex = true; paquet.sysexData = []; viderMessage(); paquet.dernier = 0; continue; }
+      if (b === 0xF0) { etat.sysex = true; etat.sysexData = []; viderMessage(etat); etat.dernier = 0; continue; }
       if (b >= 0x80) {
-        if (b >= 0xF0) paquet.dernier = 0;           // un statut système commun annule le running status
-        else paquet.dernier = b;
+        if (b >= 0xF0) etat.dernier = 0;
+        else etat.dernier = b;
         var len = longueurMessage(b);
         if (!len) {
-          paquet.enCours = null; paquet.attendus = 0;
-          if (b === 0xF6) emettreMessage(Uint8Array.of(b));
+          etat.enCours = null; etat.attendus = 0;
+          if (b === 0xF6) emettreMessage(etat, Uint8Array.of(b), timeStamp, receivedTime);
           continue;
         }
-        paquet.enCours = [b]; paquet.attendus = len + 1; continue;
+        etat.enCours = [b]; etat.attendus = len + 1; continue;
       }
-      // octet de données
-      if (!paquet.enCours) {
-        if (!paquet.dernier) continue;               // donnée orpheline : rien à qui l'attacher
-        paquet.enCours = [paquet.dernier];
-        paquet.attendus = longueurMessage(paquet.dernier) + 1;
+      if (!etat.enCours) {
+        if (!etat.dernier) continue;
+        etat.enCours = [etat.dernier];
+        etat.attendus = longueurMessage(etat.dernier) + 1;
       }
-      paquet.enCours.push(b);
-      if (paquet.enCours.length >= paquet.attendus) {
-        emettreMessage(Uint8Array.from(paquet.enCours));
-        paquet.enCours = null; paquet.attendus = 0;
+      etat.enCours.push(b);
+      if (etat.enCours.length >= etat.attendus) {
+        emettreMessage(etat, Uint8Array.from(etat.enCours), timeStamp, receivedTime);
+        etat.enCours = null; etat.attendus = 0;
       }
     }
   }
@@ -410,12 +463,39 @@
     if (!bytes) return;
     T.received = (T.received || 0) + 1;
     T.compteurs.paquets++;
-    decoderOctets(bytes);
+    var nowPerf = performance.now();
+    var when = horodatagePerformance(m, nowPerf);
+    var sourceId = String(m.sourceId || '');
+    var port = null, key = '';
+    if (sourceId) {
+      port = access.inputs.get('in-' + sourceId) || null;
+      if (!port || port.state !== 'connected') return;
+      key = sourceId;
+    } else {
+      // Ancien plugin sans identifiant de source : comportement précédent, une seule entrée.
+      for (var i = opened.length - 1; i >= 0; i--) {
+        if (opened[i].state === 'connected' && opened[i]._hasMidiListener()) { port = opened[i]; break; }
+      }
+      if (!port) return;
+      key = 'legacy';
+    }
+    var etat = decodeStates[key];
+    if (!etat) etat = decodeStates[key] = nouvelEtat(port, sourceId);
+    etat.port = port;
+    decoderOctets(etat, bytes, when, nowPerf);
   }
 
   /* ---------- Démarrage ---------- */
 
   var ready = null;
+  function refreshPorts() {
+    return lireCatalogues().then(function (c) {
+      syncPorts(c.sources, c.destinations);
+      reopenAll();
+      return access;
+    });
+  }
+
   function start() {
     if (ready) return ready;
     ready = Promise.resolve()
@@ -423,7 +503,12 @@
       .then(function () {
         return plugin.addListener('MIDI_CON_EVENT', function (r) {
           note('Changement de connexion');
-          if (syncPorts(r && r.value)) reopenAll();
+          if (r && Array.isArray(r.sources)) {
+            syncPorts(r.sources, r.destinations || []);
+            reopenAll();
+          } else {
+            refreshPorts();
+          }
         });
       })
       .then(function () {
@@ -433,11 +518,11 @@
           });
         }
       })
-      .then(function () { return plugin.listMIDIDevices(); })
-      .then(function (r) {
-        var names = (r && r.value) || [];
-        note('Entrées : ' + (names.join(', ') || '(aucune)'));
-        syncPorts(names);
+      .then(function () { return lireCatalogues(); })
+      .then(function (c) {
+        note('Entrées : ' + (c.sources.map(function (p) { return p.name; }).join(', ') || '(aucune)'));
+        note('Sorties : ' + (c.destinations.map(function (p) { return p.name; }).join(', ') || '(aucune)'));
+        syncPorts(c.sources, c.destinations);
         return access;
       })
       .catch(function (e) {
@@ -448,23 +533,18 @@
     return ready;
   }
 
-  T.refresh = function () {
-    return plugin.listMIDIDevices().then(function (r) {
-      if (syncPorts(r && r.value)) reopenAll();
-      return access;
-    });
-  };
-  // Pour forcer l'écoute d'une seule entrée (si le module n'en gère qu'une).
+  T.refresh = function () { return refreshPorts(); };
+  // Force l'ouverture d'une entrée supplémentaire sans déconnecter les autres.
   T.openOnly = function (index) {
     return plugin.openDevice({ deviceNumber: index }).then(function () {
-      note('Entrée forcée : #' + index);
+      note('Entrée demandée par index : #' + index);
     });
   };
 
   navigator.requestMIDIAccess = function (options) {
-    if (options && options.sysex) note('SysEx demandé : non pris en charge');
+    if (options && options.sysex) note('SysEx demandé : transmis tel quel par le pont');
     return start();
   };
 
-  note('Pont Web MIDI iOS installé');
+  note('Pont Web MIDI iOS installé (sources multiples, horodatage, sorties séparées)');
 })();

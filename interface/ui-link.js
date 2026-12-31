@@ -26,12 +26,16 @@
  * compense la latence de sortie de chaque iPad et la quantification de ctx.currentTime
  * par blocs. Le décalage (ms) reste le réglage fin d'une différence de sortie audio.
  * Sur PC (Chrome), le module natif n'existe pas : LINK reste « indisponible ici ».
- * Réglages : RÉGLAGES › SYNCHRO. Le voyant de l'afficheur BPM montre LINK et le nombre d'appareils.
+ * Réglages : RÉGLAGES › SYNCHRO. Le voyant de l'afficheur BPM montre toujours le mode actif
+ * (OFF, LINK et le nombre d'appareils, MIDI SEND ou MIDI RECV).
  * Licence : GPL-3.0 (voir CREDITS.md).
  */
 const LINK = (() => {
   'use strict';
   const P = () => (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif) || window.TAMBOUR_LINK_ESSAI || null;
+  // Dans l'application, ST.syncMode est toujours défini. Le repli LINK ne sert qu'aux anciens bancs
+  // d'essai qui exécutent ce seul module sans interface ni état ST.
+  const modeActif = () => (typeof ST !== 'undefined' && typeof ST.syncMode === 'string') ? ST.syncMode : 'link';
   const GRID = 16;   // cycle commun aux quanta 4, 8 et 16 temps
   // Ancien modèle (v7) : latence supposée constante. Il ne sert plus qu'avec un pair d'une
   // version antérieure qui n'envoie pas ses dates `ts` / `ack`. Avec les pairs v8, la
@@ -39,14 +43,15 @@ const LINK = (() => {
   const LATENCE_LINK_MS = 3;
   const HORLOGE_ECHANTILLONS = 48;   // ~1,6 s à 30 Hz : amortit la gigue, suit une dérive lente
   const L = { on: false, st: null, quantum: 4, offset: 0, err: '', busy: false };
-  let lienVoulu = true, startStopVoulu = false;
+  let startStopVoulu = false;
   try {
     const o = JSON.parse(STORE.lireTexte('tambour5.link') || '{}');
     L.quantum = o.quantum || 4; L.offset = o.offset || 0;
-    if (o.on === false) lienVoulu = false;
     if (o.ss === true) startStopVoulu = true;
   } catch (e) { /* rien */ }
-  const keep = () => { try { STORE.ecrireTexte('tambour5.link', JSON.stringify({ quantum: L.quantum, offset: L.offset, on: lienVoulu, ss: startStopVoulu })); } catch (e) { /* rien */ } };
+  // Le mode lui-même vit uniquement dans ST.syncMode (RÉGLAGES › SYNCHRO). Ici on ne garde que les
+  // réglages propres au transport LINK (quantum, décalage, lecture partagée).
+  const keep = () => { try { STORE.ecrireTexte('tambour5.link', JSON.stringify({ quantum: L.quantum, offset: L.offset, ss: startStopVoulu })); } catch (e) { /* rien */ } };
   const wrap = (x, q) => { x = ((x % q) + q) % q; return x > q / 2 ? x - q : x; };
   const phase16 = (x) => { x = ((x % GRID) + GRID) % GRID; return x; };
   const newer = (n, by, nRef, byRef) => n > nRef || (n === nRef && String(by) > String(byRef));
@@ -99,9 +104,17 @@ const LINK = (() => {
     // recus : dernière date d'envoi reçue de chaque pair, avec son instant de réception
     // local (ms, performance.now) ; envois : dates des messages qu'on a émis (pour ne
     // répondre qu'à une date réellement envoyée par nous).
-    horloges: Object.create(null), recus: Object.create(null), envois: [],
+    horloges: Object.create(null), recus: Object.create(null), envois: [], diag: {}, phaseErrorMs: null,
   };
   let boucle = 0, generation = 0;
+
+  function viderMesuresHorloge() {
+    R.horloges = Object.create(null); R.recus = Object.create(null); R.envois = []; R.phaseErrorMs = null;
+    for (const q of R.peers) { delete q.ack; }
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) viderMesuresHorloge(); });
+  }
 
   function resetSession(id) {
     R.id = id || R.id;
@@ -115,6 +128,7 @@ const LINK = (() => {
     R.lastPlaying = !!TB.playing;
     R.appliedTo = null; R.peers = []; R.leader = '';
     R.horloges = Object.create(null); R.recus = Object.create(null); R.envois = [];
+    R.diag = {}; R.phaseErrorMs = null;
     R.startStop = startStopVoulu; R.running = true; R.error = '';
   }
   function etatEteint() {
@@ -133,6 +147,7 @@ const LINK = (() => {
     if (L.busy) return;
     const p = P();
     if (!p || !p.localLinkPoll || !p.localLinkSend) { TB.sync.set('link', false); return; }
+    if (modeActif() !== 'link') { TB.sync.set('link', false); R.lastPlaying = !!TB.playing; return; }
     L.busy = true;
     const g = generation;
     try {
@@ -148,6 +163,7 @@ const LINK = (() => {
       }
       R.running = !!polled.running;
       R.error = typeof polled.error === 'string' ? polled.error : '';
+      R.diag = polled.diag && typeof polled.diag === 'object' ? polled.diag : {};
       const peers = [];
       const recus = Object.create(null), vus = new Set();
       // Le snapshot natif de `_ageMs` est pris pendant l'await. La moitié du trajet
@@ -178,6 +194,9 @@ const LINK = (() => {
       R.envois = R.envois.filter((t) => apresPoll - t < 5000);
       R.peers = peers;
       const now = apresPoll;
+      // Retour au premier plan : les dates et échantillons accumulés avant la veille ne doivent pas
+      // influencer le tempo, la phase ou le RTT au réveil.
+      if (R.lastTick && now - R.lastTick > 2000) viderMesuresHorloge();
 
       // ---- 1. grille : intègre le temps écoulé (pas de dérive due aux timers) ----
       let dt = (now - R.lastTick) / 1000; if (!(dt > 0)) dt = 0;
@@ -289,7 +308,7 @@ const LINK = (() => {
       // datée d'avant l'appel au pont (plusieurs ms) à un beat mesuré après. Avec les
       // pairs v8, (tNow + décalage d'horloge − src.ts) donne le temps réel écoulé depuis
       // la date du message de référence, RTT et latence de réception comprises.
-      let targetGrid = R.grid, rttRef = null, clockRef = null;
+      let targetGrid = R.grid, rttRef = null, clockRef = null, phaseRef = null;
       if (ref && ref !== R.id && src) {
         const h = R.horloges[ref];
         let ecouleMs;
@@ -311,6 +330,7 @@ const LINK = (() => {
       if (ref && TB.playing && b != null) {
         const q = L.quantum || 4, beatSec = 60 / R.gridBpm;
         const diff = wrap(targetGrid + L.offset / 1000 / beatSec - (b % q), q);
+        phaseRef = diff * beatSec * 1000;
         if (Math.abs(diff) >= 0.002) {
           if (b < 0) {
             let ds = -diff * beatSec;   // secondes : positif = retarder le départ
@@ -324,12 +344,14 @@ const LINK = (() => {
           }
         }
       }
+      R.phaseErrorMs = phaseRef;
 
       // ---- 8. état affiché (même forme que l'ancien état LinkKit) ----
       L.st = { active: true, enabled: true, connected: peers.length > 0, peers: peers.length,
         tempo: R.tempo.bpm, phase: R.grid % q0(L.quantum), playing: R.startStop ? R.play.playing : !!(b != null && TB.playing),
         startStop: R.startStop, quantum: L.quantum, hostMs: now, leader: ref, running: R.running,
-        error: R.error, local: true, rttMs: rttRef, clockMs: clockRef };
+        error: R.error, local: true, rttMs: rttRef, clockMs: clockRef,
+        diag: R.diag, phaseErrorMs: R.phaseErrorMs };
       L.err = R.error || '';
       TB.sync.set('link', peers.length > 0);
     } catch (e) {
@@ -348,14 +370,18 @@ const LINK = (() => {
 
   async function activate() {
     const p = P(); if (!p || !p.localLinkStart) { if (!L.st) L.st = null; return false; }
+    if (modeActif() !== 'link') {
+      if (L.on || R.running) return setEnabled(false);
+      L.on = false; TB.sync.set('link', false); return true;
+    }
     if (L.on || R.running) { start(); return true; }
-    if (!lienVoulu) { L.on = false; L.st = etatEteint(); TB.sync.set('link', false); start(); return true; }
     return setEnabled(true);
   }
 
   // [LINK] ON/OFF : démarre ou arrête le transport Bonjour/UDP local.
   async function setEnabled(on) {
     on = !!on;
+    if (on && modeActif() !== 'link') return false;
     const p = P(); if (!p || !p.localLinkStart || !p.localLinkStop) { L.err = 'LINK TAMBOUR N’EXISTE QUE DANS L’APP iPAD'; return false; }
     if (on === L.on && on === R.running) return true;
     const g = ++generation;
@@ -365,13 +391,13 @@ const LINK = (() => {
       if (on) {
         const r = await p.localLinkStart();
         if (g !== generation) return false;
-        L.on = true; lienVoulu = true; resetSession(r && typeof r.id === 'string' ? r.id : R.id);
+        L.on = true; resetSession(r && typeof r.id === 'string' ? r.id : R.id);
       } else {
         R.peers = []; R.leader = ''; R.appliedTo = null; R.error = '';
         R.horloges = Object.create(null); R.recus = Object.create(null); R.envois = [];
         await p.localLinkStop();
         if (g !== generation) return false;
-        lienVoulu = false; L.st = etatEteint();
+        L.st = etatEteint();
       }
       keep(); start(); return true;
     } catch (e) {
@@ -402,15 +428,108 @@ const LINK = (() => {
   async function netList(restart) { const p = P(); if (!p || !p.midiNetworkList) return null; try { return await p.midiNetworkList({ restart: !!restart }); } catch (e) { return null; } }
   async function netConnect(s) { const p = P(); if (!p || !p.midiNetworkConnect) return null; try { return await p.midiNetworkConnect({ name: s.name, host: s.host, port: s.port }); } catch (e) { return null; } }
   async function netDisconnect(s) { const p = P(); if (!p || !p.midiNetworkDisconnect) return null; try { return await p.midiNetworkDisconnect({ name: s.name, host: s.host, port: s.port }); } catch (e) { return null; } }
-  // reprise au démarrage : le transport local démarre seul, l'utilisateur n'a rien à toucher
-  setTimeout(() => { if (P()) activate(); }, 1500);
   return {
     activate, setEnabled, setStartStop, setQuantum, setOffset, midiNet, netList, netConnect, netDisconnect, tick,
     get available() { const p = P(); return !!(p && p.localLinkStart && p.localLinkPoll); },
     get on() { return L.on; }, get state() { return L.st; },
     get startStop() { return R.startStop; },
     get quantum() { return L.quantum; }, get offset() { return L.offset; }, get err() { return L.err; },
-    // texte court pour le voyant de l'afficheur BPM
-    get badge() { const s = L.st; if (!L.on || !s || !s.enabled) return ''; return 'LINK ' + (s.peers | 0); }
+    // Appelé après la migration des réglages : retire l'ancien champ `on` devenu redondant.
+    oublierAncienMode: keep,
+    // diagnostic développeur : le natif fournit l'âge, les reconnexions et les rejets ; le JS fournit
+    // le RTT, le décalage d'horloge et l'écart de phase mesuré sur la référence courante.
+    get diag() {
+      const s = L.st || {}, d = (s.diag && typeof s.diag === 'object') ? s.diag : {};
+      return {
+        pairs: s.enabled ? (s.peers | 0) : 0, ageMs: Number.isFinite(d.lastMessageAgeMs) && d.lastMessageAgeMs >= 0 ? d.lastMessageAgeMs : null,
+        rttMs: Number.isFinite(s.rttMs) ? s.rttMs : null, clockMs: Number.isFinite(s.clockMs) ? s.clockMs : null,
+        phaseMs: Number.isFinite(s.phaseErrorMs) ? s.phaseErrorMs : null,
+        reconnections: Number(d.reconnections) || 0, rejected: Number(d.rejected) || 0,
+        duplicates: Number(d.duplicates) || 0, outOfOrder: Number(d.outOfOrder) || 0
+      };
+    },
+    // texte court pour le voyant de l'afficheur BPM : le mode actif est toujours visible.
+    get badge() {
+      if (modeActif() === 'link') { const s = L.st; return 'LINK ' + (L.on && s && s.enabled ? (s.peers | 0) : 0); }
+      return { 'midi-send': 'MIDI SEND', 'midi-receive': 'MIDI RECV' }[modeActif()] || 'OFF';
+    }
   };
 })();
+
+// [SYNCHRO] un seul gestionnaire change réellement d'autorité : il coupe LINK et l'horloge MIDI,
+// attend l'arrêt de l'ancien transport, puis active le nouveau. Les demandes sont sérialisées et
+// une demande plus récente rend caduque une activation qui n'a pas encore commencé.
+const SYNCHRO = (() => {
+  let generation = 0, chaine = Promise.resolve(), initialise = false;
+  const LETAT = { error: '' };
+  const modes = typeof MODES_SYNCHRO !== 'undefined' ? MODES_SYNCHRO : ['off', 'link', 'midi-send', 'midi-receive'];
+  const noms = typeof NOMS_SYNCHRO !== 'undefined' ? NOMS_SYNCHRO : { off: 'OFF', link: 'LINK', 'midi-send': 'MIDI SEND', 'midi-receive': 'MIDI RECEIVE' };
+  const valide = (m) => typeof modeSynchroValide === 'function' ? modeSynchroValide(m) : modes.includes(m);
+  async function quiescer() {
+    // Pendant l'arrêt, plus aucun mode n'est autorisé : un message MIDI entrant ne doit pas
+    // réarmer le suivi pendant que LINK se referme (et réciproquement).
+    ST.syncMode = 'off';
+    try { TB.ext.follow(false); } catch (e) { /* moteur pas prêt */ }
+    try { TB.sync.set('midi', false); } catch (e) { /* rien */ }
+    try { TB.sync.set('link', false); } catch (e) { /* rien */ }
+    try { if (typeof MIDI !== 'undefined' && MIDI.couperSuivi) MIDI.couperSuivi(); } catch (e) { /* rien */ }
+    try { if (typeof MIDI !== 'undefined' && MIDI.clockOutStop) MIDI.clockOutStop(true); } catch (e) { /* rien */ }
+    try { await LINK.setEnabled(false); } catch (e) { /* le transport est déjà réputé arrêté */ }
+  }
+  async function appliquer(mode, g) {
+    LETAT.error = '';
+    await quiescer();
+    // Une autre demande est arrivée pendant l'arrêt : elle établira le mode final.
+    if (g !== generation) return true;
+    ST.syncMode = mode;
+    try { CTRL.saveUI(); } catch (e) { /* stockage indisponible */ }
+    try {
+      if (typeof MIDI !== 'undefined' && MIDI.rafraichirSuivi) MIDI.rafraichirSuivi();
+      if (mode === 'link') {
+        const ok = await LINK.setEnabled(true);
+        if (!ok) { LETAT.error = LINK.err || 'LINK INDISPONIBLE'; }
+      } else if (mode === 'midi-send') {
+        if (typeof MIDI !== 'undefined' && MIDI.clockOutRefresh) MIDI.clockOutRefresh();
+      } else if (mode === 'midi-receive') {
+        /* le moteur suit déjà l'horloge MIDI autorisée par rafraichirSuivi() */
+      }
+      CTRL.emit('sync');
+      return !LETAT.error;
+    } catch (e) {
+      LETAT.error = String((e && e.message) || e || 'ERREUR DE SYNCHRO');
+      return false;
+    }
+  }
+  function setMode(mode) {
+    if (!valide(mode)) return Promise.resolve(false);
+    const g = ++generation;
+    const demande = async () => {
+      // Une demande plus récente a pris la main avant notre tour : ne pas activer un mode périmé.
+      if (g !== generation) return true;
+      const ok = await appliquer(mode, g);
+      return (g !== generation) ? true : ok;
+    };
+    chaine = chaine.then(demande, demande).catch((e) => {
+      LETAT.error = String((e && e.message) || e);
+      return false;
+    });
+    return chaine;
+  }
+  // Au démarrage, seul le mode persisté est appliqué. Un ancien lien actif n'est pas relancé en OFF/SEND/RECEIVE.
+  function init() {
+    if (initialise) return chaine;
+    initialise = true;
+    try { LINK.oublierAncienMode(); } catch (e) { /* rien */ }
+    if (generation > 0) return chaine;
+    return setMode(valide(ST.syncMode) ? ST.syncMode : 'off');
+  }
+  return {
+    modes, noms,
+    setMode, init,
+    get mode() { return ST.syncMode; }, get label() { return noms[ST.syncMode] || 'OFF'; },
+    get error() { return LETAT.error; }
+  };
+})();
+
+// reprise au démarrage : le gestionnaire applique le mode enregistré (OFF par défaut sur une installation neuve).
+setTimeout(() => { if (typeof SYNCHRO !== 'undefined') SYNCHRO.init(); }, 1500);

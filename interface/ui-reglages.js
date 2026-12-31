@@ -160,56 +160,71 @@ const REG = (() => {
       if (typeof COLORS !== 'undefined') out.push(...COLORS.panel({ line }));
       return out;
     },
-    // [SYNCHRO] LINK TAMBOUR (interrupteur + SYNC START/STOP + appareils) et horloge MIDI SEND / RECEIVE.
-    // LINK.setEnabled / setStartStop sont l'API actuelle (ui-link.js) : plus de page de réglages Link séparée.
+    // [SYNCHRO] un seul mode actif à la fois : OFF, LINK, MIDI SEND ou MIDI RECEIVE.
+    // SYNCHRO.setMode coupe l'ancienne autorité avant d'activer la nouvelle (voir ui-link.js).
     sync() {
       const st = h('span', { class: 'rtxt' }), ap = h('span', { class: 'rtxt' }), clk = h('span', { class: 'rtxt' });
-      let lBusy = false, sBusy = false;
+      let sBusy = false, modeBusy = false;
       const setSel = (el, k) => { [...el.children].forEach((c, i) => c.classList.toggle('on', i === k)); };
-      const lienSeg = seg(['ÉTEINT', 'ALLUMÉ'], LINK.on ? 1 : 0, async (v) => {
-        lBusy = true;
-        if (!(await LINK.setEnabled(!!v))) toast((LINK.err || 'LINK INDISPONIBLE').toUpperCase());
-        lBusy = false; open('sync');
+      const modeSeg = seg(['OFF', 'LINK', 'MIDI SEND', 'MIDI RECEIVE'], Math.max(0, MODES_SYNCHRO.indexOf(ST.syncMode)), async (v) => {
+        modeBusy = true;
+        if (!(await SYNCHRO.setMode(MODES_SYNCHRO[v]))) toast((SYNCHRO.error || 'CHANGEMENT DE MODE IMPOSSIBLE').toUpperCase());
+        modeBusy = false; open('sync');
       });
       const syncSeg = seg(['NON', 'OUI'], LINK.startStop ? 1 : 0, async (v) => {
         sBusy = true;
         if (!(await LINK.setStartStop(!!v))) toast((LINK.err || 'LINK INDISPONIBLE').toUpperCase());
         sBusy = false; open('sync');
       });
-      // [LINK] décalage manuel : la latence réseau est mesurée automatiquement (v8), mais
-      // la sortie audio propre à un iPad (haut-parleur, casque, Bluetooth) reste hors de
-      // portée de Web Audio. Ce curseur permet de la compenser pour cet iPad seulement.
       const dec = h('input', { type: 'range', min: -200, max: 200, step: 1, value: LINK.offset, class: 'pd-rg', 'aria-label': 'Décalage Link' });
       const decV = h('span', { class: 'rtxt' }, LINK.offset + ' ms');
       dec.addEventListener('input', () => { LINK.setOffset(+dec.value); decV.textContent = LINK.offset + ' ms'; });
       live.push(() => {
         const s = LINK.state, n = s ? (s.peers | 0) : 0;
-        st.textContent = !LINK.available ? 'INDISPONIBLE ICI (APP iPAD SEULEMENT)' : !s ? 'DÉMARRAGE…' : !s.enabled ? 'ÉTEINT' : 'ALLUMÉ';
-        if (s && s.enabled && s.error) st.textContent += ' · ' + String(s.error).toUpperCase();
+        const mode = ST.syncMode;
+        const etat = NOMS_SYNCHRO[mode] || 'OFF';
+        if (mode === 'link') {
+          if (!LINK.available) st.textContent = etat + ' · INDISPONIBLE ICI (APP iPAD SEULEMENT)';
+          else if (!s) st.textContent = etat + ' · DÉMARRAGE…';
+          else if (!s.enabled) st.textContent = etat + ' · ARRÊTÉ';
+          else st.textContent = etat + ' · ACTIF';
+          if (s && s.enabled && s.error) st.textContent += ' · ' + String(s.error).toUpperCase();
+        } else if (mode === 'midi-receive') {
+          const src = MIDI.syncSource;
+          st.textContent = etat + ' · ' + (src ? 'SOURCE VERROUILLÉE' : 'EN ATTENTE D’UNE IMPULSION');
+        } else if (mode === 'midi-send') st.textContent = etat + ' · HORLOGE ENVOYÉE';
+        else st.textContent = etat + ' · AUCUNE SYNCHRO';
         ap.textContent = !LINK.available ? 'APP iPAD SEULEMENT' : !s ? '—' : n === 0 ? 'AUCUN APPAREIL' : n === 1 ? '1 APPAREIL' : n + ' APPAREILS';
         if (s && s.enabled && n) ap.textContent += ' · ' + (s.tempo ? s.tempo.toFixed(2) : '—') + ' BPM · TEMPS ' + (s.phase != null ? (s.phase + 1).toFixed(1) : '—') + ' / ' + LINK.quantum + (s.startStop ? ' · LECTURE PARTAGÉE' : '');
-        if (!lBusy) setSel(lienSeg, LINK.on ? 1 : 0);
+        if (!modeBusy) setSel(modeSeg, MODES_SYNCHRO.indexOf(mode));
         if (!sBusy) setSel(syncSeg, LINK.startStop ? 1 : 0);
       });
       let lastC = -1, tC = 0;
       live.push(() => {
-        const c = (typeof MIDI !== 'undefined' ? MIDI.clock : 0) | 0, now = performance.now();
+        const c = (typeof MIDI !== 'undefined' ? MIDI.clockFollow : 0) | 0, now = performance.now();
         if (c !== lastC) { lastC = c; tC = now; }
-        const t = now - tC < 1200 ? 'HORLOGE REÇUE' : 'PAS D’HORLOGE';
+        const t = ST.syncMode !== 'midi-receive' ? 'HORS MODE RECEIVE'
+          : now - tC < 1200 ? 'HORLOGE REÇUE' + (MIDI.syncSource ? ' · SOURCE ' + MIDI.syncSource : '') : 'PAS D’HORLOGE';
         if (clk.textContent !== t) clk.textContent = t;
       });
-      return [
-        line('LINK TAMBOUR', lienSeg, st),
-        line('SYNC START/STOP', syncSeg, h('span', { class: 'rnote' }, 'lecture et arrêt partagés avec les autres iPad TAMBOUR')),
-        line('APPAREILS CONNECTÉS', ap),
-        line('DÉCALAGE', dec, decV, h('span', { class: 'rnote' }, 'pour cet iPad seulement, si sa sortie audio est plus lente que la référence')),
-        line('HORLOGE SEND', seg(['NON', 'OUI'], ST.clockOut ? 1 : 0, (v) => { ST.clockOut = !!v; CTRL.saveSoon(); if (MIDI.clockOutRefresh) MIDI.clockOutRefresh(); }),
-          h('span', { class: 'rnote' }, 'TAMBOUR émet départ, impulsions et arrêt ; jamais vers le SMC')),
-        line('HORLOGE RECEIVE', seg(['NON', 'OUI'], ST.clockIn ? 1 : 0, (v) => { ST.clockIn = v ? 2 : 0; CTRL.saveSoon(); }), clk),
-        h('p', { class: 'rpara' }, 'LINK TAMBOUR (Wi-Fi local) relie directement les iPad TAMBOUR : tempo, temps et mesure sont partagés, sans réglage MIDI ni autorisation spéciale. La source qui commande le tempo reste automatique : LINK dès qu’un iPad le rejoint, sinon TAMBOUR.'),
-        h('p', { class: 'rpara' }, 'LINK TAMBOUR fonctionne uniquement entre applications TAMBOUR. Le mode Ableton Link vers Ableton Live ou djay demande une autorisation multicast d’Apple qui n’est pas accordée à cette signature.'),
-        h('p', { class: 'rpara' }, 'HORLOGE SEND : TAMBOUR envoie l’horloge MIDI (départ, impulsions, arrêt) aux appareils branchés. HORLOGE RECEIVE : il suit l’horloge MIDI reçue.')
+      const rows = [
+        line('MODE DE SYNCHRO', modeSeg, st),
+        h('p', { class: 'rpara' }, 'UN SEUL MODE À LA FOIS. OFF : aucune synchronisation externe. LINK : tempo, position et lecture/arrêt partagés entre iPad TAMBOUR. MIDI SEND : TAMBOUR envoie l’horloge MIDI. MIDI RECEIVE : TAMBOUR suit une seule source d’horloge MIDI, verrouillée à sa première impulsion puis libérée après une seconde de silence.'),
       ];
+      if (ST.syncMode === 'link') {
+        rows.push(
+          line('SYNC START/STOP', syncSeg, h('span', { class: 'rnote' }, 'lecture et arrêt partagés avec les autres iPad TAMBOUR')),
+          line('APPAREILS CONNECTÉS', ap),
+          line('DÉCALAGE', dec, decV, h('span', { class: 'rnote' }, 'pour cet iPad seulement, si sa sortie audio est plus lente que la référence'))
+        );
+      } else if (ST.syncMode === 'midi-receive' || ST.syncMode === 'midi-send') {
+        rows.push(line('HORLOGE MIDI', clk));
+      }
+      rows.push(
+        h('p', { class: 'rpara' }, 'LINK TAMBOUR fonctionne uniquement entre applications TAMBOUR. Le mode Ableton Link vers Ableton Live ou djay demande une autorisation multicast d’Apple qui n’est pas accordée à cette signature.'),
+        h('p', { class: 'rpara' }, 'Hors MIDI RECEIVE, les messages d’horloge et de transport MIDI sont ignorés ; les notes et contrôleurs MIDI continuent de fonctionner. En MIDI SEND, l’horloge n’est jamais envoyée au SMC-Mixer.')
+      );
+      return rows;
     },
     audio() {
       const st = h('span', { class: 'rtxt' });

@@ -2,13 +2,30 @@ import Foundation
 import Capacitor
 import CoreMIDI
 
+/// Contexte propre à une source connectée. Le callback CoreMIDI reçoit ce pointeur par
+/// `sourceConnRefCon`, ce qui permet de livrer chaque paquet à la bonne entrée sans jamais
+/// mélanger les sources. Le plugin conserve les contextes vivants aussi longtemps que la
+/// connexion (et, par prudence, après une déconnexion pour un callback déjà en vol).
+private final class MIDISourceContext {
+  weak var plugin: CapacitorMIDIDevicePlugin?
+  let sourceId: String
+  let endpoint: MIDIEndpointRef
+
+  init(plugin: CapacitorMIDIDevicePlugin, sourceId: String, endpoint: MIDIEndpointRef) {
+    self.plugin = plugin
+    self.sourceId = sourceId
+    self.endpoint = endpoint
+  }
+}
+
 @objc(CapacitorMIDIDevicePlugin)
 public class CapacitorMIDIDevicePlugin: CAPPlugin, CAPBridgedPlugin {
-  
+
   public let identifier = "CapacitorMIDIDevicePlugin"
   public let jsName = "CapacitorMIDIDevice"
   public let pluginMethods: [CAPPluginMethod] = [
     CAPPluginMethod(name: "listMIDIDevices", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "listMIDIPorts", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "openDevice", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "sendMIDIMessage", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "initConnectionListener", returnType: CAPPluginReturnPromise)
@@ -17,9 +34,16 @@ public class CapacitorMIDIDevicePlugin: CAPPlugin, CAPBridgedPlugin {
   private var midiClient: MIDIClientRef = 0
   private var inputPort: MIDIPortRef = 0
   private var outputPort: MIDIPortRef = 0
-  private var connectedSource: MIDIEndpointRef = 0
+  /// Toutes les sources connectées : le plugin n'en remplace plus une par la suivante.
+  private var connectedSources: [MIDIEndpointRef: MIDISourceContext] = [:]
+  private var retiredContexts: [MIDISourceContext] = []
   private var activeDeviceNumber: Int?
   private var connectionListenerInitialized = false
+  private lazy var hostTimebase: mach_timebase_info_data_t = {
+    var info = mach_timebase_info_data_t()
+    mach_timebase_info(&info)
+    return info
+  }()
 
   public override func load() {
     super.load()
@@ -28,83 +52,100 @@ public class CapacitorMIDIDevicePlugin: CAPPlugin, CAPBridgedPlugin {
   }
 
   deinit {
-    if connectedSource != 0, inputPort != 0 {
-      MIDIPortDisconnectSource(inputPort, connectedSource)
+    for (_, context) in connectedSources {
+      MIDIPortDisconnectSource(inputPort, context.endpoint)
     }
-    if inputPort != 0 {
-      MIDIPortDispose(inputPort)
-    }
-    if outputPort != 0 {
-      MIDIPortDispose(outputPort)
-    }
-    if midiClient != 0 {
-      MIDIClientDispose(midiClient)
-    }
+    if inputPort != 0 { MIDIPortDispose(inputPort) }
+    if outputPort != 0 { MIDIPortDispose(outputPort) }
+    if midiClient != 0 { MIDIClientDispose(midiClient) }
   }
 
-    @objc func listMIDIDevices(_ call: CAPPluginCall) {
-    call.resolve(["value": listAvailableSourceNames()])
-    }
+  /// Ancienne méthode conservée : liste de noms, plus les deux catalogues stables.
+  @objc func listMIDIDevices(_ call: CAPPluginCall) {
+    pruneDisconnectedSources()
+    let sourceMap = endpointMap(listAvailableSources(), kind: "src")
+    let destinationMap = endpointMap(listAvailableDestinations(), kind: "dst")
+    call.resolve([
+      "value": sourceMap.compactMap { $0["name"] as? String },
+      "sources": sourceMap,
+      "destinations": destinationMap
+    ])
+  }
 
+  /// Catalogues séparés : une entrée et une sortie ne partagent jamais un index.
+  @objc func listMIDIPorts(_ call: CAPPluginCall) {
+    pruneDisconnectedSources()
+    call.resolve([
+      "sources": endpointMap(listAvailableSources(), kind: "src"),
+      "destinations": endpointMap(listAvailableDestinations(), kind: "dst")
+    ])
+  }
+
+  /// Connecte une source de plus. L'ancienne méthode par `deviceNumber` reste acceptée ;
+  /// `sourceId` est préféré car il ne dépend pas de l'ordre de CoreMIDI.
   @objc func openDevice(_ call: CAPPluginCall) {
-    guard let deviceNumber = call.getInt("deviceNumber") else {
-          call.reject("No deviceNumber given")
-          return
-      }
-
     guard createClientIfNeeded() else {
       call.reject("Could not initialize MIDI client")
       return
     }
-
     guard createInputPortIfNeeded() else {
       call.reject("Could not initialize MIDI input port")
       return
     }
-
     guard createOutputPortIfNeeded() else {
       call.reject("Could not initialize MIDI output port")
       return
     }
 
+    pruneDisconnectedSources()
     let sources = listAvailableSources()
-    guard sources.indices.contains(deviceNumber) else {
-      call.reject("Invalid deviceNumber")
+    let descriptors = endpointMap(sources, kind: "src")
+    var selectedIndex: Int?
+    if let sourceId = call.getString("sourceId"), !sourceId.isEmpty {
+      selectedIndex = descriptors.firstIndex { ($0["id"] as? String) == sourceId }
+    } else if let deviceNumber = call.getInt("deviceNumber"), descriptors.indices.contains(deviceNumber) {
+      selectedIndex = deviceNumber
+    }
+    guard let index = selectedIndex, sources.indices.contains(index),
+          let sourceId = descriptors[index]["id"] as? String else {
+      call.reject("Invalid or disconnected MIDI source")
+      return
+    }
+    let endpoint = sources[index]
+
+    activeDeviceNumber = index
+
+    // Déjà connectée : ne pas déconnecter les autres sources, simplement confirmer.
+    if connectedSources[endpoint] != nil {
+      call.resolve(["sourceId": sourceId, "connected": connectedSources.count])
       return
     }
 
-    if connectedSource != 0 {
-      MIDIPortDisconnectSource(inputPort, connectedSource)
-    }
-
-    let sourceEndpoint = sources[deviceNumber]
-    let status = MIDIPortConnectSource(inputPort, sourceEndpoint, nil)
+    let context = MIDISourceContext(plugin: self, sourceId: sourceId, endpoint: endpoint)
+    let status = MIDIPortConnectSource(inputPort, endpoint, Unmanaged.passUnretained(context).toOpaque())
     guard status == noErr else {
-      call.reject("Error connecting MIDI source")
+      call.reject("Error connecting MIDI source \(sourceId)")
       return
     }
-
-    connectedSource = sourceEndpoint
-    activeDeviceNumber = deviceNumber
-    call.resolve()
+    connectedSources[endpoint] = context
+    call.resolve(["sourceId": sourceId, "connected": connectedSources.count])
   }
 
+  /// Envoie vers la destination désignée par `destinationId` (stable), avec repli sur
+  /// l'ancien `deviceNumber` pour les versions précédentes du pont JavaScript.
   @objc func sendMIDIMessage(_ call: CAPPluginCall) {
     guard let rawData = call.getArray("data", NSNumber.self), !rawData.isEmpty else {
       call.reject("No valid MIDI message data given")
       return
     }
-
     guard createClientIfNeeded() else {
       call.reject("Could not initialize MIDI client")
       return
     }
-
     guard createOutputPortIfNeeded() else {
       call.reject("Could not initialize MIDI output port")
       return
     }
-
     if rawData.count > 256 {
       call.reject("MIDI message is too long. Maximum supported size is 256 bytes")
       return
@@ -121,42 +162,34 @@ public class CapacitorMIDIDevicePlugin: CAPPlugin, CAPBridgedPlugin {
       bytes.append(UInt8(value))
     }
 
-    let requestedDeviceNumber = call.getInt("deviceNumber")
-    let targetDeviceNumber = requestedDeviceNumber ?? activeDeviceNumber
-    guard let targetDeviceNumber = targetDeviceNumber else {
-      call.reject("No MIDI output device selected")
-      return
-    }
-
     let destinations = listAvailableDestinations()
-    guard destinations.indices.contains(targetDeviceNumber) else {
-      call.reject("Invalid output deviceNumber")
+    let descriptors = endpointMap(destinations, kind: "dst")
+    var chosenIndex: Int?
+    if let destinationId = call.getString("destinationId"), !destinationId.isEmpty {
+      chosenIndex = descriptors.firstIndex { ($0["id"] as? String) == destinationId }
+    } else {
+      let requested = call.getInt("deviceNumber") ?? activeDeviceNumber
+      if let index = requested, descriptors.indices.contains(index) { chosenIndex = index }
+    }
+    guard let targetIndex = chosenIndex, destinations.indices.contains(targetIndex) else {
+      call.reject("MIDI destination missing or disconnected")
       return
     }
+    let destination = destinations[targetIndex]
 
-    let destination = destinations[targetDeviceNumber]
     var packetList = MIDIPacketList()
     var sendStatus: OSStatus = -1
-
     bytes.withUnsafeBufferPointer { bufferPointer in
-      guard let baseAddress = bufferPointer.baseAddress else {
-        return
-      }
-
+      guard let baseAddress = bufferPointer.baseAddress else { return }
       var packet = MIDIPacketListInit(&packetList)
       packet = MIDIPacketListAdd(&packetList, MemoryLayout<MIDIPacketList>.size, packet, 0, bufferPointer.count, baseAddress)
-      guard packet != nil else {
-        return
-      }
-
+      guard packet != nil else { return }
       sendStatus = MIDISend(outputPort, destination, &packetList)
     }
-
     guard sendStatus == noErr else {
       call.reject("Could not send MIDI message")
       return
     }
-
     call.resolve()
   }
 
@@ -166,112 +199,127 @@ public class CapacitorMIDIDevicePlugin: CAPPlugin, CAPBridgedPlugin {
     call.resolve()
   }
 
+  // MARK: - Cycle de vie CoreMIDI
+
   private func createClientIfNeeded() -> Bool {
-    if midiClient != 0 {
-      return true
+    if midiClient != 0 { return true }
+    let status = MIDIClientCreateWithBlock("CapacitorMIDIDeviceClient" as CFString, &midiClient) { [weak self] notification in
+      guard let self = self, self.connectionListenerInitialized else { return }
+      // Certaines notifications arrivent déjà sur la file principale, d'autres non :
+      // les mutations de sources et les notifications JS restent sur la file principale.
+      if Thread.isMainThread { self.emitConnectionEvent() }
+      else { DispatchQueue.main.async { self.emitConnectionEvent() } }
+      _ = notification
     }
-
-    let status = MIDIClientCreateWithBlock("CapacitorMIDIDeviceClient" as CFString, &midiClient) { [weak self] _ in
-      guard let self = self, self.connectionListenerInitialized else {
-        return
-      }
-      self.emitConnectionEvent()
-    }
-
     return status == noErr
   }
 
   private func createInputPortIfNeeded() -> Bool {
-    if inputPort != 0 {
-      return true
-    }
-
+    if inputPort != 0 { return true }
     let readProc: MIDIReadProc = { packetList, refCon, _ in
-      guard
-        let refCon = refCon
-      else {
-        return
-      }
-
-      let plugin = Unmanaged<CapacitorMIDIDevicePlugin>.fromOpaque(refCon).takeUnretainedValue()
-      plugin.handleMidiPacketList(packetList)
+      guard let refCon = refCon else { return }
+      let context = Unmanaged<MIDISourceContext>.fromOpaque(refCon).takeUnretainedValue()
+      context.plugin?.handleMidiPacketList(packetList, sourceId: context.sourceId)
     }
-
     let status = MIDIInputPortCreate(
       midiClient,
       "CapacitorMIDIDeviceInputPort" as CFString,
       readProc,
-      Unmanaged.passUnretained(self).toOpaque(),
+      nil,
       &inputPort
     )
-
     return status == noErr
   }
 
   private func createOutputPortIfNeeded() -> Bool {
-    if outputPort != 0 {
-      return true
-    }
-
+    if outputPort != 0 { return true }
     let status = MIDIOutputPortCreate(midiClient, "CapacitorMIDIDeviceOutputPort" as CFString, &outputPort)
     return status == noErr
   }
+
+  // MARK: - Catalogues et identifiants stables
 
   private func listAvailableSources() -> [MIDIEndpointRef] {
     var sources: [MIDIEndpointRef] = []
     for index in 0..<MIDIGetNumberOfSources() {
       let source = MIDIGetSource(index)
-      if source != 0 {
-        sources.append(source)
-      }
+      if source != 0 { sources.append(source) }
     }
     return sources
-  }
-
-  private func listAvailableSourceNames() -> [String] {
-    return listAvailableSources().map(getSourceName)
   }
 
   private func listAvailableDestinations() -> [MIDIEndpointRef] {
     var destinations: [MIDIEndpointRef] = []
     for index in 0..<MIDIGetNumberOfDestinations() {
       let destination = MIDIGetDestination(index)
-      if destination != 0 {
-        destinations.append(destination)
-      }
+      if destination != 0 { destinations.append(destination) }
     }
     return destinations
   }
 
-  private func getSourceName(_ source: MIDIEndpointRef) -> String {
+  private func endpointMap(_ endpoints: [MIDIEndpointRef], kind: String) -> [[String: Any]] {
+    return endpoints.enumerated().map { index, endpoint in
+      let name = getSourceName(endpoint)
+      var uid: MIDIUniqueID = 0
+      let hasUID = MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &uid) == noErr && uid != 0
+      let stableId = hasUID ? "coremidi-\(uid)" : "\(kind)-\(index)-\(name)"
+      return [
+        "id": stableId,
+        "name": name,
+        "uniqueId": Int(uid),
+        "index": index
+      ]
+    }
+  }
+
+  private func getSourceName(_ endpoint: MIDIEndpointRef) -> String {
     var displayName: Unmanaged<CFString>?
-    let displayNameStatus = MIDIObjectGetStringProperty(source, kMIDIPropertyDisplayName, &displayName)
-    if displayNameStatus == noErr, let cfString = displayName?.takeRetainedValue() {
+    if MIDIObjectGetStringProperty(endpoint, kMIDIPropertyDisplayName, &displayName) == noErr,
+       let cfString = displayName?.takeRetainedValue() {
       return cfString as String
     }
-
     var name: Unmanaged<CFString>?
-    let nameStatus = MIDIObjectGetStringProperty(source, kMIDIPropertyName, &name)
-    if nameStatus == noErr, let cfString = name?.takeRetainedValue() {
+    if MIDIObjectGetStringProperty(endpoint, kMIDIPropertyName, &name) == noErr,
+       let cfString = name?.takeRetainedValue() {
       return cfString as String
     }
-
     return "Unknown MIDI Device"
   }
 
-  private func handleMidiPacketList(_ packetListPointer: UnsafePointer<MIDIPacketList>) {
-    // [TAMBOUR] Parcours de la liste d'origine, sans copie locale du premier
-    // paquet, et lecture de la longueur réelle (voir MIDIPacketListReader.swift).
-    for bytes in MIDIPacketListReader.read(packetListPointer) {
-      emitMessageEvent(bytes)
+  /// Un endpoint disparu est déconnecté ; son contexte reste retenu pour qu'un callback
+  /// CoreMIDI déjà en cours ne touche jamais une adresse libérée.
+  private func pruneDisconnectedSources() {
+    let available = Set(listAvailableSources())
+    for endpoint in Array(connectedSources.keys) where !available.contains(endpoint) {
+      if let context = connectedSources.removeValue(forKey: endpoint) {
+        MIDIPortDisconnectSource(inputPort, endpoint)
+        retiredContexts.append(context)
+      }
     }
   }
 
-  private func emitMessageEvent(_ bytes: [UInt8]) {
-    guard !bytes.isEmpty else {
-      return
-    }
+  // MARK: - Réception et horodatage
 
+  private func hostMilliseconds(_ hostTicks: UInt64) -> Double {
+    let numer = Double(hostTimebase.numer)
+    let denom = Double(hostTimebase.denom)
+    guard denom > 0 else { return Double(hostTicks) / 1_000_000.0 }
+    return Double(hostTicks) * numer / denom / 1_000_000.0
+  }
+
+  fileprivate func handleMidiPacketList(_ packetListPointer: UnsafePointer<MIDIPacketList>, sourceId: String) {
+    let receivedHost = mach_absolute_time()
+    // [TAMBOUR] Lecture sans copie locale, longueur réelle et horodatage d'origine de chaque paquet.
+    for packet in MIDIPacketListReader.readTimed(packetListPointer) {
+      guard !packet.bytes.isEmpty else { continue }
+      let timestamp = packet.timestamp == 0 ? receivedHost : packet.timestamp
+      emitMessageEvent(packet.bytes, sourceId: sourceId,
+                       timestampMs: hostMilliseconds(timestamp),
+                       receivedHostMs: hostMilliseconds(receivedHost))
+    }
+  }
+
+  private func emitMessageEvent(_ bytes: [UInt8], sourceId: String, timestampMs: Double, receivedHostMs: Double) {
     let statusByte = bytes[0]
     let status = bytes[0] & 0xF0
     let channel = Int(statusByte & 0x0F) + 1
@@ -279,65 +327,41 @@ public class CapacitorMIDIDevicePlugin: CAPPlugin, CAPBridgedPlugin {
     let velocity: Int? = bytes.count > 2 ? Int(bytes[2]) : nil
     let velocityValue = velocity ?? 0
     let type: String
-
-    if status == 0x90 && velocityValue != 0 {
-      type = "NoteOn"
-    } else if status == 0x80 || (status == 0x90 && velocityValue == 0) {
-      type = "NoteOff"
-    } else if status == 0xA0 {
-      type = "PolyAftertouch"
-    } else if status == 0xB0 {
-      type = "ControlChange"
-    } else if status == 0xC0 {
-      type = "ProgramChange"
-    } else if status == 0xD0 {
-      type = "ChannelAftertouch"
-    } else if status == 0xE0 {
-      type = "PitchBend"
-    } else {
-      type = "SystemMessage"
-    }
+    if status == 0x90 && velocityValue != 0 { type = "NoteOn" }
+    else if status == 0x80 || (status == 0x90 && velocityValue == 0) { type = "NoteOff" }
+    else if status == 0xA0 { type = "PolyAftertouch" }
+    else if status == 0xB0 { type = "ControlChange" }
+    else if status == 0xC0 { type = "ProgramChange" }
+    else if status == 0xD0 { type = "ChannelAftertouch" }
+    else if status == 0xE0 { type = "PitchBend" }
+    else { type = "SystemMessage" }
 
     var payload: [String: Any] = [
       "type": type,
       "data": bytes.map { Int($0) },
       "channel": channel,
+      "sourceId": sourceId,
+      "timestampMs": timestampMs,
+      "receivedHostMs": receivedHostMs
     ]
-
     if status == 0xB0 {
-      if let note = note {
-        payload["controller"] = note
-      }
-      if let velocity = velocity {
-        payload["value"] = velocity
-      }
+      if let note = note { payload["controller"] = note }
+      if let velocity = velocity { payload["value"] = velocity }
     } else if status == 0xC0 {
-      if let note = note {
-        payload["program"] = note
-      }
+      if let note = note { payload["program"] = note }
     } else if status == 0xD0 {
-      if let note = note {
-        payload["pressure"] = note
-      }
+      if let note = note { payload["pressure"] = note }
     } else if status == 0xE0 {
       if let note = note, let velocity = velocity {
         let pitchBend = ((velocity & 0x7F) << 7) | (note & 0x7F)
         payload["pitchBend"] = pitchBend - 8192
       }
     } else if status == 0xA0 {
-      if let note = note {
-        payload["note"] = note
-      }
-      if let velocity = velocity {
-        payload["pressure"] = velocity
-      }
+      if let note = note { payload["note"] = note }
+      if let velocity = velocity { payload["pressure"] = velocity }
     } else {
-      if let note = note {
-        payload["note"] = note
-      }
-      if let velocity = velocity {
-        payload["velocity"] = velocity
-      }
+      if let note = note { payload["note"] = note }
+      if let velocity = velocity { payload["velocity"] = velocity }
     }
 
     DispatchQueue.main.async {
@@ -346,9 +370,17 @@ public class CapacitorMIDIDevicePlugin: CAPPlugin, CAPBridgedPlugin {
   }
 
   private func emitConnectionEvent() {
-    let names = listAvailableSourceNames()
+    pruneDisconnectedSources()
+    let sources = listAvailableSources()
+    let destinations = listAvailableDestinations()
+    // Le catalogue est séparé ; l'ancien tableau `value` reste fourni aux anciens ponts.
+    let sourceMap = endpointMap(sources, kind: "src")
     DispatchQueue.main.async {
-      self.notifyListeners("MIDI_CON_EVENT", data: ["value": names])
+      self.notifyListeners("MIDI_CON_EVENT", data: [
+        "value": sourceMap.compactMap { $0["name"] as? String },
+        "sources": sourceMap,
+        "destinations": self.endpointMap(destinations, kind: "dst")
+      ])
     }
   }
 }

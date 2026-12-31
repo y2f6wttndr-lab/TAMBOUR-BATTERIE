@@ -479,7 +479,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = ETAT;
       var bytes = Array.prototype.slice.call(data, 0);
       var doSend = function () {
         if (port.state !== 'connected') return;
-        plugin.sendMIDIMessage({ data: bytes, deviceNumber: port.index })
+        plugin.sendMIDIMessage({ data: bytes, deviceNumber: port.index, deviceName: port.name })
           .catch(function (e) { note('Erreur envoi ' + port.name + ' : ' + (e && e.message)); });
       };
       var delay = timestamp ? timestamp - performance.now() : 0;

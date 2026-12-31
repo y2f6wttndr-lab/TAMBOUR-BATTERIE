@@ -60,7 +60,7 @@ function setBpm(b){if(BPM_VERROU)return;S.bpm=clamp(b,20,420);applyParamsSoon();
 const EXT={on:0,wait:0,cont:0,n:0,p0:0,lastAt:0,per:[],pos:0,posSet:0,err:[],bpmSet:0,bpmE:0,bpmB:0,offB:[],offI:0,off:0,tsMode:-1,anc:0,trans:0,transN:0};
 const extMed=(a)=>{const s=a.slice().sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2;};
 function extVide(){EXT.wait=0;EXT.per=[];EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.bpmB=0;EXT.offB=[];EXT.offI=0;EXT.off=0;EXT.tsMode=-1;EXT.anc=0;EXT.trans=0;EXT.transN=0;}
-// [SYNCHRO · TEMPO DU MAÎTRE] 0 = tempo libre. Quand il est posé (LINK ESCLAVE ou MIDI RECEIVE),
+// [SYNCHRO · TEMPO DU MAÎTRE] 0 = tempo libre. Quand il est posé (LINK ESCLAVE ou SYNCHRO MIDI),
 // le tempo appartient au maître : un song/pattern chargé avec un autre BPM ne l'emporte jamais,
 // pas même un instant, et un réglage local ne peut pas faire sauter la grille.
 let BPM_VERROU=0;

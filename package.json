@@ -10,6 +10,7 @@
     "lint": "eslint .",
     "verifier": "node outils/verifier.js",
     "test": "node outils/tester.js",
+    "tout-verifier": "node outils/verifier-tout.js",
     "test:memoire": "node outils/tester-memoire.js",
     "audit:effets": "node scripts/audit-pfx.js",
     "ipa": "bash scripts/build-ipa.sh",

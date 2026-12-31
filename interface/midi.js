@@ -8,29 +8,31 @@ const MIDI = (() => {
   const M = {
     acc: null, ok: false, status: navigator.requestMIDIAccess ? 'MIDI inactif · touchez ACTIVER' : 'Web MIDI indisponible sur ce navigateur (Safari, iPad, iPhone). Tout reste jouable au doigt.',
     ins: [], outs: [], maps: [], learn: null, tail: null, mon: [], monRev: 0, clock: 0, clockFollow: 0, act: {}, smcSeen: false, navLearn: null, monOn: false, off: false,
-    // [SYNCHRO] verrou d'horloge : une seule source commande le transport en MIDI RECEIVE.
+    // [SYNCHRO] verrou d'horloge : en SYNCHRO MIDI, une seule source commande le tempo et le transport.
     syncSource: '', syncLastPulse: 0
   };
   // [ACTIVITÉ MIDI] compteurs et date du dernier message par appareil, relevés avant routage (M.act reste réservé au jeu).
   const TRAFIC = new Map();
   function trafic(pk) { let t = TRAFIC.get(pk); if (!t) { t = { rx: -1e9, tx: -1e9, rxN: 0, txN: 0 }; TRAFIC.set(pk, t); } return t; }
   function noterTrafic(pk, sens) { const t = trafic(pk); t[sens] = performance.now(); t[sens + 'N']++; }
-  const CK = { on: false, n: 0 };
+  const CK = { on: false, n: -1, stopN: null, stopT: 0, stopBpm: 0 };
   let clockTimer = 0;
   let followCache = null;
   const VERROU_SILENCE_MS = 1000;
-  // ST.syncMode en application ; repli sur les anciens champs pour les bancs d'essai isolés.
-  const modeCourant = () => typeof ST === 'undefined' ? 'off' : typeof ST.syncMode === 'string' ? ST.syncMode
-    : (ST.clockIn | 0) > 0 ? 'midi-receive' : ST.clockOut ? 'midi-send' : 'off';
+  // [SYNCHRO / MIDI CLOCK] indépendants : syncMode = autorité ('off', 'link', 'midi' = suit l'horloge reçue) ;
+  // clockIn / clockOut = route d'horloge MIDI (recevoir et/ou émettre), quel que soit le mode de synchro. Repli sans ST.syncMode.
+  const syncCourant = () => typeof ST === 'undefined' ? 'off' : typeof ST.syncMode === 'string' ? ST.syncMode : (ST.clockIn | 0) > 0 ? 'midi' : 'off';
+  const horlogeRecueActive = () => typeof ST !== 'undefined' && (ST.clockIn | 0) > 0;
+  const horlogeEnvoyeeActive = () => typeof ST !== 'undefined' && !!ST.clockOut;
+  const suitHorloge = () => syncCourant() === 'midi' && horlogeRecueActive();
   const sourceCle = (x) => (x && x.port && x.port.id) || (x && x.key) || (x && x.phys) || '';
   function libererSource() { M.syncSource = ''; M.syncLastPulse = 0; }
   function verrouExpire(now) { if (M.syncSource && now - M.syncLastPulse > VERROU_SILENCE_MS) libererSource(); }
+  // Une horloge entrante est-elle l'autorité verrouillée de TAMBOUR ? (SYNCHRO MIDI + impulsion récente)
+  function verrouActif() { if (!suitHorloge()) return false; verrouExpire(performance.now()); return !!M.syncSource; }
   function rafraichirSuivi() {
-    const suivre = modeCourant() === 'midi-receive';
-    if (suivre !== followCache) {
-      followCache = suivre;
-      try { TB.ext.follow(suivre); TB.sync.set('midi', suivre); } catch (e) { /* moteur pas prêt */ }
-    }
+    const suivre = suitHorloge();
+    if (suivre !== followCache) { followCache = suivre; try { TB.ext.follow(suivre); TB.sync.set('midi', suivre); } catch (e) { /* moteur pas prêt */ } }
     if (!suivre) libererSource();
   }
   function couperSuivi() {
@@ -81,7 +83,7 @@ const MIDI = (() => {
       if (was) {
         panic();                      // relâche les notes et contrôleurs tenus par un appareil MIDI
         couperSuivi();
-        clockOutStop();
+        clockOutStop(true);
       }
     }
     M.status = 'MIDI éteint';
@@ -149,7 +151,7 @@ const MIDI = (() => {
     // [MACKIE ÉTENDU] le nouveau pupitre Pi n'utilise que ce SysEx dédié ; les SMC-Mixer et autres appareils ne l'émettent pas.
     if (s === 0xF0) { if (typeof MACKIE_EXT !== 'undefined' && MACKIE_EXT.recv(data, x)) return; }
     rafraichirSuivi();
-    const receive = modeCourant() === 'midi-receive';
+    const receive = suitHorloge();
     const src = sourceCle(x);
     const now = performance.now();
     if (s >= 0xF8) {
@@ -591,61 +593,52 @@ const MIDI = (() => {
   // Boutons : note-on vers TOUTES les sorties de l'appareil (127 = allumé, 0 = éteint ; le SMC ignore les note-off).
   // Appelé à chaque image : seul ce qui a changé est envoyé ; les boutons sont tous renvoyés toutes les 3 s (SMC rebranché…).
   const send = (d, msg) => { let ok = false; for (const o of d.outs) { try { o.port.send(msg); ok = true; } catch (e) { /* sortie fermée */ } } if (ok) noterTrafic(d.key, 'tx'); };
-  // ---------- horloge de sortie (mode MIDI SEND) : départ, impulsions (24 par noire) et arrêt aux appareils MIDI (sauf SMC) ----------
-  // Les impulsions sont calées sur l'horloge audio (ctx.currentTime) et envoyées AVEC un horodatage Web MIDI (base performance.now) :
-  // le port les émet à l'instant juste (Chrome), le pont midi-ios.js les planifie, au lieu de la gigue du setInterval.
+  // ---------- horloge de sortie MIDI : route indépendante de la SYNCHRO ----------
+  // 24 impulsions par noire (F8), FA au départ (ou F2 + FB si déjà en lecture), FC à l'arrêt. L'horloge tourne
+  // aussi à l'arrêt (esclaves prêts, tempo connu) et n'est jamais envoyée au SMC-Mixer. Impulsions calées sur
+  // l'horloge audio et horodatées Web MIDI (base performance.now) : le pont midi-ios.js les planifie.
   function clockOut() {
-    // sorties de tous les appareils sauf le SMC (une sortie compte même si son entrée n'est pas branchée)
-    const outs = M.acc && modeCourant() === 'midi-send' ? M.outs.filter((o) => !isSmcDev(o.phys)) : [];
+    const outs = M.acc && horlogeEnvoyeeActive() ? M.outs.filter((o) => !isSmcDev(o.phys)) : [];
     if (!outs.length) { CK.on = false; return; }
-    // repli sans horodatage si une sortie refuse le second argument (ou est déjà fermée)
-    const all = (msg, ts) => outs.forEach((o) => {
+    const ctx = TB.ctx; if (!ctx) return;
+    const all = (msg, ts) => outs.forEach((o) => {   // repli sans horodatage si la sortie refuse le 2e argument
       try { if (ts != null) o.port.send(msg, ts); else o.port.send(msg); noterTrafic(o.phys, 'tx'); }
       catch (e) { try { o.port.send(msg); noterTrafic(o.phys, 'tx'); } catch (e2) { /* sortie fermée */ } }
     });
-    const ctx = TB.ctx, b = TB.transport.beat(), play = !!TB.playing && !!ctx && b != null;
-    // départ : FA tout de suite ; la première impulsion sera le temps 0 (si déjà en lecture, on repart de la position)
-    if (play && !CK.on) { CK.on = true; CK.n = b > 0 ? Math.floor(b * 24) : -1; all([0xFA]); }
-    else if (!play && CK.on) { CK.on = false; all([0xFC]); return; }
-    if (!play) return;
-    const bpm = TB.S.bpm, spb = 60 / bpm, now = ctx.currentTime;
-    // Horodatage Web MIDI = base performance.now(). On y projette l'instant audio : getOutputTimestamp donne la correspondance
-    // exacte (celle du son réellement entendu) ; currentTime seul est rafraîchi par blocs de ~10 ms, d'où une gigue de 4 ms.
-    // Repli sans getOutputTimestamp : performance.now() + (t − ctx.currentTime) × 1000.
-    let base = performance.now() - now * 1000;
+    const b = TB.transport.beat(), play = !!TB.playing && b != null;
+    const now = ctx.currentTime, bpm = Math.max(20, Math.min(420, +TB.S.bpm || 120)), spb = 60 / bpm;
+    let base = performance.now() - now * 1000;   // base Web MIDI = performance.now() ; getOutputTimestamp = correspondance exacte
     try { const ot = ctx.getOutputTimestamp && ctx.getOutputTimestamp(); if (ot && ot.performanceTime > 0 && ot.contextTime > 0) { const o = ot.performanceTime - ot.contextTime * 1000; if (Math.abs(o - base) < 250) base = o; } } catch (e) { /* repli */ }
-    const want = Math.floor(b * 24 + 1e-6);
-    if (Math.abs(want - CK.n) > 48) CK.n = want;   // onglet rendu en arrière-plan : on ne rattrape pas une rafale d'impulsions
-    // instant audio de l'impulsion n : t = ctx.currentTime + (n/24 − position) × durée d'un temps ; on n'envoie que [maintenant, +20 ms]
-    let n = CK.n + 1, guard = 0;
-    while (guard++ < 64) {
-      const t = now + (n / 24 - b) * spb, ahead = (t - now) * 1000;
-      if (ahead > 20) break;
-      all([0xF8], base + t * 1000);
-      CK.n = n; n++;
+    if (play && !CK.on) {   // départ : FA, ou position (double-croches) + reprise FB si la lecture est déjà en cours
+      CK.on = true; CK.n = b > 0 ? Math.floor(b * 24) : -1;
+      if (b > 0.25) { const pos = Math.max(0, Math.min(16383, Math.floor(b * 4))); all([0xF2, pos & 0x7F, (pos >> 7) & 0x7F]); all([0xFB]); } else all([0xFA]);
+    } else if (!play && CK.on) { CK.on = false; all([0xFC]); CK.stopN = CK.n; CK.stopBpm = 0; }
+    if (play) {   // impulsion n à t = now + (n/24 − position) × durée d'un temps ; on n'envoie que [maintenant, +20 ms]
+      const want = Math.floor(b * 24 + 1e-6);
+      if (Math.abs(want - CK.n) > 48) CK.n = want;   // onglet en arrière-plan : pas de rafale de rattrapage
+      let n = CK.n + 1, guard = 0;
+      while (guard++ < 64) { const t = now + (n / 24 - b) * spb; if ((t - now) * 1000 > 20) break; all([0xF8], base + t * 1000); CK.n = n; n++; }
+      return;
     }
+    if (CK.stopN == null) CK.stopN = CK.n;   // à l'arrêt : F8 continue au tempo courant
+    if (CK.stopBpm !== bpm) { CK.stopBpm = bpm; CK.stopT = now; }
+    let guard = 0;
+    while (guard++ < 64) { const nextN = CK.stopN + 1, t = CK.stopT + (nextN - CK.stopN) * (spb / 24); if ((t - now) * 1000 > 20) break; all([0xF8], base + t * 1000); CK.stopN = nextN; }
   }
-  // [TIMERS] aucun minuteur permanent : il n'existe que si MIDI SEND est actif ET qu'une sortie non-SMC existe.
-  // Le changement d'option, l'arrivée/le départ d'un port (bind) et l'ouverture du MIDI appellent clockOutRefresh().
+  // [TIMERS] minuteur seulement si l'émission d'horloge est active ET qu'une sortie non-SMC existe.
   function clockOutStop(envoyerFC) {
     const tournait = CK.on; if (clockTimer) { clearTimeout(clockTimer); clockTimer = 0; } CK.on = false;
-    if (tournait && envoyerFC !== false && M.acc && !M.off) {
-      for (const o of M.outs) if (!isSmcDev(o.phys)) {
-        try { o.port.send([0xFC]); noterTrafic(o.phys, 'tx'); } catch (e) { /* sortie fermée */ }
-      }
+    if (tournait && envoyerFC === true && M.acc && !M.off) for (const o of M.outs) if (!isSmcDev(o.phys)) {
+      try { o.port.send([0xFC]); noterTrafic(o.phys, 'tx'); } catch (e) { /* sortie fermée */ }
     }
+    CK.stopN = null; CK.stopBpm = 0;
   }
   function clockOutTick() {
     clockTimer = 0;
-    if (!M.acc || M.off || modeCourant() !== 'midi-send') { CK.on = false; return; }
-    if (!M.outs.some((o) => !isSmcDev(o.phys))) { CK.on = false; return; }
-    clockOut();
-    if (!clockTimer) clockTimer = setTimeout(clockOutTick, 8);
+    if (!M.acc || M.off || !horlogeEnvoyeeActive() || !M.outs.some((o) => !isSmcDev(o.phys))) { CK.on = false; return; }
+    clockOut(); if (!clockTimer) clockTimer = setTimeout(clockOutTick, 8);
   }
-  function clockOutRefresh() {
-    clockOutStop(false);
-    if (modeCourant() === 'midi-send') clockOutTick();
-  }
+  function clockOutRefresh(envoyerFC) { clockOutStop(envoyerFC === true); if (horlogeEnvoyeeActive()) clockOutTick(); }
   // ---------- envoi d'un message (pads MIDI du sampler…) : dev = clé d'une sortie, ou '' = toutes les sorties sauf le SMC ----------
   // ts : heure performance.now() de l'envoi (le séquenceur programme à l'avance) ; rend le nombre de sorties qui ont reçu le message
   function envoyer(dev, msg, ts) {
@@ -783,7 +776,7 @@ const MIDI = (() => {
     get status() { return M.status; }, get ok() { return M.ok; }, get actif() { return M.ok && !M.off; }, get ins() { return M.ins; }, get outs() { return M.outs; }, get maps() { return M.maps; },
     get learning() { return M.learn; }, get mon() { return M.mon; }, get monRev() { return M.monRev; }, get clock() { return M.clock; }, get clockFollow() { return M.clockFollow; }, get smcSeen() { return M.smcSeen; },
     enable, setEnabled, bind, route, retarget, panic, envoyer, inject, virtual, removeVirtual, learnStart, learnCancel, forget, mapsFor, sigText, uncatch, ghost, keyOf, syncLeds, ledsOff, active,
-    clockOutRefresh, clockOutStop, rafraichirSuivi, couperSuivi,
+    clockOutRefresh, clockOutStop, rafraichirSuivi, couperSuivi, verrouActif,
     get syncSource() { return M.syncSource; }, get syncLockAge() { return M.syncSource ? performance.now() - M.syncLastPulse : null; },
     onNote(fn) { if (typeof fn !== 'function') return () => {}; abonnesNote.add(fn); return () => abonnesNote.delete(fn); },
     cfg, isSmcDev, roleOf, pageOf, testMeter, unknownFaders, navLearnStart, navLearnSkip, get navLearn() { return M.navLearn; }, NAVNAMES, NAVLBL, NAVDEF, get devices() { return devList(); },
@@ -795,6 +788,6 @@ const MIDI = (() => {
     // [CONTRÔLEUR CLASSIQUE] « classique » = notes et CC traités comme un vrai clavier ; sinon table TAMBOUR (canaux 15/16)
     setClassic(key, on) { cfg(key).classic = on ? 1 : 0; CTRL.saveSoon(); CTRL.emit('midi'); },
     getClassic(key) { return !!cfg(key).classic; },
-    test: { onMsg, perform, log, owner, src, devs, ledWant, dev, faderWant } // pour les essais automatiques
+    test: { onMsg, perform, log, owner, src, devs, ledWant, dev, faderWant, clockOut } // pour les essais automatiques
   };
 })();

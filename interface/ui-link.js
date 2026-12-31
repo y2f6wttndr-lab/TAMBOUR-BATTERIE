@@ -6,12 +6,13 @@
  * TAMBOUR utilise donc son propre transport de session : Bonjour + UDP unicast
  * (TambourLinkLocal.swift), qui ne demande que l'autorisation « Réseau local ».
  *
- * La page montre le mode exclusif OFF · LINK · MIDI SEND · MIDI RECEIVE ; en LINK, le rôle
+ * La page montre la SYNCHRO : OFF · LINK · MIDI (TAMBOUR suit l'horloge MIDI reçue). En LINK, le rôle
  * MAÎTRE/ESCLAVE et les appareils connectés. LINK partage le tempo, une grille à 16 temps et le départ/arrêt.
- * [RÔLE MAÎTRE / ESCLAVE] Dans l'application, le rôle explicite décide de tout : le MAÎTRE
- * donne le tempo et commande TOUJOURS le départ et l'arrêt ; l'ESCLAVE reçoit ces trois
- * informations et ne décide pas. SYNC START/STOP n'est plus qu'un verrou de l'ancien mode
- * automatique (bancs d'essai sans ST.syncRole) : il n'est pas nécessaire en rôle explicite.
+ * [RÔLE MAÎTRE / ESCLAVE] En LINK, le rôle explicite décide de tout : le MAÎTRE donne le tempo et
+ * commande TOUJOURS le départ et l'arrêt ; l'ESCLAVE reçoit ces trois informations et ne décide pas.
+ * SYNC START/STOP n'est plus qu'un verrou de l'ancien mode automatique (bancs d'essai sans ST.syncRole).
+ * [HORLOGE MIDI] L'émission et la réception d'horloge MIDI sont une route indépendante de la SYNCHRO
+ * (elle ne change jamais qui pilote TAMBOUR) ; seule la SYNCHRO MIDI suit l'horloge reçue.
  *
  * [VERROU RAPIDE] La grille suit le iPad en lecture qui a lancé la session (référence
  * annoncée dans chaque message, la plus petite en cas de démarrages simultanés). Quand CE
@@ -30,7 +31,7 @@
  * par blocs. Le décalage (ms) reste le réglage fin d'une différence de sortie audio.
  * Sur PC (Chrome), le module natif n'existe pas : LINK reste « indisponible ici ».
  * Réglages : RÉGLAGES › SYNCHRO. Le voyant de l'afficheur BPM montre toujours le mode actif
- * (OFF, LINK et le nombre d'appareils, MIDI SEND ou MIDI RECV).
+ * (OFF, LINK et le nombre d'appareils, ou MIDI).
  * Licence : GPL-3.0 (voir CREDITS.md).
  */
 const LINK = (() => {
@@ -40,7 +41,7 @@ const LINK = (() => {
   // d'essai qui exécutent ce seul module sans interface ni état ST.
   const modeActif = () => (typeof ST !== 'undefined' && typeof ST.syncMode === 'string') ? ST.syncMode : 'link';
   // [SYNCHRO · RÔLE] 'master' / 'slave' dans l'application ; 'auto' seulement pour ces anciens bancs.
-  // Le rôle est commun à MIDI et LINK : le maître donne le tempo et la lecture, l'esclave suit.
+  // Le rôle est celui de LINK : le maître donne le tempo et la lecture, l'esclave suit.
   const roleActif = () => {
     if (typeof ST === 'undefined' || ST.syncRole == null) return 'auto';
     return ST.syncRole === 'slave' ? 'slave' : 'master';
@@ -541,19 +542,20 @@ const LINK = (() => {
     // texte court pour le voyant de l'afficheur BPM : le mode actif est toujours visible.
     get badge() {
       if (modeActif() === 'link') { const s = L.st; return 'LINK ' + (L.on && s && s.enabled ? (s.peers | 0) : 0); }
-      return { 'midi-send': 'MIDI SEND', 'midi-receive': 'MIDI RECV' }[modeActif()] || 'OFF';
+      return modeActif() === 'midi' ? 'MIDI' : 'OFF';
     }
   };
 })();
 
-// [SYNCHRO] un seul gestionnaire change réellement d'autorité : il coupe LINK et l'horloge MIDI,
-// attend l'arrêt de l'ancien transport, puis active le nouveau. Les demandes sont sérialisées et
-// une demande plus récente rend caduque une activation qui n'a pas encore commencé.
+// [SYNCHRO] un seul gestionnaire change réellement d'autorité (OFF · LINK · MIDI) : il coupe LINK
+// et le suivi de l'horloge MIDI, attend l'arrêt de l'ancien transport, puis active le nouveau.
+// L'émission d'horloge MIDI (route indépendante) n'est jamais coupée par un changement de synchro.
+// Les demandes sont sérialisées et une demande plus récente rend caduque une activation non commencée.
 const SYNCHRO = (() => {
   let generation = 0, chaine = Promise.resolve(), initialise = false;
   const LETAT = { error: '' };
-  const modes = typeof MODES_SYNCHRO !== 'undefined' ? MODES_SYNCHRO : ['off', 'link', 'midi-send', 'midi-receive'];
-  const noms = typeof NOMS_SYNCHRO !== 'undefined' ? NOMS_SYNCHRO : { off: 'OFF', link: 'LINK', 'midi-send': 'MIDI SEND', 'midi-receive': 'MIDI RECEIVE' };
+  const modes = typeof MODES_SYNCHRO !== 'undefined' ? MODES_SYNCHRO : ['off', 'link', 'midi'];
+  const noms = typeof NOMS_SYNCHRO !== 'undefined' ? NOMS_SYNCHRO : { off: 'OFF', link: 'LINK', midi: 'MIDI' };
   const valide = (m) => typeof modeSynchroValide === 'function' ? modeSynchroValide(m) : modes.includes(m);
   async function quiescer() {
     // Pendant l'arrêt, plus aucun mode n'est autorisé : un message MIDI entrant ne doit pas
@@ -564,7 +566,6 @@ const SYNCHRO = (() => {
     try { TB.sync.set('midi', false); } catch (e) { /* rien */ }
     try { TB.sync.set('link', false); } catch (e) { /* rien */ }
     try { if (typeof MIDI !== 'undefined' && MIDI.couperSuivi) MIDI.couperSuivi(); } catch (e) { /* rien */ }
-    try { if (typeof MIDI !== 'undefined' && MIDI.clockOutStop) MIDI.clockOutStop(true); } catch (e) { /* rien */ }
     try { await LINK.setEnabled(false); } catch (e) { /* le transport est déjà réputé arrêté */ }
   }
   async function appliquer(mode, g) {
@@ -573,18 +574,15 @@ const SYNCHRO = (() => {
     // Une autre demande est arrivée pendant l'arrêt : elle établira le mode final.
     if (g !== generation) return true;
     ST.syncMode = mode;
-    if (mode === 'midi-send') ST.syncRole = 'master';
-    else if (mode === 'midi-receive') ST.syncRole = 'slave';
+    // SYNCHRO MIDI : TAMBOUR suit l'horloge reçue ; on active la réception d'horloge pour que le mode
+    // fonctionne (l'émission reste indépendante et n'est pas modifiée).
+    if (mode === 'midi') ST.clockIn = 1;
     try { CTRL.saveUI(); } catch (e) { /* stockage indisponible */ }
     try {
       if (typeof MIDI !== 'undefined' && MIDI.rafraichirSuivi) MIDI.rafraichirSuivi();
       if (mode === 'link') {
         const ok = await LINK.setEnabled(true);
         if (!ok) { LETAT.error = LINK.err || 'LINK INDISPONIBLE'; }
-      } else if (mode === 'midi-send') {
-        if (typeof MIDI !== 'undefined' && MIDI.clockOutRefresh) MIDI.clockOutRefresh();
-      } else if (mode === 'midi-receive') {
-        /* le moteur suit déjà l'horloge MIDI autorisée par rafraichirSuivi() */
       }
       CTRL.emit('sync');
       return !LETAT.error;
@@ -608,18 +606,12 @@ const SYNCHRO = (() => {
     });
     return chaine;
   }
-  // [SYNCHRO · RÔLE] changer le rôle sans couper LINK ; pour MIDI, SEND/RECEIVE changent avec le rôle.
+  // [SYNCHRO · RÔLE] changer le rôle pour LINK sans couper la session ; sans effet hors LINK.
   function setRole(role) {
     if (role !== 'master' && role !== 'slave') return Promise.resolve(false);
     ST.syncRole = role;
     try { CTRL.saveUI(); } catch (e) { /* stockage indisponible */ }
-    const mode = ST.syncMode;
-    if (mode === 'midi-send' || mode === 'midi-receive') {
-      const voulu = role === 'master' ? 'midi-send' : 'midi-receive';
-      if (mode === voulu) { try { CTRL.emit('sync'); } catch (e) { /* rien */ } return Promise.resolve(true); }
-      return setMode(voulu);
-    }
-    if (mode === 'link') { try { LINK.tick(); } catch (e) { /* rien */ } }
+    if (ST.syncMode === 'link') { try { LINK.tick(); } catch (e) { /* rien */ } }
     try { CTRL.emit('sync'); } catch (e) { /* rien */ }
     return Promise.resolve(true);
   }

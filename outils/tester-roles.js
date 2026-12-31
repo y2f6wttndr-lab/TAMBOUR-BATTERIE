@@ -83,6 +83,7 @@ assert.strictEqual(fullBundle.kit, null, 'FULL BUNDLE : aucun kit imposé');
 assert.strictEqual(fullBundle.routage, null, 'FULL BUNDLE : routage historique (tout)');
 assert.strictEqual(fullBundle.start, 'mix');
 assert.strictEqual(fullBundle.eco, 0);
+assert.strictEqual(TB.dj.on, true, 'MODULE DJ allumé par défaut (clé tambour5.dj.v3)');
 
 (async () => {
   /* 2. RYTHME : les 8 pistes proposent BATTERIE + ACOUSTIQUE, jamais un son interdit ; rien n'est réservé à T1–T4. */
@@ -213,18 +214,24 @@ assert.strictEqual(fullBundle.eco, 0);
   const scriptsSampler = ['moteur/modules/module-tts.js', 'moteur/modules/module-echantillons.js', 'moteur/fredonne-midi.js',
     'interface/ui-pads.js', 'interface/ui-fredonne.js', 'interface/ui-parole.js', 'interface/ui-sampler.js'];
   for (const f of scriptsSampler) assert.ok(html.includes('<script src="' + f + '"></script>'), 'FULL BUNDLE : script restauré ' + f);
+  const scriptsDJ = ['interface/dvs-calibration.js', 'interface/dvs-branchement.js', 'interface/ui-dj-vinyle.js',
+    'interface/ui-dj.js', 'interface/ui-duo.js', 'interface/ui-dj-midi.js'];
+  for (const f of scriptsDJ) assert.ok(html.includes('<script src="' + f + '"></script>'), 'MODE DJ : script chargé ' + f);
+  assert.ok(html.indexOf('interface/ui-dj-vinyle.js') < html.indexOf('interface/ui-dj.js')
+    && html.indexOf('interface/ui-dj.js') < html.indexOf('interface/ui-dj-midi.js')
+    && html.indexOf('interface/ui-dj-midi.js') < html.indexOf('interface/ui-link.js'),
+    'MODE DJ : scripts chargés dans l’ordre (vinyle → écran DJ → MIDI → LINK)');
   assert.ok(html.indexOf('interface/ui-pads.js') < html.indexOf('interface/ui-sampler.js') && html.indexOf('interface/ui-fredonne.js') < html.indexOf('interface/ui-sampler.js')
     && html.indexOf('interface/ui-parole.js') < html.indexOf('interface/ui-sampler.js') && html.indexOf('interface/ui-sampler.js') < html.indexOf('interface/bundle-role.js'),
     'FULL BUNDLE : modules FREDONNE, PAROLE et PADS chargés avant la construction du SAMPLER');
   const build = lire('scripts/build-ipa.sh');
   assert.ok(build.includes('TAMBOUR_ROLE') && build.includes('PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID"') && build.includes('web/interface/bundle-role.js'), 'script de build par rôle');
-  const wr = lire('.github/workflows/ipa-rythme.yml');
-  const ws = lire('.github/workflows/ipa-synthe.yml');
-  assert.ok(!fs.existsSync(path.join(ROOT, '.github/workflows/ipa.yml')), 'ancien workflow combiné retiré');
-  assert.ok(wr.includes('TAMBOUR_ROLE: rythme') && wr.includes('TAMBOUR-RYTHME.ipa') && !wr.includes('TAMBOUR-SYNTHE.ipa'), 'workflow RYTHME séparé');
-  assert.ok(ws.includes('TAMBOUR_ROLE: synthe') && ws.includes('TAMBOUR-SYNTHE.ipa') && !ws.includes('TAMBOUR-RYTHME.ipa'), 'workflow SYNTHÉ séparé');
-  assert.ok(!wr.includes('matrix:') && !ws.includes('matrix:'), 'un workflow par rôle, sans matrice partagée');
-  assert.ok(wr.includes('group: ipa-rythme-') && ws.includes('group: ipa-synthe-'), 'files de concurrence distinctes');
+  const wfDir = path.join(ROOT, '.github/workflows');
+  const workflows = fs.readdirSync(wfDir).filter((f) => f.endsWith('.yml'));
+  assert.ok(!fs.existsSync(path.join(wfDir, 'ipa-rythme.yml')) && !fs.existsSync(path.join(wfDir, 'ipa-synthe.yml')), 'workflows RYTHME et SYNTHÉ retirés : seul le bundle est livré');
+  assert.ok(!fs.existsSync(path.join(wfDir, 'ipa.yml')), 'ancien workflow combiné retiré');
+  assert.ok(workflows.includes('ipa-complet.yml'), 'workflow FULL BUNDLE présent');
+  assert.ok(!workflows.some((f) => /rythme|synthe/i.test(f)), 'aucun workflow pour un autre rôle que FULL BUNDLE');
   const rf = ROLES.fullbundle;
   assert.ok(rf && rf.role === 'fullbundle' && rf.appName === 'TAMBOUR BATTERIE' && rf.file === 'TAMBOUR-BATTERIE' && rf.bundleId === 'com.symphonikla.tambourbatterie', 'métadonnées de la version complète FULL BUNDLE');
   assert.strictEqual(rf.icon, null, 'version complète : l’icône par défaut est laissée');

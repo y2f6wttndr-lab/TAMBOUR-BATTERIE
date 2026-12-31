@@ -463,11 +463,11 @@ const DEV = (() => {
           + ' · RTT ' + n(d.rttMs, ' ms') + ' · DÉCALAGE HORLOGE ' + n(d.clockMs, ' ms')
           + ' · ÉCART DE PHASE ' + n(d.phaseMs, ' ms') + ' · RECONNEXIONS ' + d.reconnections
           + ' · REJETÉS ' + d.rejected + ' (DOUBLONS ' + d.duplicates + ', ANCIENS ' + d.outOfOrder + ')';
-      } else if (mode === 'MIDI RECEIVE' && typeof MIDI !== 'undefined') {
-        t = 'MIDI RECEIVE · SOURCE ' + (MIDI.syncSource || 'EN ATTENTE')
-          + ' · ÂGE DERNIÈRE IMPULSION ' + n(MIDI.syncLockAge, ' ms');
-      } else if (mode === 'MIDI SEND') t = 'MIDI SEND · HORLOGE ÉMISE';
-      else t = mode + ' · AUCUNE SYNCHRO ACTIVE';
+      } else if (mode === 'MIDI' && typeof MIDI !== 'undefined') {
+        t = 'MIDI · SOURCE ' + (MIDI.syncSource || 'EN ATTENTE')
+          + ' · ÂGE DERNIÈRE IMPULSION ' + n(MIDI.syncLockAge, ' ms')
+          + ' · HORLOGE ENVOI ' + (ST.clockOut ? 'OUI' : 'NON') + ' · RÉCEPTION ' + (ST.clockIn ? 'OUI' : 'NON');
+      } else t = mode + ' · AUCUNE SYNCHRO ACTIVE · HORLOGE ENVOI ' + (ST.clockOut ? 'OUI' : 'NON');
       if (syncDiag.textContent !== t) syncDiag.textContent = t;
     });
     const jl = h('pre', { class: 'dev-res dev-journal' });

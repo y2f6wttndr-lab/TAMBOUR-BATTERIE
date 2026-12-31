@@ -74,25 +74,22 @@ function chargerContexte(stockage, devInfo) {
     assert.deepStrictEqual(s, {}, 'une erreur de détection laisse les réglages par défaut historiques');
   }
 
-  // [FRÉQUENCE] le contexte Web Audio demande la fréquence native de l’iPad, pas le 44 100 Hz par défaut de WebKit.
+  // [FRÉQUENCE] le graphe Web Audio est fixé à 48 000 Hz sur tous les iPad, quelle que soit la fréquence matérielle.
   {
     const c = chargerContexte({}, async () => ({}));
-    c.UI = { tamponInfo: { frequence: 22050 } };
-    assert.strictEqual(vm.runInContext('frequenceSortieNative()', c), 22050, 'fréquence native 22 050 Hz lue');
-    {
-      const o = JSON.parse(vm.runInContext("ECO=false; JSON.stringify(optionsContexte(frequenceSortieNative()))", c));
+    for (const freq of [22050, 44100, 48000, 0]) {
+      c.UI = { tamponInfo: { frequence: freq } };
+      const o = JSON.parse(vm.runInContext('ECO=false; JSON.stringify(optionsContexte())', c));
       assert.strictEqual(o.latencyHint, 'balanced', 'préférence de latence conservée');
-      assert.strictEqual(o.sampleRate, 22050, 'contexte à 22 050 Hz comme la sortie native');
+      assert.strictEqual(o.sampleRate, 48000, 'graphe fixe 48 000 Hz (matériel ' + freq + ' Hz)');
     }
-    {
-      const o = JSON.parse(vm.runInContext("ECO=true; JSON.stringify(optionsContexte(frequenceSortieNative()))", c));
-      assert.strictEqual(o.latencyHint, 'playback', 'mode ÉCO : latence large conservée');
-      assert.strictEqual(o.sampleRate, 22050, 'mode ÉCO : contexte à la fréquence native');
-    }
+    const o = JSON.parse(vm.runInContext('ECO=true; JSON.stringify(optionsContexte())', c));
+    assert.strictEqual(o.latencyHint, 'playback', 'mode ÉCO : latence large conservée');
+    assert.strictEqual(o.sampleRate, 48000, 'mode ÉCO : graphe fixe 48 000 Hz');
+    c.UI = { tamponInfo: { frequence: 22050 } };
+    assert.strictEqual(vm.runInContext('frequenceSortieNative()', c), 22050, 'fréquence matérielle relue pour l’affichage');
     c.UI = { tamponInfo: { frequence: 44100 } };
-    assert.strictEqual(vm.runInContext('optionsContexte(frequenceSortieNative()).sampleRate', c), 44100, 'un autre iPad garde sa fréquence native');
-    c.UI = { tamponInfo: { frequence: 0 } };
-    assert.ok(!('sampleRate' in vm.runInContext('optionsContexte(frequenceSortieNative())', c)), 'sans fréquence native, WebKit choisit');
+    assert.strictEqual(vm.runInContext('optionsContexte().sampleRate', c), 48000, 'un autre iPad garde le graphe à 48 000 Hz');
     c.UI = null;
     assert.strictEqual(vm.runInContext('frequenceSortieNative()', c), 0, 'absence de pont natif gérée');
     c.UI = { tamponInfo: { frequence: 123 } };
@@ -109,8 +106,9 @@ function chargerContexte(stockage, devInfo) {
   const posSession = blocStart.indexOf('TB.sessionLecture'), posTampon = blocStart.indexOf('await tampon()'), posInit = blocStart.indexOf('await TB.init()');
   assert.ok(posSession > 0 && posSession < posTampon, 'session « playback » posée avant la lecture de la fréquence native');
   assert.ok(posTampon < posInit, 'fréquence native relue avant la création du contexte');
-  assert.ok(source.includes('new AC(optionsContexte(frequenceSortieNative()))'), 'init transmet la fréquence native au contexte Web Audio');
-  assert.ok(source.includes('new AC(optionsContexte(0))'), 'repli sur le choix de Safari si la fréquence est refusée');
+  assert.ok(source.includes('new AC(optionsContexte())'), 'init crée le contexte avec le graphe fixe 48 000 Hz');
+  assert.ok(source.includes('new AC({sampleRate:FREQ_GRAPHE})'), 'repli sur la même fréquence si la première création échoue');
+  assert.ok(source.includes('co.sampleRate=FREQ_GRAPHE') && source.includes('const FREQ_GRAPHE=48000'), 'la fréquence du graphe est une constante partagée à 48 000 Hz');
 
   // B3+B6 : le graphe temps réel reçoit la qualité choisie et les plans sont filtrés avant montage.
   assert.ok(source.includes("const moteur=new TA.Moteur(c,{qualite:horsLigne?'haute':QN[QUAL]})"), 'B3 : la qualité réelle est transmise au moteur');

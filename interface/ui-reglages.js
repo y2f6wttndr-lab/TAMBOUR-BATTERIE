@@ -192,15 +192,15 @@ const REG = (() => {
       if (typeof COLORS !== 'undefined') out.push(...COLORS.panel({ line }));
       return out;
     },
-    // [SYNCHRO] modes exclusifs : OFF · LINK · MIDI SEND (maître de l'horloge) · MIDI RECEIVE (esclave).
-    // Le mode stocké est 'off', 'link', 'midi-send' ou 'midi-receive' ; en LINK, syncRole garde le rôle.
+    // [SYNCHRO] l'autorité de tempo/transport : OFF · LINK · MIDI (TAMBOUR suit l'horloge MIDI reçue).
+    // L'horloge MIDI (émission et réception) est une route indépendante : elle ne change jamais le mode de synchro.
     sync() {
-      const st = h('span', { class: 'rtxt' }), ap = h('span', { class: 'rtxt' }), clk = h('span', { class: 'rtxt' });
+      const st = h('span', { class: 'rtxt' }), ap = h('span', { class: 'rtxt' }), clk = h('span', { class: 'rtxt' }), audioLk = h('span', { class: 'rtxt' }, '—');
       let modeBusy = false, roleBusy = false;
       const setSel = (el, k) => { [...el.children].forEach((c, i) => c.classList.toggle('on', i === k)); };
       const roleDe = () => (ST.syncRole === 'slave' ? 'slave' : 'master');
-      const MODES = ['off', 'link', 'midi-send', 'midi-receive'];
-      const modeSeg = seg(['OFF', 'LINK', 'MIDI SEND', 'MIDI RECEIVE'], Math.max(0, MODES.indexOf(ST.syncMode)), async (v) => {
+      const MODES = ['off', 'link', 'midi'];
+      const modeSeg = seg(['OFF', 'LINK', 'MIDI'], Math.max(0, MODES.indexOf(ST.syncMode)), async (v) => {
         modeBusy = true;
         if (!(await SYNCHRO.setMode(MODES[v]))) toast((SYNCHRO.error || 'CHANGEMENT DE MODE IMPOSSIBLE').toUpperCase());
         modeBusy = false; open('sync');
@@ -210,6 +210,21 @@ const REG = (() => {
         if (!(await SYNCHRO.setRole(v ? 'slave' : 'master'))) toast((SYNCHRO.error || 'CHANGEMENT DE RÔLE IMPOSSIBLE').toUpperCase());
         roleBusy = false; open('sync');
       });
+      // [MIDI CLOCK] émission et réception : routes indépendantes de la SYNCHRO (jamais de canal pour l'horloge).
+      const clkOutSeg = seg(['NON', 'OUI'], ST.clockOut ? 1 : 0, (v) => {
+        ST.clockOut = v ? 1 : 0;
+        try { CTRL.saveUI(); } catch (e) { /* rien */ }
+        try { if (typeof MIDI !== 'undefined' && MIDI.clockOutRefresh) MIDI.clockOutRefresh(!ST.clockOut); } catch (e) { /* rien */ }
+        try { CTRL.emit('sync'); } catch (e) { /* rien */ }
+        open('sync');
+      });
+      const clkInSeg = seg(['NON', 'OUI'], ST.clockIn ? 1 : 0, (v) => {
+        ST.clockIn = v ? 1 : 0;
+        try { CTRL.saveUI(); } catch (e) { /* rien */ }
+        try { if (typeof MIDI !== 'undefined' && MIDI.rafraichirSuivi) MIDI.rafraichirSuivi(); } catch (e) { /* rien */ }
+        try { CTRL.emit('sync'); } catch (e) { /* rien */ }
+        open('sync');
+      });
       const dec = h('input', { type: 'range', min: -200, max: 200, step: 1, value: LINK.offset, class: 'pd-rg', 'aria-label': 'Décalage Link' });
       const decV = h('span', { class: 'rtxt' }, LINK.offset + ' ms');
       dec.addEventListener('input', () => { LINK.setOffset(+dec.value); decV.textContent = LINK.offset + ' ms'; });
@@ -218,7 +233,7 @@ const REG = (() => {
         const mode = ST.syncMode, role = roleDe();
         const etat = mode === 'off' ? 'OFF'
           : mode === 'link' ? 'LINK ' + (role === 'slave' ? 'ESCLAVE' : 'MAÎTRE')
-          : mode === 'midi-send' ? 'MIDI SEND · MAÎTRE' : 'MIDI RECEIVE · ESCLAVE';
+          : 'MIDI · ESCLAVE DE L’HORLOGE';
         if (mode === 'link') {
           if (!LINK.available) st.textContent = etat + ' · INDISPONIBLE ICI (APP iPAD SEULEMENT)';
           else if (!s) st.textContent = etat + ' · DÉMARRAGE…';
@@ -229,45 +244,58 @@ const REG = (() => {
             else if (s.conflit) st.textContent += ' · AUTRE MAÎTRE DÉTECTÉ';
           }
           if (s && s.enabled && s.error) st.textContent += ' · ' + String(s.error).toUpperCase();
-        } else if (mode === 'midi-receive') {
-          const src = MIDI.syncSource;
-          st.textContent = etat + ' · ' + (src ? 'SOURCE VERROUILLÉE' : 'EN ATTENTE D’UNE IMPULSION');
-        } else if (mode === 'midi-send') st.textContent = etat + ' · HORLOGE ENVOYÉE';
-        else st.textContent = etat + ' · AUCUNE SYNCHRO';
+        } else if (mode === 'midi') {
+          const src = typeof MIDI !== 'undefined' ? MIDI.syncSource : '';
+          st.textContent = etat + (!ST.clockIn ? ' · RÉCEPTION HORLOGE NON' : src ? ' · SOURCE VERROUILLÉE' : ' · EN ATTENTE D’UNE IMPULSION');
+        } else st.textContent = etat + ' · AUCUNE SYNCHRO';
         ap.textContent = !LINK.available ? 'APP iPAD SEULEMENT' : !s ? '—' : n === 0 ? 'AUCUN APPAREIL' : n === 1 ? '1 APPAREIL' : n + ' APPAREILS';
         if (s && s.enabled && n) ap.textContent += ' · ' + (s.tempo ? s.tempo.toFixed(2) : '—') + ' BPM · TEMPS ' + (s.phase != null ? (s.phase + 1).toFixed(1) : '—') + ' / ' + LINK.quantum + (s.startStop ? ' · LECTURE PARTAGÉE' : '');
         if (!modeBusy) setSel(modeSeg, Math.max(0, MODES.indexOf(mode)));
         if (!roleBusy) setSel(roleSeg, role === 'slave' ? 1 : 0);
       });
-      let lastC = -1, tC = 0;
+      let lastSuivie = -1, tSuivie = 0, lastRecue = -1, tRecue = 0;
       live.push(() => {
-        const c = (typeof MIDI !== 'undefined' ? MIDI.clockFollow : 0) | 0, now = performance.now();
-        if (c !== lastC) { lastC = c; tC = now; }
-        const t = ST.syncMode !== 'midi-receive' ? 'HORS MODE RECEIVE'
-          : now - tC < 1200 ? 'HORLOGE REÇUE' + (MIDI.syncSource ? ' · SOURCE ' + MIDI.syncSource : '') : 'PAS D’HORLOGE';
+        if (typeof MIDI === 'undefined') { clk.textContent = ''; return; }
+        const now = performance.now(), sf = (MIDI.clockFollow | 0), rc = (MIDI.clock | 0);
+        if (sf !== lastSuivie) { lastSuivie = sf; tSuivie = now; }
+        if (rc !== lastRecue) { lastRecue = rc; tRecue = now; }
+        let t;
+        if (!ST.clockIn) t = ST.syncMode === 'midi' ? 'RÉCEPTION NON · SYNCHRO MIDI EN ATTENTE' : 'RÉCEPTION HORLOGE NON';
+        else if (ST.syncMode === 'midi') t = now - tSuivie < 1200 ? 'HORLOGE SUIVIE' + (MIDI.syncSource ? ' · SOURCE ' + MIDI.syncSource : '') : 'EN ATTENTE D’HORLOGE';
+        else t = now - tRecue < 1200 ? 'HORLOGE REÇUE · IGNORÉE (SYNCHRO ' + (ST.syncMode === 'link' ? 'LINK' : 'OFF') + ')' : 'RÉCEPTION : EN ATTENTE';
         if (clk.textContent !== t) clk.textContent = t;
+      });
+      live.push(() => {
+        const c = TB.ctx, i = UI.tamponInfo;
+        const gr = c ? Math.round(c.sampleRate) : 48000;
+        const buf = i && i.obtenuFrames != null ? i.obtenuFrames + ' ÉCH. (' + (i.obtenu != null ? i.obtenu.toFixed(2).replace('.', ',') : '?') + ' ms)' : '—';
+        const lat = c && Number.isFinite(c.outputLatency) && c.outputLatency > 0 ? (c.outputLatency * 1000).toFixed(1).replace('.', ',') + ' ms' : (i && i.latenceSortieMs != null ? (+i.latenceSortieMs).toFixed(1).replace('.', ',') + ' ms (NATIF)' : '—');
+        const t = 'GRAPHE ' + gr + ' Hz · QUANTUM 128 · TAMPON RÉEL ' + buf + ' · LATENCE SORTIE ' + lat;
+        if (audioLk.textContent !== t) audioLk.textContent = t;
       });
       const rows = [
         line('SYNCHRO', modeSeg, st),
-        h('p', { class: 'rpara' }, 'UN SEUL MODE À LA FOIS. OFF : aucune synchronisation externe. LINK : entre applications TAMBOUR (le maître envoie tempo, phase, départ et arrêt ; l’esclave suit). MIDI SEND : TAMBOUR est maître de l’horloge MIDI (départ, 24 impulsions par noire, arrêt) et l’envoie aux appareils MIDI branchés. MIDI RECEIVE : TAMBOUR suit une source d’horloge MIDI verrouillée. L’esclave ne peut ni lancer ni arrêter la lecture, ni imposer un tempo.'),
+        h('p', { class: 'rpara' }, 'LA SYNCHRO DÉCIDE QUI PILOTE LE TEMPO ET LE TRANSPORT. OFF : autonome. LINK : entre applications TAMBOUR (rôle MAÎTRE ou ESCLAVE ci-dessous). MIDI : TAMBOUR suit l’horloge MIDI reçue ; il en est l’esclave dès qu’une source est verrouillée.'),
+        line('MIDI CLOCK ENVOI', clkOutSeg, h('span', { class: 'rnote' }, 'TAMBOUR émet l’horloge (24 impulsions par noire, départ, reprise, arrêt) vers les sorties MIDI, jamais vers le SMC-Mixer')),
+        line('MIDI CLOCK RÉCEPTION', clkInSeg, clk),
       ];
       if (ST.syncMode === 'link') {
         rows.push(
           line('RÔLE', roleSeg, h('span', { class: 'rnote' }, 'MAÎTRE : envoie le tempo, le départ et l’arrêt ; les esclaves lui obéissent. ESCLAVE : reçoit tempo, départ et arrêt du maître et ne décide pas.')),
           line('APPAREILS CONNECTÉS', ap),
-          line('DÉCALAGE', dec, decV, h('span', { class: 'rnote' }, 'pour cet iPad seulement, si sa sortie audio est plus lente que la référence'))
+          line('DÉCALAGE', dec, decV, h('span', { class: 'rnote' }, 'pour cet iPad seulement, si sa sortie audio est plus lente que la référence')),
+          line('AUDIO', audioLk, h('span', { class: 'rnote' }, 'LE GRAPHE (48 000 Hz) ET LE QUANTUM (128 FRAMES · 2,67 ms) SONT IDENTIQUES SUR TOUS LES iPAD ; LE TAMPON RÉEL EST CELUI ACCORDÉ PAR iOS ET PEUT DIFFÉRER SELON LE MODÈLE.'))
         );
-      } else if (ST.syncMode === 'midi-receive' || ST.syncMode === 'midi-send') {
-        rows.push(line('HORLOGE MIDI', clk));
       }
       rows.push(
-        h('p', { class: 'rpara' }, 'LINK TAMBOUR fonctionne uniquement entre applications TAMBOUR. Le mode Ableton Link vers Ableton Live ou djay demande une autorisation multicast d’Apple qui n’est pas accordée à cette signature.'),
-        h('p', { class: 'rpara' }, 'HORLOGE SEND : TAMBOUR envoie départ, impulsions et arrêt aux appareils MIDI branchés (jamais au SMC-Mixer). HORLOGE RECEIVE : TAMBOUR suit une seule source d’horloge MIDI ; hors MIDI RECEIVE, les messages d’horloge et de transport MIDI entrants sont ignorés. Les notes et contrôleurs continuent de fonctionner dans tous les modes.')
+        h('p', { class: 'rpara' }, 'L’HORLOGE MIDI EST UNE ROUTE INDÉPENDANTE DE LA SYNCHRO : elle s’émet ou se reçoit dans n’importe quel mode. Reçue hors SYNCHRO MIDI, elle est ignorée (comptée, sans piloter tempo ni transport). L’HORLOGE MIDI n’a pas de canal : tous les appareils du port la voient. Les notes, contrôleurs et programmes MIDI, eux, circulent sur 16 canaux (omni ou canal choisi) et sont toujours reçus.'),
+        h('p', { class: 'rpara' }, 'LINK TAMBOUR fonctionne uniquement entre applications TAMBOUR. Le mode Ableton Link vers Ableton Live ou djay demande une autorisation multicast d’Apple qui n’est pas accordée à cette signature.')
       );
       return rows;
     },
     audio() {
       const st = h('span', { class: 'rtxt' });
+      const natif = !!(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif);
       live.push(() => {
         const c = TB.ctx;
         const ms = (x) => Math.round((x || 0) * 1000);
@@ -275,7 +303,7 @@ const REG = (() => {
         const lsrc = c && !(c.outputLatency > 0) && lsort > 0 ? ' (NATIF)' : '';
         st.textContent = c ? (c.state === 'running' ? 'ACTIF' : 'EN PAUSE (TOUCHEZ L’ÉCRAN)') + ' · ' + c.sampleRate + ' Hz · TAMBOUR·5 ' + ms(c.baseLatency) + ' ms + SYSTÈME ' + ms(lsort) + ' ms' + lsrc : 'NON DÉMARRÉ';
         { const L = TB.eco.load, pc = Math.round(L * 100); ld.textContent = (TB.eco.src === 'audio' ? 'RENDU AUDIO ' : 'INTERFACE ') + pc + ' %' + (L > .8 ? ' · TROP CHARGÉ : ESSAYEZ LE MODE ÉCO' : L > .5 ? ' · CHARGÉ' : ' · OK') + (TB.eco.gov > 0 ? ' · RÉGULATEUR : VOIX LIMITÉES (PALIER ' + TB.eco.gov + ')' : ''); ld.style.color = L > .8 ? '#E5484D' : L > .5 ? '#E8A33C' : ''; }
-        lat.textContent = c ? 'LATENCE DE BASE (WEB AUDIO) : ' + ms(c.baseLatency) + ' ms · EFFETS ET COMPRESSEURS : 0 ms · SORTIE DU SYSTÈME (pilote, carte son, casque) : ' + ms(lsort) + ' ms' + lsrc + (lsrc ? ' · estimation de la page' : ', hors de portée de la page') : '';
+        lat.textContent = c ? 'GRAPHE ' + Math.round(c.sampleRate) + ' Hz (48 000 FIXE) · QUANTUM 128 FRAMES (2,67 ms) · BASE ' + ms(c.baseLatency) + ' ms · SORTIE ' + ms(lsort) + ' ms' + lsrc : 'GRAPHE 48 000 Hz (FIXE) · QUANTUM 128 FRAMES (2,67 ms)';
         // [DÉMASQUAGE] les corrections en cours (les 4 plus fortes)
         if (TB.dmq) { const C = TB.dmq.coll.slice().sort((a, b) => a.db - b.db).slice(0, 4), t = !TB.dmq.actif ? 'ÉTEINT' : C.length ? C.map((x) => 'T' + (x.sub + 1) + ' ' + (x.f >= 1000 ? (x.f / 1000).toFixed(1).replace('.', ',') + ' kHz' : x.f + ' Hz') + ' ' + x.db.toFixed(1).replace('.', ',') + ' dB (sous T' + (x.dom + 1) + ')').join(' · ') : 'AUCUNE COLLISION EN CE MOMENT'; if (dmqT.textContent !== t) dmqT.textContent = t; }
         // [SAMPLER] relevés du lecteur
@@ -288,26 +316,31 @@ const REG = (() => {
       const ecoSeg = seg(['BASSE', 'MOYENNE', 'HAUTE'], TB.qualite.idx(), (v) => { TB.qualite.set(v); TB.save(); CTRL.saveUI();
         pop(ecoSeg, (p) => { p.append(h('div', { class: 'pop-t' }, 'RELANCER LE MOTEUR AUDIO ?'), h('div', { class: 'pop-v' }, 'La qualité s’applique au démarrage du son. Le motif et les sons sont gardés.'),
           h('div', { class: 'pop-row' }, pbtn('RELANCER MAINTENANT', () => location.reload()), pbtn('PLUS TARD', UI.closePop))); }); });
-      const LV = ['min', 'normale', 'stable', 'large'], cur = TB.latency.get();
-      const latSeg = seg(['MINIMALE', 'NORMALE', 'STABLE', 'TRÈS STABLE'], Math.max(0, LV.indexOf(cur)), (v) => {
-        TB.latency.set(LV[v]); TB.save(); CTRL.saveUI(); if (UI.tampon) UI.tampon();   // [TAMPON] préférence redemandée à iOS, sans couper la session
-        if (TB.ctx) pop(latSeg, (p) => { p.append(h('div', { class: 'pop-t' }, 'RELANCER LE MOTEUR AUDIO ?'), h('div', { class: 'pop-v' }, 'Le réglage de latence s’applique au démarrage du son. Le motif et les sons sont gardés.'),
+      // [TAMPON] préférence commune en échantillons (0 = laisser iOS) ; iOS/WebKit décide de la valeur réellement accordée.
+      const BF = ['auto', '128', '256', '512'];
+      const bfVal = () => { const f = +ST.bufferFrames; return [0, 128, 256, 512].includes(f) ? f : 256; };
+      const bufSeg = seg(['LAISSER À iOS', '128', '256', '512'], Math.max(0, BF.indexOf(String(bfVal()))), (v) => {
+        ST.bufferFrames = BF[v] === 'auto' ? 0 : +BF[v];
+        try { CTRL.saveUI(); } catch (e) { /* rien */ }
+        if (UI.tampon) UI.tampon(true);   // demande la préférence à iOS et relit la valeur réellement accordée
+        if (TB.ctx) pop(bufSeg, (p) => { p.append(h('div', { class: 'pop-t' }, 'RELANCER LE MOTEUR AUDIO ?'), h('div', { class: 'pop-v' }, 'La taille du tampon est relue par iOS au démarrage du son ; le motif et les sons sont gardés.'),
           h('div', { class: 'pop-row' }, pbtn('RELANCER MAINTENANT', () => location.reload()), pbtn('PLUS TARD', UI.closePop))); });
       });
       return [
         line('MOTEUR AUDIO', st),
-        line('LATENCE', latSeg, lat),
+        ...(natif ? [line('TAMPON DEMANDÉ', bufSeg, lat)] : [line('TAMPON DEMANDÉ', h('span', { class: 'rnote' }, 'APP iPAD SEULEMENT — MODULE NATIF ABSENT ICI'))]),
         // [TAMPON] ce que l'iPad a vraiment accordé (fréquence et tampon imposés par iOS/WebKit)
-        ...(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif ? [(() => {
+        ...(natif ? [(() => {
           const tt = h('span', { class: 'rtxt' }, '—'), btT = h('span', { class: 'rnote' }, '');
           live.push(() => {
-            const i = UI.tamponInfo, s = !i ? '—' : (i.demande ? 'DEMANDÉ ' + i.demande + ' ms' : 'LAISSÉ À iOS') + ' · OBTENU ' + (i.obtenu != null ? i.obtenu.toFixed(1).replace('.', ',') + ' ms' : '?') + (i.obtenuFrames != null ? ' (' + i.obtenuFrames + ' ÉCH.)' : '') + (i.frequence ? ' · ' + Math.round(i.frequence) + ' Hz' : '');
+            const i = UI.tamponInfo, c = TB.ctx, gr = c ? Math.round(c.sampleRate) : 48000;
+            const s = !i ? '—' : (i.demandeFrames ? 'DEMANDÉ ' + i.demandeFrames + ' ÉCH.' : 'LAISSÉ À iOS') + ' · OBTENU ' + (i.obtenuFrames != null ? i.obtenuFrames + ' ÉCH.' : '?') + (i.obtenu != null ? ' (' + i.obtenu.toFixed(2).replace('.', ',') + ' ms)' : '') + ' · GRAPHE ' + gr + ' Hz' + (i.frequence ? ' · SORTIE ' + Math.round(i.frequence) + ' Hz' : '');
             if (tt.textContent !== s) tt.textContent = s;
             const bt = !!(i && i.bluetooth), sb = bt ? '⚠ SORTIE BLUETOOTH : LATENCE AUDIO ÉLEVÉE · POUR LA BATTERIE, CASQUE FILAIRE OU HAUT-PARLEUR · ÉVITEZ AUSSI BLUETOOTH + MICRO (FREDONNE)' : '';
             if (btT.textContent !== sb) btT.textContent = sb;
             btT.style.color = bt ? '#E8A33C' : '';
           });
-          return line('TAMPON iPAD', tt, btT, h('span', { class: 'rnote' }, 'TAILLE DU TAMPON DEMANDÉE À iOS : NORMALE 9 ms · STABLE 12 ms · TRÈS STABLE 23 ms. iOS/WebKit DÉCIDE DE LA FRÉQUENCE ET DU TAMPON : LA VALEUR OBTENUE EST CELLE QUI COMPTE, ET L’APP NE COUPE JAMAIS LA SESSION POUR L’IMPOSER. VIEIL iPAD QUI CRAQUE : ALLÉGEZ (QUALITÉ, 4 PISTES).'));
+          return line('TAMPON RÉEL', tt, btT, h('span', { class: 'rnote' }, 'TAILLE DEMANDÉE À iOS (PRÉFÉRENCE) : 128 / 256 / 512 ÉCHANTILLONS MATÉRIELS — 256 = 5,33 ms À 48 kHz. iOS/WebKit DÉCIDE : LA VALEUR OBTENUE (ioBufferDuration × FRÉQUENCE) EST CELLE QUI COMPTE. LE GRAPHE WEB AUDIO EST À 48 000 Hz FIXE SUR TOUS LES iPAD (RÉÉCHANTILLONNÉ PAR WEBKIT SI LA SORTIE EST À 44 100 Hz) · QUANTUM 128 FRAMES (2,67 ms).'));
         })()] : []),
         // [4 PISTES] seules les pistes allumées tournent (iPad les plus faibles) ; chaque piste garde son moteur au choix
         (() => { const A = TB.pistes.actives, n = A.filter(Boolean).length, box = h('div', { class: 'rl' });

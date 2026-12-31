@@ -237,4 +237,10 @@ const hauteurMenuReglages = nombreCss('padding-top') + nbSectionsReglages * +tou
 assert.ok(hauteurMenuReglages <= hauteurUtileReglages,
   `menu RÉGLAGES trop haut : ${hauteurMenuReglages}px pour ${hauteurUtileReglages}px`);
 
+/* le menu CONTENU des banques (SAMPLER) défile : ses lignes ne doivent jamais se compresser dans le conteneur flex */
+const cssSons = lire('interface/style.css');
+const regleItemContenu = (cssSons.match(/\.ed-sons \.sons-dd-i \{([^}]*)\}/) || [])[1] || '';
+assert.ok(/flex:\s*none|flex-shrink:\s*0/.test(regleItemContenu),
+  'menu CONTENU des banques : les lignes .sons-dd-i doivent garder leur hauteur (flex: none) et défiler au lieu de s’écraser');
+
 console.log('✓ tests du socle : TBX, journal, STORE, ETAT, ordre, tailles UI et h()');

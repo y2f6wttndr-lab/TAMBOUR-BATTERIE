@@ -29,8 +29,8 @@ const applyBuffer = swiftCode.slice(debutApply, finApply);
 assert.ok(debutApply > 0 && finApply > debutApply, 'applyBuffer introuvable dans le plugin natif');
 assert.ok(!/setActive\s*\(/.test(applyBuffer),
   'applyBuffer ne doit toucher ni à l’activation ni à la désactivation de la session');
-assert.ok(applyBuffer.includes('setPreferredIOBufferDuration(wantedBuffer)'),
-  'applyBuffer doit continuer à demander la préférence de tampon à iOS');
+assert.ok(applyBuffer.includes('setPreferredIOBufferDuration(wantedDuration)') && applyBuffer.includes('wantedFrames'),
+  'applyBuffer doit continuer à demander la préférence de tampon à iOS (en échantillons)');
 assert.ok(applyBuffer.includes('if !force {') && applyBuffer.includes('av.ioBufferDuration'),
   'applyBuffer doit lire la valeur réellement accordée');
 

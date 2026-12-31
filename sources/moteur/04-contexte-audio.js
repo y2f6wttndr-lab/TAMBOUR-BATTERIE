@@ -21,9 +21,9 @@ async function loadWorklet(c){if(wkReady.get(c))return;
 function sp(p,v,tc){tc=tc||.012;if(p._tv===v&&p._tc===tc)return;p._tv=v;p._tc=tc;const t=ctx.currentTime;try{if(p.cancelAndHoldAtTime)p.cancelAndHoldAtTime(t);else{const x=p.value;p.cancelScheduledValues(t);p.setValueAtTime(x,t);}}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }p.setTargetAtTime(v,t,tc);}
 // [MODULE DJ] interrupteur lu au démarrage de l'app (RÉGLAGES › AUDIO › MODULE DJ) : NON = TAMBOUR seul, sans platines, effets DJ,
 // entrée vinyle, Mixfader ni session iOS « enregistrement + lecture » ; sert aussi à vérifier d'où viennent les craquements
-// [MODE DJ] remis en service : la nouvelle clé repart sur OUI et ignore l'ancien « non » resté sur l'appareil.
+// [MODE DJ] remis en service : la clé v3 repart sur OUI et ignore les anciens « non » restés sur l'appareil.
 // Un nouveau choix NON fait dans RÉGLAGES › AUDIO › MODULE DJ est ensuite respecté normalement.
-const DJK='tambour5.dj.v2',DJ_ON=(()=>{try{return STORE.lireTexte(DJK)!=='non';}catch(e){return true;}})();
+const DJK='tambour5.dj.v3',DJ_ON=(()=>{try{return STORE.lireTexte(DJK)!=='non';}catch(e){return true;}})();
 function setDjOn(b){try{STORE.ecrireTexte(DJK,b?'oui':'non');}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }}
 function buildGraph(c){
  const TA=typeof TB_AUDIO!=='undefined'?TB_AUDIO:null;
@@ -76,16 +76,16 @@ function applyParams(){
  m.regler('master.lim',{autoMakeup});
  postMst();postPfxCfg();G.last.forEach(l=>{for(const x in l)delete l[x]});applyCont(ctx.currentTime);
 }
-// latence demandée : 'min' (le plus petit tampon que le navigateur accepte), 'normale' ('interactive'), 'stable' ('balanced', par défaut),
-// 'large' ('playback', le plus grand tampon : pour les iPad qui craquent encore). [LATENCE] STABLE (12 ms sur l'app native) est le
-// nouveau défaut : les correctifs de réverbération/batterie rendent ce tampon tenable. TRÈS STABLE reste choisissable dans RÉGLAGES › AUDIO.
+// [LATENCE] latencyHint est conservé pour les navigateurs qui l'honorent ; WebKit/iOS l'ignore (FIXME dans AudioContext.cpp).
+// Le tampon réel est demandé au natif en échantillons (ST.bufferFrames : 0 = laisser iOS, 128/256/512) et relu via ioBufferDuration.
 const LATK='tambour5.latence.v3',LATH={min:0,normale:'interactive',stable:'balanced',large:'playback'},LATD='stable';
 function latPref(){try{const v=STORE.lireTexte(LATK);return v in LATH?v:LATD;}catch(e){return LATD;}}
 function setLatPref(v){try{STORE.ecrireTexte(LATK,v);}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }}
 // [ÉCO] mode léger pour les iPad qui crépitent (iPad mini, Air 2) : grand tampon, drive sans suréchantillonnage,
 // réverbe de 1,6 s au plus, 4 voix par synthé au plus. Lu au démarrage du son (il faut relancer). Les rendus WAV restent en qualité pleine.
-// [FRÉQUENCE] le contexte demande la fréquence native relue par tampon() (22 050 Hz sur cet iPad) : sans cela,
-// WebKit peut ouvrir un contexte à 44 100 Hz alors que la sortie native est à 22 050 Hz.
+// [FRÉQUENCE] le graphe Web Audio tourne à 48 000 Hz FIXE sur tous les iPad (FREQ_GRAPHE) : WebKit rééchantillonne
+// vers la sortie matérielle si elle est à 44 100 Hz (ou autre). ctx.sampleRate reste la fréquence réelle du graphe.
+const FREQ_GRAPHE=48000;
 // [QUALITÉ] trois niveaux, du plus léger au plus lourd : 0 BASSE (= ÉCO), 1 MOYENNE, 2 HAUTE. Lu au démarrage du son (il faut relancer).
 const ECOK='tambour5.eco',QK='tambour5.qualite',QN=['basse','moyenne','haute'];
 function qualPref(){try{const v=STORE.lireTexte(QK);const i=QN.indexOf(v);if(i>=0)return i;if(STORE.lireTexte(ECOK)==='1')return 0;}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }return 2;}
@@ -195,13 +195,13 @@ async function init(){if(LIVE)return TB;
  // ils gardent la valeur du chargement, comme avant.
  QUAL=qualPref();ECO=QUAL===0;MOY=QUAL===1;
  await sessionLecture();
- // [FRÉQUENCE] on demande la fréquence native de l'iPad (AVAudioSession, relue par tampon() avant init).
- // Sans cela, WebKit peut ouvrir un contexte à 44 100 Hz alors que la sortie native est à 22 050 Hz.
+ // [FRÉQUENCE] 48 000 Hz fixe pour le graphe Web Audio sur tous les iPad : le tempo, les horloges, LINK et le MIDI Clock
+ // partagent ainsi la même base de temps. La sortie matérielle peut différer (WebKit rééchantillonne).
  // Si Safari refuse la valeur, on retombe sur son choix par défaut ; ctx.sampleRate reste la valeur réellement obtenue.
  const AC=window.AudioContext||window.webkitAudioContext;let c;
- try{c=new AC(optionsContexte(frequenceSortieNative()));}
- catch(e){try{c=new AC(optionsContexte(0));}catch(e2){c=new AC();}}
- try{const f=frequenceSortieNative();if(f&&typeof DEV!=='undefined'&&DEV.note)DEV.note('son','fréquence native '+Math.round(f)+' Hz · contexte '+c.sampleRate+' Hz'+(Math.round(f)===Math.round(c.sampleRate)?' · ALIGNÉ':' · ÉCART'));}catch(e){/* rien */}
+ try{c=new AC(optionsContexte());}
+ catch(e){try{c=new AC({sampleRate:FREQ_GRAPHE});}catch(e2){c=new AC();}}
+ try{const f=frequenceSortieNative();if(typeof DEV!=='undefined'&&DEV.note)DEV.note('son','graphe '+Math.round(c.sampleRate)+' Hz (48 000 FIXE)'+(f?' · sortie matérielle '+Math.round(f)+' Hz'+(Math.round(f)===Math.round(c.sampleRate)?' · sans rééchantillonnage':' · rééchantillonnée par WebKit'):' · sortie matérielle inconnue'));}catch(e){/* rien */}
  loadRC(c);if(!GOV.t)GOV.t=setInterval(govTick,500);await loadWorklet(c);sondeMoteur(c);LIVE=buildGraph(c);use(LIVE);brancherHorlogeAudio(c);lfoSt.t=ctx.currentTime;syncKinds();for(let i=0;i<NV;i++)if(KIND[i]!='drum'&&!playerOf(i))mkNode(i);applyParams();actApply();
  for(const id in MODS)if(MODS[id].player&&MODS[id].player.init)try{MODS[id].player.init(API);}catch(e){console.warn(e);}
  dmqDemarre();   // [DÉMASQUAGE] EQ entre les pistes (28-demasquage.js), si le kit l'a allumée
@@ -217,12 +217,12 @@ function frequenceSortieNative(){
   return Number.isFinite(f)&&f>=8000&&f<=96000?f:0;
  }catch(e){return 0;}
 }
-// [FRÉQUENCE] options du contexte vivant : préférence de latence + fréquence native quand elle est connue.
-// Une fréquence absente ou refusée par Safari laisse WebKit choisir lui-même.
-function optionsContexte(frequence){
+// [FRÉQUENCE] options du contexte vivant : graphe à 48 000 Hz FIXE (identique sur tous les iPad), rééchantillonné par WebKit
+// si la sortie matérielle diffère. latencyHint n'est qu'une indication (ignorée par WebKit) et sans effet sur le tampon natif.
+function optionsContexte(){
  const lh=latPref();
  const co=ECO?{latencyHint:'playback'}:{latencyHint:LATH[lh]};
- if(frequence)co.sampleRate=frequence;
+ co.sampleRate=FREQ_GRAPHE;
  return co;
 }
 function mkNode(i,events){const kv=S.kit.v[i];const TA=typeof TB_AUDIO!=='undefined'?TB_AUDIO:null;

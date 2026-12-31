@@ -1,9 +1,9 @@
 /* TAMBOUR·5 — BANC D'ESSAI AUDIO (RÉGLAGES › DÉVELOPPEUR)
  *
  * Affiche la fréquence, le tampon et les latences RÉELLEMENT accordés par iOS/WebKit.
- * Sur iPad, Web Audio ne permet ni de choisir la fréquence ni la taille du tampon :
- * le système décide. Le banc ne propose donc plus de valeurs manuelles ; il lit et
- * vérifie la cohérence entre le contexte Web Audio et la sortie native.
+ * Le graphe Web Audio est fixé à 48 000 Hz (identique sur tous les iPad) ; le tampon est
+ * demandé en échantillons dans RÉGLAGES › AUDIO et iOS/WebKit décide de la valeur accordée.
+ * Le banc lit et vérifie la cohérence entre le contexte Web Audio et la sortie native.
  *
  * Licence : GPL-3.0 (voir CREDITS.md).
  */
@@ -33,9 +33,9 @@ const AUDIOTEST = (() => {
       const i = UI.tamponInfo || {};
       const R = {
         format: 'tambour5-audio-test', version: 2, date: new Date().toISOString(),
-        // [FRÉQUENCE · TAMPON] seule la préférence de latence est demandée ; la fréquence et la taille
-        // réelles sont celles que iOS/WebKit accordent et se lisent dans « tampon » et « contexte ».
-        demande: { mode: TB.latency.get(), ms: i.demande != null ? i.demande : null },
+        // [FRÉQUENCE · TAMPON] graphe fixé à 48 000 Hz ; le tampon est demandé en échantillons et la valeur
+        // réellement accordée par iOS/WebKit se lit dans « tampon » et « contexte ».
+        demande: { frames: i.demandeFrames != null ? i.demandeFrames : null, ms: i.demande != null ? i.demande : null },
         tampon: UI.tamponInfo || null,
         contexte: c ? { frequence: c.sampleRate, etat: c.state, latenceBaseMs: c.baseLatency ? +(c.baseLatency * 1000).toFixed(1) : null, latenceSortieMs: c.outputLatency ? +(c.outputLatency * 1000).toFixed(1) : null } : null,
         qualite: TB.qualite ? TB.qualite.idx() : null,
@@ -53,12 +53,12 @@ const AUDIOTEST = (() => {
       const base = c && c.baseLatency ? ms(c.baseLatency * 1000) : '—';
       const sort = c && c.outputLatency ? ms(c.outputLatency * 1000) : '—';
       const ecart = ctxFreq && sortie && ctxFreq !== sortie ? ' · ÉCART : WEB AUDIO ' + ctxFreq + ' HZ ≠ SORTIE ' + sortie + ' HZ' : '';
-      const s = 'RÉEL · TAMPON ' + obtenu + ' · BASE ' + base + ' · SORTIE ' + sort + ecart;
+      const s = 'RÉEL · ' + (i && i.demandeFrames != null ? 'DEMANDÉ ' + i.demandeFrames + ' ÉCH. · ' : '') + 'TAMPON ' + obtenu + ' · BASE ' + base + ' · SORTIE ' + sort + ecart;
       if (detail.textContent !== s) detail.textContent = s;
     });
     return [
       K.line('RÉEL', detail),
-      h('p', { class: 'rnote' }, 'LA FRÉQUENCE ET LA TAILLE DU TAMPON SONT IMPOSÉES PAR iOS/WebKit : L’APP LIT LES VALEURS RÉELLES ET S’Y ADAPTE. SEUL LE MODE DE LATENCE (RÉGLAGES › AUDIO) EST TRANSMIS COMME PRÉFÉRENCE.'),
+      h('p', { class: 'rnote' }, 'LE GRAPHE WEB AUDIO EST FIXÉ À 48 000 Hz (RÉÉCHANTILLONNÉ PAR WEBKIT SI LA SORTIE DIFFÈRE). LE TAMPON EST DEMANDÉ EN ÉCHANTILLONS DANS RÉGLAGES › AUDIO : iOS/WebKit DÉCIDE ET L’APP LIT LA VALEUR RÉELLE (TAMPON OBTENU, SORTIE, LATENCES).'),
       K.line('MESURE', K.btn('TEST 10 S', mesure), K.btn('COPIER LE RAPPORT', rapport), K.btn('PAGE AUTONOME', () => { location.href = 'audiotester.html'; }), etat),
       h('p', { class: 'rnote' }, 'LE TEST MESURE LES NOTES EN RETARD ET LES TROUS. IL NE CHANGE AUCUN RÉGLAGE. UN ÉCART EST SIGNALÉ SI LE CONTEXTE WEB AUDIO ET LA SORTIE NATIVE N’ONT PAS LA MÊME FRÉQUENCE.')
     ];

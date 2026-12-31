@@ -136,7 +136,8 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
     private var pcmDebut = -1
     private var pcmLu = 0
     private var tcLastStart = Date.distantPast
-    private var wantedBuffer: Double = 0   // [TAMPON] secondes, demandé par la page (RÉGLAGES › AUDIO › LATENCE) ; 0 = laisser iOS
+    private var wantedBuffer: Double = 0   // [TAMPON] secondes (ancien réglage en ms) ; 0 = laisser iOS
+    private var wantedFrames: Int = 0      // [TAMPON] échantillons demandés par la page (0 = laisser iOS ; 128/256/512) ; durée = frames / sampleRate
     // [DVS · TAMPON] tampon du moteur vinyle : choix 5 / 10 / 20 ms, 10 ms par défaut, respecté AUSSI pendant le vinyle
     // (avant, tcOpen() forçait 5 ms pour toute la session et applyBuffer() ignorait le réglage tant que tcEngine existait).
     private var dvsBuffer: Double = 0.010
@@ -241,10 +242,17 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
     // [PLANTAGE] On ne désactive JAMAIS la session pour imposer cette préférence : WebKit possède l'unité d'E/S tant que le
     // contexte Web Audio tourne (voir applyBuffer).
     @objc func audioBuffer(_ call: CAPPluginCall) {
+        let frames = Int(call.getDouble("frames") ?? 0)
         let ms = call.getDouble("ms") ?? 0
         let force = call.getBool("force") ?? false
         DispatchQueue.main.async {
-            self.wantedBuffer = max(0, min(0.1, ms / 1000))
+            if frames > 0 {
+                self.wantedFrames = max(128, min(4096, frames))
+                self.wantedBuffer = 0
+            } else {
+                self.wantedFrames = 0
+                self.wantedBuffer = max(0, min(0.1, ms / 1000))
+            }
             self.applyBuffer(force: force)
             DispatchQueue.main.asyncAfter(deadline: .now() + (force ? 0.8 : 0.4)) {
                 let av = AVAudioSession.sharedInstance()
@@ -253,10 +261,13 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
                 // entre la valeur annoncée par iOS et le retard réel des AirPods reste important.
                 // [DVS · TAMPON] on journalise la valeur RÉELLEMENT accordée (ioBufferDuration) et la fréquence, pas seulement la demande.
                 self.journaliserTampon(self.tcEngine != nil ? "vinyle" : "sortie")
+                let demandeMs = self.wantedFrames > 0 ? Double(self.wantedFrames) / av.sampleRate * 1000 : self.wantedBuffer * 1000
                 call.resolve([
                     "tamponMs": av.ioBufferDuration * 1000,
+                    "tamponFrames": Int((av.ioBufferDuration * av.sampleRate).rounded()),
                     "frequence": av.sampleRate,
-                    "demandeMs": self.wantedBuffer * 1000,
+                    "demandeMs": demandeMs,
+                    "demandeFrames": self.wantedFrames,
                     "dvsMs": self.dvsBuffer * 1000,
                     "vinyle": self.tcEngine != nil,
                     "latenceSortieMs": av.outputLatency * 1000,
@@ -289,8 +300,8 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
     // [DVS · TAMPON] journal : demande et valeur réellement accordée par iOS (ioBufferDuration), avec la fréquence d'échantillonnage.
     private func journaliserTampon(_ quoi: String) {
         let av = AVAudioSession.sharedInstance()
-        let demande = (tcEngine != nil ? dvsBuffer : wantedBuffer) * 1000
-        NSLog("[TAMBOUR] tampon %@ : demandé %.1f ms · obtenu %.2f ms (ioBufferDuration) · %.0f Hz", quoi, demande, av.ioBufferDuration * 1000, av.sampleRate)
+        let demandeMs = tcEngine != nil ? dvsBuffer * 1000 : (wantedFrames > 0 ? Double(wantedFrames) / av.sampleRate * 1000 : wantedBuffer * 1000)
+        NSLog("[TAMBOUR] tampon %@ : demandé %.1f ms · obtenu %.2f ms (ioBufferDuration) · %d échantillons · %.0f Hz", quoi, demandeMs, av.ioBufferDuration * 1000, Int((av.ioBufferDuration * av.sampleRate).rounded()), av.sampleRate)
     }
 
     private func sortieBluetooth(_ av: AVAudioSession) -> Bool {
@@ -316,16 +327,30 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
             try? av.setPreferredIOBufferDuration(dvsBuffer)
             return
         }
-        guard wantedBuffer > 0 else { return }
+        let wantedDuration: Double
+        if wantedFrames > 0 {
+            let sr = av.sampleRate
+            wantedDuration = sr > 0 ? Double(wantedFrames) / sr : 0
+        } else if wantedBuffer > 0 {
+            wantedDuration = wantedBuffer
+        } else {
+            return
+        }
+        guard wantedDuration > 0 else { return }
         if micActif {   // [FREDONNE] ne jamais désactiver la session pendant une prise : cela remet l'entrée à zéro
-            if wantedBuffer > 0 { try? av.setPreferredIOBufferDuration(wantedBuffer) }
+            try? av.setPreferredIOBufferDuration(wantedDuration)
             return
         }
         if !force {
-            let got = av.ioBufferDuration
-            if got > wantedBuffer * 0.9 && got < wantedBuffer * 1.1 { return }   // déjà accordé : ne pas relancer WebKit
+            if wantedFrames > 0 {
+                let gotFrames = av.ioBufferDuration * av.sampleRate
+                if abs(gotFrames - Double(wantedFrames)) <= max(1, Double(wantedFrames) * 0.1) { return }   // déjà accordé : ne pas relancer WebKit
+            } else {
+                let got = av.ioBufferDuration
+                if got > wantedBuffer * 0.9 && got < wantedBuffer * 1.1 { return }   // déjà accordé : ne pas relancer WebKit
+            }
         }
-        try? av.setPreferredIOBufferDuration(wantedBuffer)
+        try? av.setPreferredIOBufferDuration(wantedDuration)
     }
 
     @objc private func audioInterrupted(_ n: Notification) {
@@ -853,9 +878,11 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
             "sortieIpadRefusee": sortieIpadRefusee || dvsSansHautParleur,
             "sortieSurPlatine": deckOut(),
             "tamponMs": av.ioBufferDuration * 1000,
+            "tamponFrames": Int((av.ioBufferDuration * av.sampleRate).rounded()),
             "frequence": av.sampleRate,
             "dvsBufferMs": dvsBuffer * 1000,
-            "wantedBufferMs": wantedBuffer * 1000,
+            "wantedBufferMs": wantedFrames > 0 ? Double(wantedFrames) / av.sampleRate * 1000 : wantedBuffer * 1000,
+            "wantedFrames": wantedFrames,
             "latenceSortieMs": av.outputLatency * 1000,
             "bluetooth": sortieBluetooth(av)
         ]

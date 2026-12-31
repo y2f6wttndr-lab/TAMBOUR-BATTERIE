@@ -228,8 +228,9 @@ const STORE = (() => {
     'tambour5.dev.petitsGraphs': 'texte',
     'tambour5.dev.surveille': 'texte',
     'tambour5.dev.suspects': 'json',
-    'tambour5.dj': 'texte',
-    'tambour5.dj.v2': 'texte',
+  'tambour5.dj': 'texte',
+  'tambour5.dj.v3': 'texte',
+  'tambour5.dj.v2': 'texte',
     'tambour5.dj.v1': 'json',
     'tambour5.duo': 'json',
     'tambour5.eco': 'texte',
@@ -1200,7 +1201,7 @@ html.p4 .ed-inner.sons > .ed-sons { order: 2; flex: 1; min-height: 0; height: au
 .ed-sons .sons-dd-sum::after { content: ' ▾'; color: var(--amb); }
 .ed-sons .sons-dd[open] > .sons-dd-sum::after { content: ' ▴'; }
 .ed-sons .sons-dd-menu { display: flex; flex-direction: column; gap: 3px; max-height: 230px; overflow-y: auto; padding: 4px; border-top: 1px solid rgba(var(--amb-rgb),.45); }
-.ed-sons .sons-dd-i { text-align: left; background: transparent; border: 0; border-radius: 3px; color: #FFF0D2; font: 700 12px var(--lbl); letter-spacing: .03em; line-height: 1.25; padding: 8px 9px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ed-sons .sons-dd-i { flex: none; text-align: left; background: transparent; border: 0; border-radius: 3px; color: #FFF0D2; font: 700 12px var(--lbl); letter-spacing: .03em; line-height: 1.35; padding: 8px 9px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ed-sons .sons-dd-i.on { background: var(--amb); color: #170F06; }
 .ed-sons .sons-dd-i:hover { background: rgba(var(--amb-rgb),.18); }
 /* [BANQUES · CASES] à gauche sous BANQUE : une case par banque créée (nom seul), zone compacte qui défile. */
@@ -16579,9 +16580,9 @@ async function loadWorklet(c){if(wkReady.get(c))return;
 function sp(p,v,tc){tc=tc||.012;if(p._tv===v&&p._tc===tc)return;p._tv=v;p._tc=tc;const t=ctx.currentTime;try{if(p.cancelAndHoldAtTime)p.cancelAndHoldAtTime(t);else{const x=p.value;p.cancelScheduledValues(t);p.setValueAtTime(x,t);}}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }p.setTargetAtTime(v,t,tc);}
 // [MODULE DJ] interrupteur lu au démarrage de l'app (RÉGLAGES › AUDIO › MODULE DJ) : NON = TAMBOUR seul, sans platines, effets DJ,
 // entrée vinyle, Mixfader ni session iOS « enregistrement + lecture » ; sert aussi à vérifier d'où viennent les craquements
-// [MODE DJ] remis en service : la nouvelle clé repart sur OUI et ignore l'ancien « non » resté sur l'appareil.
+// [MODE DJ] remis en service : la clé v3 repart sur OUI et ignore les anciens « non » restés sur l'appareil.
 // Un nouveau choix NON fait dans RÉGLAGES › AUDIO › MODULE DJ est ensuite respecté normalement.
-const DJK='tambour5.dj.v2',DJ_ON=(()=>{try{return STORE.lireTexte(DJK)!=='non';}catch(e){return true;}})();
+const DJK='tambour5.dj.v3',DJ_ON=(()=>{try{return STORE.lireTexte(DJK)!=='non';}catch(e){return true;}})();
 function setDjOn(b){try{STORE.ecrireTexte(DJK,b?'oui':'non');}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }}
 function buildGraph(c){
  const TA=typeof TB_AUDIO!=='undefined'?TB_AUDIO:null;
@@ -16634,16 +16635,16 @@ function applyParams(){
  m.regler('master.lim',{autoMakeup});
  postMst();postPfxCfg();G.last.forEach(l=>{for(const x in l)delete l[x]});applyCont(ctx.currentTime);
 }
-// latence demandée : 'min' (le plus petit tampon que le navigateur accepte), 'normale' ('interactive'), 'stable' ('balanced', par défaut),
-// 'large' ('playback', le plus grand tampon : pour les iPad qui craquent encore). [LATENCE] STABLE (12 ms sur l'app native) est le
-// nouveau défaut : les correctifs de réverbération/batterie rendent ce tampon tenable. TRÈS STABLE reste choisissable dans RÉGLAGES › AUDIO.
+// [LATENCE] latencyHint est conservé pour les navigateurs qui l'honorent ; WebKit/iOS l'ignore (FIXME dans AudioContext.cpp).
+// Le tampon réel est demandé au natif en échantillons (ST.bufferFrames : 0 = laisser iOS, 128/256/512) et relu via ioBufferDuration.
 const LATK='tambour5.latence.v3',LATH={min:0,normale:'interactive',stable:'balanced',large:'playback'},LATD='stable';
 function latPref(){try{const v=STORE.lireTexte(LATK);return v in LATH?v:LATD;}catch(e){return LATD;}}
 function setLatPref(v){try{STORE.ecrireTexte(LATK,v);}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }}
 // [ÉCO] mode léger pour les iPad qui crépitent (iPad mini, Air 2) : grand tampon, drive sans suréchantillonnage,
 // réverbe de 1,6 s au plus, 4 voix par synthé au plus. Lu au démarrage du son (il faut relancer). Les rendus WAV restent en qualité pleine.
-// [FRÉQUENCE] le contexte demande la fréquence native relue par tampon() (22 050 Hz sur cet iPad) : sans cela,
-// WebKit peut ouvrir un contexte à 44 100 Hz alors que la sortie native est à 22 050 Hz.
+// [FRÉQUENCE] le graphe Web Audio tourne à 48 000 Hz FIXE sur tous les iPad (FREQ_GRAPHE) : WebKit rééchantillonne
+// vers la sortie matérielle si elle est à 44 100 Hz (ou autre). ctx.sampleRate reste la fréquence réelle du graphe.
+const FREQ_GRAPHE=48000;
 // [QUALITÉ] trois niveaux, du plus léger au plus lourd : 0 BASSE (= ÉCO), 1 MOYENNE, 2 HAUTE. Lu au démarrage du son (il faut relancer).
 const ECOK='tambour5.eco',QK='tambour5.qualite',QN=['basse','moyenne','haute'];
 function qualPref(){try{const v=STORE.lireTexte(QK);const i=QN.indexOf(v);if(i>=0)return i;if(STORE.lireTexte(ECOK)==='1')return 0;}catch (e) { if (globalThis.journal && globalThis.journal.grave) globalThis.journal.grave('moteur-04-contexte-audio', e); }return 2;}
@@ -16753,13 +16754,13 @@ async function init(){if(LIVE)return TB;
  // ils gardent la valeur du chargement, comme avant.
  QUAL=qualPref();ECO=QUAL===0;MOY=QUAL===1;
  await sessionLecture();
- // [FRÉQUENCE] on demande la fréquence native de l'iPad (AVAudioSession, relue par tampon() avant init).
- // Sans cela, WebKit peut ouvrir un contexte à 44 100 Hz alors que la sortie native est à 22 050 Hz.
+ // [FRÉQUENCE] 48 000 Hz fixe pour le graphe Web Audio sur tous les iPad : le tempo, les horloges, LINK et le MIDI Clock
+ // partagent ainsi la même base de temps. La sortie matérielle peut différer (WebKit rééchantillonne).
  // Si Safari refuse la valeur, on retombe sur son choix par défaut ; ctx.sampleRate reste la valeur réellement obtenue.
  const AC=window.AudioContext||window.webkitAudioContext;let c;
- try{c=new AC(optionsContexte(frequenceSortieNative()));}
- catch(e){try{c=new AC(optionsContexte(0));}catch(e2){c=new AC();}}
- try{const f=frequenceSortieNative();if(f&&typeof DEV!=='undefined'&&DEV.note)DEV.note('son','fréquence native '+Math.round(f)+' Hz · contexte '+c.sampleRate+' Hz'+(Math.round(f)===Math.round(c.sampleRate)?' · ALIGNÉ':' · ÉCART'));}catch(e){/* rien */}
+ try{c=new AC(optionsContexte());}
+ catch(e){try{c=new AC({sampleRate:FREQ_GRAPHE});}catch(e2){c=new AC();}}
+ try{const f=frequenceSortieNative();if(typeof DEV!=='undefined'&&DEV.note)DEV.note('son','graphe '+Math.round(c.sampleRate)+' Hz (48 000 FIXE)'+(f?' · sortie matérielle '+Math.round(f)+' Hz'+(Math.round(f)===Math.round(c.sampleRate)?' · sans rééchantillonnage':' · rééchantillonnée par WebKit'):' · sortie matérielle inconnue'));}catch(e){/* rien */}
  loadRC(c);if(!GOV.t)GOV.t=setInterval(govTick,500);await loadWorklet(c);sondeMoteur(c);LIVE=buildGraph(c);use(LIVE);brancherHorlogeAudio(c);lfoSt.t=ctx.currentTime;syncKinds();for(let i=0;i<NV;i++)if(KIND[i]!='drum'&&!playerOf(i))mkNode(i);applyParams();actApply();
  for(const id in MODS)if(MODS[id].player&&MODS[id].player.init)try{MODS[id].player.init(API);}catch(e){console.warn(e);}
  dmqDemarre();   // [DÉMASQUAGE] EQ entre les pistes (28-demasquage.js), si le kit l'a allumée
@@ -16775,12 +16776,12 @@ function frequenceSortieNative(){
   return Number.isFinite(f)&&f>=8000&&f<=96000?f:0;
  }catch(e){return 0;}
 }
-// [FRÉQUENCE] options du contexte vivant : préférence de latence + fréquence native quand elle est connue.
-// Une fréquence absente ou refusée par Safari laisse WebKit choisir lui-même.
-function optionsContexte(frequence){
+// [FRÉQUENCE] options du contexte vivant : graphe à 48 000 Hz FIXE (identique sur tous les iPad), rééchantillonné par WebKit
+// si la sortie matérielle diffère. latencyHint n'est qu'une indication (ignorée par WebKit) et sans effet sur le tampon natif.
+function optionsContexte(){
  const lh=latPref();
  const co=ECO?{latencyHint:'playback'}:{latencyHint:LATH[lh]};
- if(frequence)co.sampleRate=frequence;
+ co.sampleRate=FREQ_GRAPHE;
  return co;
 }
 function mkNode(i,events){const kv=S.kit.v[i];const TA=typeof TB_AUDIO!=='undefined'?TB_AUDIO:null;
@@ -17176,7 +17177,7 @@ function setBpm(b){if(BPM_VERROU)return;S.bpm=clamp(b,20,420);applyParamsSoon();
 const EXT={on:0,wait:0,cont:0,n:0,p0:0,lastAt:0,per:[],pos:0,posSet:0,err:[],bpmSet:0,bpmE:0,bpmB:0,offB:[],offI:0,off:0,tsMode:-1,anc:0,trans:0,transN:0};
 const extMed=(a)=>{const s=a.slice().sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2;};
 function extVide(){EXT.wait=0;EXT.per=[];EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.bpmB=0;EXT.offB=[];EXT.offI=0;EXT.off=0;EXT.tsMode=-1;EXT.anc=0;EXT.trans=0;EXT.transN=0;}
-// [SYNCHRO · TEMPO DU MAÎTRE] 0 = tempo libre. Quand il est posé (LINK ESCLAVE ou MIDI RECEIVE),
+// [SYNCHRO · TEMPO DU MAÎTRE] 0 = tempo libre. Quand il est posé (LINK ESCLAVE ou SYNCHRO MIDI),
 // le tempo appartient au maître : un song/pattern chargé avec un autre BPM ne l'emporte jamais,
 // pas même un instant, et un réglage local ne peut pas faire sauter la grille.
 let BPM_VERROU=0;
@@ -21334,29 +21335,25 @@ const ST = {
   kbZone: 1, kbZonePage: 0, kbPin: 0, kbCouleur: 'note', auTool: 0, auLay: null, auView: [0, 0, 0, 0, 0, 0, 0, 0], auLane: [null, null, null, null, null, null, null, null],   // auLay = couche d'automation armée {i,k}
   clavSeq: 0, clavSeqPage: 0,   // [SÉQUENCEUR 32 PAS] page CLAVIER du SMC : 0 = clavier 32 notes, 1 = les 32 pas de la piste (page 0 = pas 1–32, 1 = 33–64)
   styles: [], chars: [], smcNames: {}, light: false, autoSmc: true, smcProfile: true, smcSwap: false,
-  // [SYNCHRO] une seule autorité, choisie par l'utilisateur : 'off', 'link', 'midi-send' ou 'midi-receive'.
-  // Les anciens champs clockIn / clockOut ne sont plus conservés : ils servent uniquement à la migration ci-dessous.
+  // [SYNCHRO] une seule autorité de tempo/transport : 'off' (autonome), 'link' (LINK TAMBOUR) ou
+  // 'midi' (TAMBOUR suit l'horloge MIDI reçue). L'horloge MIDI est une route indépendante (voir clockOut / clockIn).
   syncMode: 'off',
-  // [SYNCHRO · RÔLE] maître/esclave, commun à MIDI et LINK. Pour MIDI, le mode actif (SEND/RECEIVE)
-  // fixe le rôle ; pour LINK, le rôle est transmis dans les messages de session.
+  // [SYNCHRO · RÔLE] MAÎTRE/ESCLAVE pour LINK (transmis dans les messages de session).
+  // En SYNCHRO MIDI, TAMBOUR est l'esclave de l'horloge qu'il suit (pas de rôle à choisir).
   syncRole: 'master',
+  // [MIDI CLOCK] route d'horloge indépendante de la SYNCHRO : émettre (F8/FA/FB/FC) et/ou recevoir.
+  // La réception n'est suivie que si SYNCHRO = MIDI ; sinon elle est reçue et ignorée.
+  clockOut: 0, clockIn: 0,
+  // [TAMPON] préférence commune en échantillons matériels (0 = laisser iOS ; 128/256/512) — le graphe Web Audio est à 48 000 Hz fixe.
+  bufferFrames: 256,
   sonsDecoupe: 'auto',   // [LOOP → PADS] découpe du loop en CLAVIER : 'auto' (attaques analysées) ou 2, 4, 8, 16, 32, 64 morceaux égaux
   matPads: 64, matPage: 0,   // [PADS PAR PAGE] matrice sample : 8, 16 ou 64 pads carrés par page et page courante
   pos: [-1, -1, -1, -1, -1, -1, -1, -1], flash: [0, 0, 0, 0, 0, 0, 0, 0], regSection: 'role', cubeCols: null,
   listeners: [], dirty: false
 };
-const MODES_SYNCHRO = ['off', 'link', 'midi-send', 'midi-receive'];
-const NOMS_SYNCHRO = { off: 'OFF', link: 'LINK', 'midi-send': 'MIDI SEND', 'midi-receive': 'MIDI RECEIVE' };
+const MODES_SYNCHRO = ['off', 'link', 'midi'];
+const NOMS_SYNCHRO = { off: 'OFF', link: 'LINK', midi: 'MIDI' };
 function modeSynchroValide(m) { return MODES_SYNCHRO.includes(m); }
-// [SYNCHRO · MIGRATION] clockIn > 0 → RECEIVE ; sinon clockOut → SEND ; sinon LINK s'il était activé ; sinon OFF.
-// linkActif vaut null quand l'ancien réglage LINK n'existe pas : dans ce cas le comportement d'avant était LINK allumé.
-function modeSynchroMigre(o, linkActif) {
-  o = o || {};
-  if ((o.clockIn | 0) > 0) return 'midi-receive';
-  if (o.clockOut) return 'midi-send';
-  if (linkActif !== false) return 'link';
-  return 'off';
-}
 const CTRL = (() => {
   'use strict';
   let DEF = null;
@@ -21493,7 +21490,7 @@ const CTRL = (() => {
     if (r.kind === 'x') { r.x.set(r.a, v); return; }
     if (r.key === 'bpm') {
       // [SYNCHRO · ESCLAVE] le tempo appartient au maître : aucun BPM local ne doit faire sauter la grille.
-      if (esclaveSynchronise()) { if (typeof UI !== 'undefined' && UI.toast) UI.toast((ST.syncMode === 'midi-receive' ? 'MIDI ESCLAVE' : 'LINK ESCLAVE') + ' · TEMPO COMMANDÉ PAR LE MAÎTRE'); return; }
+      if (esclaveSynchronise()) { if (typeof UI !== 'undefined' && UI.toast) UI.toast((ST.syncMode === 'midi' ? 'MIDI ESCLAVE · TEMPO COMMANDÉ PAR L’HORLOGE' : 'LINK ESCLAVE · TEMPO COMMANDÉ PAR LE MAÎTRE')); return; }
       TB.setBpm(v);
     } else if (r.key === 'shuf') TB.S.pat.shuf = v; else if (r.key === 'grv') TB.S.pat.grv = v; else if (r.key === 'galgo') TB.S.pat.galgo = Math.max(0, Math.min(3, v | 0));
   }
@@ -21610,13 +21607,13 @@ const CTRL = (() => {
   // ---- actions (boutons) ----
   const held = new Map();
   // [SYNCHRO · ESCLAVE] Cet iPad reçoit-il son tempo, son départ et son arrêt d'un maître ?
-  // Les modes sont exclusifs (SYNCHRO) : MIDI RECEIVE, ou LINK en rôle ESCLAVE quand un maître est présent.
-  // Dans ce cas ses propres gestes de transport et de tempo sont ignorés : il ne peut ni lancer/arrêter
+  // SYNCHRO MIDI : seulement quand une horloge entrante est réellement verrouillée (sinon rien ne pilote).
+  // SYNCHRO LINK : rôle EFFECTIF (un second MAÎTRE qui perd l'élection est bien un esclave) avec un maître présent.
+  // Dans ce cas ses gestes locaux de transport et de tempo sont ignorés : il ne peut ni lancer/arrêter
   // la lecture, ni imposer un BPM, donc il ne décale jamais son horloge ni celle du maître.
   function esclaveSynchronise() {
-    if (ST.syncMode === 'midi-receive') return true;
-    // En LINK, le rôle EFFECTIF compte : un second MAÎTRE qui perd l'élection est bien un esclave.
-    // Un esclave sans maître (masterId vide) et un maître effectif gardent la main sur leur transport.
+    if (ST.syncMode === 'midi') return typeof MIDI !== 'undefined' && typeof MIDI.verrouActif === 'function' && MIDI.verrouActif();
+    // Un esclave LINK sans maître (masterId vide) et un maître effectif gardent la main sur leur transport.
     return ST.syncMode === 'link' && typeof LINK !== 'undefined' && LINK.on && LINK.state
       && !!LINK.state.masterId && !LINK.state.master;
   }
@@ -21632,8 +21629,8 @@ const CTRL = (() => {
     const r = resolve(id); if (!r || r.kind !== 'act') return;
     const i = r.arg != null && !isNaN(+r.arg) ? +r.arg : ST.sel;
     // [SYNCHRO · ESCLAVE] le départ et l'arrêt appartiennent au maître : un geste local ne fait rien.
-    if (on !== false && (r.name === 'play' || r.name === 'playstop' || r.name === 'stop') && esclaveSynchronise()) {
-      if (typeof UI !== 'undefined' && UI.toast) UI.toast((ST.syncMode === 'midi-receive' ? 'MIDI ESCLAVE' : 'LINK ESCLAVE') + ' · DÉPART ET ARRÊT COMMANDÉS PAR LE MAÎTRE');
+      if (on !== false && (r.name === 'play' || r.name === 'playstop' || r.name === 'stop') && esclaveSynchronise()) {
+        if (typeof UI !== 'undefined' && UI.toast) UI.toast((ST.syncMode === 'midi' ? 'MIDI ESCLAVE · DÉPART ET ARRÊT COMMANDÉS PAR L’HORLOGE' : 'LINK ESCLAVE · DÉPART ET ARRÊT COMMANDÉS PAR LE MAÎTRE'));
       emit('state', id); return;
     }
     if (r.x) { r.x.fire(r, on, vel); if (on !== false) { emit('state', id); saveSoon(); } return; }
@@ -21893,7 +21890,7 @@ const CTRL = (() => {
   function saveUI() {
     try {
       const o = { sel: ST.sel, smc: ST.smc, smcNames: ST.smcNames, styles: ST.styles, chars: ST.chars, light: ST.light, autoSmc: ST.autoSmc, smcProfile: ST.smcProfile, smcSwap: ST.smcSwap,
-        syncMode: ST.syncMode, syncRole: ST.syncRole, userMute: ST.userMute, kbZone: ST.kbZone, kbZonePage: ST.kbZonePage, kbPin: ST.kbPin, kbCouleur: ST.kbCouleur, auView: ST.auView, ctrls: ST.ctrls, ledMode: ST.ledMode, ledHold: ST.ledHold, pfxPage: ST.pfxPage, metro: ST.metro, clavSeq: ST.clavSeq, clavSeqPage: ST.clavSeqPage, sonsDecoupe: ST.sonsDecoupe, matPads: ST.matPads, matPage: ST.matPage,
+        syncMode: ST.syncMode, syncRole: ST.syncRole, clockOut: ST.clockOut, clockIn: ST.clockIn, bufferFrames: ST.bufferFrames, userMute: ST.userMute, kbZone: ST.kbZone, kbZonePage: ST.kbZonePage, kbPin: ST.kbPin, kbCouleur: ST.kbCouleur, auView: ST.auView, ctrls: ST.ctrls, ledMode: ST.ledMode, ledHold: ST.ledHold, pfxPage: ST.pfxPage, metro: ST.metro, clavSeq: ST.clavSeq, clavSeqPage: ST.clavSeqPage, sonsDecoupe: ST.sonsDecoupe, matPads: ST.matPads, matPage: ST.matPage,
         mpage: ST.mpage, mixBank: ST.mixBank, tips: ST.tips, barBas: ST.barBas, hideT: ST.hideT, projet: ST.projet, ecran: ST.ecran, grille: ST.grille, onde: ST.onde, fxView: ST.fxView, fxEng: ST.fxEng, netOut: ST.netOut, persoId: ST.persoId, knobXY: ST.knobXY, xyA: ST.xyA, xyHold: ST.xyHold, p4mode: ST.p4mode, p4b: ST.p4b, ecranStyle: ST.ecranStyle, ech: ST.ech, kbOct: ST.kbOct, jeu: ST.jeu, netMode: ST.netMode, quatreAuto: ST.quatreAuto, padMirror: ST.padMirror,
         entrees: ST.entrees, veille: ST.veille, facade: ST.facade, fondEcran: ST.fondEcran, cubeCols: ST.cubeCols,   // options SANS MIDI, veille de l'iPad, couleur de façade, fond des écrans, couleurs de l'écran 3D
         fre: ST.fre,                                                  // FREDONNE : entrée micro choisie, rôle, gain, sons appris
@@ -21906,25 +21903,31 @@ const CTRL = (() => {
     try {
       const s = STORE.lireTexte(KEY); if (!s) return false; const o = JSON.parse(s);
       for (const k of ['sel', 'smc', 'smcNames', 'styles', 'chars', 'light', 'autoSmc', 'smcProfile', 'smcSwap', 'userMute', 'kbZone', 'kbZonePage', 'kbPin', 'kbCouleur', 'auView', 'ctrls', 'ledMode', 'ledHold', 'pfxPage', 'metro', 'mpage', 'mixBank', 'tips', 'barBas', 'hideT', 'projet', 'ecran', 'grille', 'onde', 'fxView', 'fxEng', 'netOut', 'persoId', 'knobXY', 'xyA', 'xyHold', 'p4mode', 'p4b', 'p4selAlt', 'ecranStyle', 'ech', 'kbOct', 'jeu', 'netMode', 'quatreAuto', 'entrees', 'veille', 'facade', 'fondEcran', 'cubeCols', 'fre', 'padMirror', 'clavSeq', 'clavSeqPage', 'sonsDecoupe', 'matPads', 'matPage']) if (o[k] != null) ST[k] = o[k];
-      // [SYNCHRO] migration unique des trois anciens réglages vers syncMode. Une sauvegarde qui possède déjà
-      // un mode valide n'est jamais remigrée, même si d'anciens champs traînaient encore.
+      if (o.bufferFrames != null && [0, 128, 256, 512].includes(+o.bufferFrames)) ST.bufferFrames = +o.bufferFrames;
+      // [SYNCHRO / MIDI CLOCK] nouveau modèle : SYNCHRO = off | link | midi ; l'horloge MIDI (émission et
+      // réception) est une route indépendante, conservée telle quelle. Migration des anciennes sauvegardes :
+      //   'midi-receive' → SYNCHRO midi + réception ; 'midi-send' → SYNCHRO off + émission ;
+      //   sauvegarde sans syncMode → clockIn > 0 = suit l'horloge, sinon LINK s'il était actif, sinon off.
+      ST.clockOut = o.clockOut ? 1 : 0;
+      ST.clockIn = o.clockIn ? 1 : 0;
       if (modeSynchroValide(o.syncMode)) {
         ST.syncMode = o.syncMode;
+      } else if (o.syncMode === 'midi-receive') {
+        ST.syncMode = 'midi'; ST.clockIn = 1; saveSoon();
+      } else if (o.syncMode === 'midi-send') {
+        ST.syncMode = 'off'; ST.clockOut = 1; saveSoon();
       } else {
         let linkActif = null;
         try {
           const lk = STORE.lireTexte('tambour5.link');
           if (lk) { const l = JSON.parse(lk); if (l && l.on === false) linkActif = false; else if (l) linkActif = true; }
         } catch (e) { /* réglage LINK illisible : comportement d'avant, LINK allumé */ }
-        ST.syncMode = modeSynchroMigre(o, linkActif);
+        ST.syncMode = ST.clockIn ? 'midi' : (linkActif !== false ? 'link' : 'off');
         saveSoon();   // après l'import des affectations MIDI, plus bas dans cette même fonction
       }
-      // [SYNCHRO · RÔLE] le mode MIDI fixe le rôle (SEND = maître, RECEIVE = esclave) ; pour LINK,
-      // on reprend le rôle sauvegardé, sinon l'ancien linkRole ('esclave' / 'maitre' / 'bi').
+      // [SYNCHRO · RÔLE] rôle du MAÎTRE/ESCLAVE pour LINK ; sinon on reprend l'ancien linkRole.
       ST.syncRole = o.syncRole === 'slave' || o.syncRole === 'master' ? o.syncRole
         : o.linkRole === 'esclave' ? 'slave' : 'master';
-      if (ST.syncMode === 'midi-send') ST.syncRole = 'master';
-      else if (ST.syncMode === 'midi-receive') ST.syncRole = 'slave';
       // [ROTATION] une seule fois : les copies installées avant la rotation automatique gardaient p4mode 'oui'
       // (portrait forcé, y compris à plat). On repasse ce réglage en AUTO pour que l'iPad puisse pivoter ;
       // ensuite le choix de l'utilisateur (AUTO / TOUJOURS / JAMAIS) reste tel quel.
@@ -23546,29 +23549,31 @@ const MIDI = (() => {
   const M = {
     acc: null, ok: false, status: navigator.requestMIDIAccess ? 'MIDI inactif · touchez ACTIVER' : 'Web MIDI indisponible sur ce navigateur (Safari, iPad, iPhone). Tout reste jouable au doigt.',
     ins: [], outs: [], maps: [], learn: null, tail: null, mon: [], monRev: 0, clock: 0, clockFollow: 0, act: {}, smcSeen: false, navLearn: null, monOn: false, off: false,
-    // [SYNCHRO] verrou d'horloge : une seule source commande le transport en MIDI RECEIVE.
+    // [SYNCHRO] verrou d'horloge : en SYNCHRO MIDI, une seule source commande le tempo et le transport.
     syncSource: '', syncLastPulse: 0
   };
   // [ACTIVITÉ MIDI] compteurs et date du dernier message par appareil, relevés avant routage (M.act reste réservé au jeu).
   const TRAFIC = new Map();
   function trafic(pk) { let t = TRAFIC.get(pk); if (!t) { t = { rx: -1e9, tx: -1e9, rxN: 0, txN: 0 }; TRAFIC.set(pk, t); } return t; }
   function noterTrafic(pk, sens) { const t = trafic(pk); t[sens] = performance.now(); t[sens + 'N']++; }
-  const CK = { on: false, n: 0 };
+  const CK = { on: false, n: -1, stopN: null, stopT: 0, stopBpm: 0 };
   let clockTimer = 0;
   let followCache = null;
   const VERROU_SILENCE_MS = 1000;
-  // ST.syncMode en application ; repli sur les anciens champs pour les bancs d'essai isolés.
-  const modeCourant = () => typeof ST === 'undefined' ? 'off' : typeof ST.syncMode === 'string' ? ST.syncMode
-    : (ST.clockIn | 0) > 0 ? 'midi-receive' : ST.clockOut ? 'midi-send' : 'off';
+  // [SYNCHRO / MIDI CLOCK] indépendants : syncMode = autorité ('off', 'link', 'midi' = suit l'horloge reçue) ;
+  // clockIn / clockOut = route d'horloge MIDI (recevoir et/ou émettre), quel que soit le mode de synchro. Repli sans ST.syncMode.
+  const syncCourant = () => typeof ST === 'undefined' ? 'off' : typeof ST.syncMode === 'string' ? ST.syncMode : (ST.clockIn | 0) > 0 ? 'midi' : 'off';
+  const horlogeRecueActive = () => typeof ST !== 'undefined' && (ST.clockIn | 0) > 0;
+  const horlogeEnvoyeeActive = () => typeof ST !== 'undefined' && !!ST.clockOut;
+  const suitHorloge = () => syncCourant() === 'midi' && horlogeRecueActive();
   const sourceCle = (x) => (x && x.port && x.port.id) || (x && x.key) || (x && x.phys) || '';
   function libererSource() { M.syncSource = ''; M.syncLastPulse = 0; }
   function verrouExpire(now) { if (M.syncSource && now - M.syncLastPulse > VERROU_SILENCE_MS) libererSource(); }
+  // Une horloge entrante est-elle l'autorité verrouillée de TAMBOUR ? (SYNCHRO MIDI + impulsion récente)
+  function verrouActif() { if (!suitHorloge()) return false; verrouExpire(performance.now()); return !!M.syncSource; }
   function rafraichirSuivi() {
-    const suivre = modeCourant() === 'midi-receive';
-    if (suivre !== followCache) {
-      followCache = suivre;
-      try { TB.ext.follow(suivre); TB.sync.set('midi', suivre); } catch (e) { /* moteur pas prêt */ }
-    }
+    const suivre = suitHorloge();
+    if (suivre !== followCache) { followCache = suivre; try { TB.ext.follow(suivre); TB.sync.set('midi', suivre); } catch (e) { /* moteur pas prêt */ } }
     if (!suivre) libererSource();
   }
   function couperSuivi() {
@@ -23619,7 +23624,7 @@ const MIDI = (() => {
       if (was) {
         panic();                      // relâche les notes et contrôleurs tenus par un appareil MIDI
         couperSuivi();
-        clockOutStop();
+        clockOutStop(true);
       }
     }
     M.status = 'MIDI éteint';
@@ -23687,7 +23692,7 @@ const MIDI = (() => {
     // [MACKIE ÉTENDU] le nouveau pupitre Pi n'utilise que ce SysEx dédié ; les SMC-Mixer et autres appareils ne l'émettent pas.
     if (s === 0xF0) { if (typeof MACKIE_EXT !== 'undefined' && MACKIE_EXT.recv(data, x)) return; }
     rafraichirSuivi();
-    const receive = modeCourant() === 'midi-receive';
+    const receive = suitHorloge();
     const src = sourceCle(x);
     const now = performance.now();
     if (s >= 0xF8) {
@@ -24129,61 +24134,52 @@ const MIDI = (() => {
   // Boutons : note-on vers TOUTES les sorties de l'appareil (127 = allumé, 0 = éteint ; le SMC ignore les note-off).
   // Appelé à chaque image : seul ce qui a changé est envoyé ; les boutons sont tous renvoyés toutes les 3 s (SMC rebranché…).
   const send = (d, msg) => { let ok = false; for (const o of d.outs) { try { o.port.send(msg); ok = true; } catch (e) { /* sortie fermée */ } } if (ok) noterTrafic(d.key, 'tx'); };
-  // ---------- horloge de sortie (mode MIDI SEND) : départ, impulsions (24 par noire) et arrêt aux appareils MIDI (sauf SMC) ----------
-  // Les impulsions sont calées sur l'horloge audio (ctx.currentTime) et envoyées AVEC un horodatage Web MIDI (base performance.now) :
-  // le port les émet à l'instant juste (Chrome), le pont midi-ios.js les planifie, au lieu de la gigue du setInterval.
+  // ---------- horloge de sortie MIDI : route indépendante de la SYNCHRO ----------
+  // 24 impulsions par noire (F8), FA au départ (ou F2 + FB si déjà en lecture), FC à l'arrêt. L'horloge tourne
+  // aussi à l'arrêt (esclaves prêts, tempo connu) et n'est jamais envoyée au SMC-Mixer. Impulsions calées sur
+  // l'horloge audio et horodatées Web MIDI (base performance.now) : le pont midi-ios.js les planifie.
   function clockOut() {
-    // sorties de tous les appareils sauf le SMC (une sortie compte même si son entrée n'est pas branchée)
-    const outs = M.acc && modeCourant() === 'midi-send' ? M.outs.filter((o) => !isSmcDev(o.phys)) : [];
+    const outs = M.acc && horlogeEnvoyeeActive() ? M.outs.filter((o) => !isSmcDev(o.phys)) : [];
     if (!outs.length) { CK.on = false; return; }
-    // repli sans horodatage si une sortie refuse le second argument (ou est déjà fermée)
-    const all = (msg, ts) => outs.forEach((o) => {
+    const ctx = TB.ctx; if (!ctx) return;
+    const all = (msg, ts) => outs.forEach((o) => {   // repli sans horodatage si la sortie refuse le 2e argument
       try { if (ts != null) o.port.send(msg, ts); else o.port.send(msg); noterTrafic(o.phys, 'tx'); }
       catch (e) { try { o.port.send(msg); noterTrafic(o.phys, 'tx'); } catch (e2) { /* sortie fermée */ } }
     });
-    const ctx = TB.ctx, b = TB.transport.beat(), play = !!TB.playing && !!ctx && b != null;
-    // départ : FA tout de suite ; la première impulsion sera le temps 0 (si déjà en lecture, on repart de la position)
-    if (play && !CK.on) { CK.on = true; CK.n = b > 0 ? Math.floor(b * 24) : -1; all([0xFA]); }
-    else if (!play && CK.on) { CK.on = false; all([0xFC]); return; }
-    if (!play) return;
-    const bpm = TB.S.bpm, spb = 60 / bpm, now = ctx.currentTime;
-    // Horodatage Web MIDI = base performance.now(). On y projette l'instant audio : getOutputTimestamp donne la correspondance
-    // exacte (celle du son réellement entendu) ; currentTime seul est rafraîchi par blocs de ~10 ms, d'où une gigue de 4 ms.
-    // Repli sans getOutputTimestamp : performance.now() + (t − ctx.currentTime) × 1000.
-    let base = performance.now() - now * 1000;
+    const b = TB.transport.beat(), play = !!TB.playing && b != null;
+    const now = ctx.currentTime, bpm = Math.max(20, Math.min(420, +TB.S.bpm || 120)), spb = 60 / bpm;
+    let base = performance.now() - now * 1000;   // base Web MIDI = performance.now() ; getOutputTimestamp = correspondance exacte
     try { const ot = ctx.getOutputTimestamp && ctx.getOutputTimestamp(); if (ot && ot.performanceTime > 0 && ot.contextTime > 0) { const o = ot.performanceTime - ot.contextTime * 1000; if (Math.abs(o - base) < 250) base = o; } } catch (e) { /* repli */ }
-    const want = Math.floor(b * 24 + 1e-6);
-    if (Math.abs(want - CK.n) > 48) CK.n = want;   // onglet rendu en arrière-plan : on ne rattrape pas une rafale d'impulsions
-    // instant audio de l'impulsion n : t = ctx.currentTime + (n/24 − position) × durée d'un temps ; on n'envoie que [maintenant, +20 ms]
-    let n = CK.n + 1, guard = 0;
-    while (guard++ < 64) {
-      const t = now + (n / 24 - b) * spb, ahead = (t - now) * 1000;
-      if (ahead > 20) break;
-      all([0xF8], base + t * 1000);
-      CK.n = n; n++;
+    if (play && !CK.on) {   // départ : FA, ou position (double-croches) + reprise FB si la lecture est déjà en cours
+      CK.on = true; CK.n = b > 0 ? Math.floor(b * 24) : -1;
+      if (b > 0.25) { const pos = Math.max(0, Math.min(16383, Math.floor(b * 4))); all([0xF2, pos & 0x7F, (pos >> 7) & 0x7F]); all([0xFB]); } else all([0xFA]);
+    } else if (!play && CK.on) { CK.on = false; all([0xFC]); CK.stopN = CK.n; CK.stopBpm = 0; }
+    if (play) {   // impulsion n à t = now + (n/24 − position) × durée d'un temps ; on n'envoie que [maintenant, +20 ms]
+      const want = Math.floor(b * 24 + 1e-6);
+      if (Math.abs(want - CK.n) > 48) CK.n = want;   // onglet en arrière-plan : pas de rafale de rattrapage
+      let n = CK.n + 1, guard = 0;
+      while (guard++ < 64) { const t = now + (n / 24 - b) * spb; if ((t - now) * 1000 > 20) break; all([0xF8], base + t * 1000); CK.n = n; n++; }
+      return;
     }
+    if (CK.stopN == null) CK.stopN = CK.n;   // à l'arrêt : F8 continue au tempo courant
+    if (CK.stopBpm !== bpm) { CK.stopBpm = bpm; CK.stopT = now; }
+    let guard = 0;
+    while (guard++ < 64) { const nextN = CK.stopN + 1, t = CK.stopT + (nextN - CK.stopN) * (spb / 24); if ((t - now) * 1000 > 20) break; all([0xF8], base + t * 1000); CK.stopN = nextN; }
   }
-  // [TIMERS] aucun minuteur permanent : il n'existe que si MIDI SEND est actif ET qu'une sortie non-SMC existe.
-  // Le changement d'option, l'arrivée/le départ d'un port (bind) et l'ouverture du MIDI appellent clockOutRefresh().
+  // [TIMERS] minuteur seulement si l'émission d'horloge est active ET qu'une sortie non-SMC existe.
   function clockOutStop(envoyerFC) {
     const tournait = CK.on; if (clockTimer) { clearTimeout(clockTimer); clockTimer = 0; } CK.on = false;
-    if (tournait && envoyerFC !== false && M.acc && !M.off) {
-      for (const o of M.outs) if (!isSmcDev(o.phys)) {
-        try { o.port.send([0xFC]); noterTrafic(o.phys, 'tx'); } catch (e) { /* sortie fermée */ }
-      }
+    if (tournait && envoyerFC === true && M.acc && !M.off) for (const o of M.outs) if (!isSmcDev(o.phys)) {
+      try { o.port.send([0xFC]); noterTrafic(o.phys, 'tx'); } catch (e) { /* sortie fermée */ }
     }
+    CK.stopN = null; CK.stopBpm = 0;
   }
   function clockOutTick() {
     clockTimer = 0;
-    if (!M.acc || M.off || modeCourant() !== 'midi-send') { CK.on = false; return; }
-    if (!M.outs.some((o) => !isSmcDev(o.phys))) { CK.on = false; return; }
-    clockOut();
-    if (!clockTimer) clockTimer = setTimeout(clockOutTick, 8);
+    if (!M.acc || M.off || !horlogeEnvoyeeActive() || !M.outs.some((o) => !isSmcDev(o.phys))) { CK.on = false; return; }
+    clockOut(); if (!clockTimer) clockTimer = setTimeout(clockOutTick, 8);
   }
-  function clockOutRefresh() {
-    clockOutStop(false);
-    if (modeCourant() === 'midi-send') clockOutTick();
-  }
+  function clockOutRefresh(envoyerFC) { clockOutStop(envoyerFC === true); if (horlogeEnvoyeeActive()) clockOutTick(); }
   // ---------- envoi d'un message (pads MIDI du sampler…) : dev = clé d'une sortie, ou '' = toutes les sorties sauf le SMC ----------
   // ts : heure performance.now() de l'envoi (le séquenceur programme à l'avance) ; rend le nombre de sorties qui ont reçu le message
   function envoyer(dev, msg, ts) {
@@ -24321,7 +24317,7 @@ const MIDI = (() => {
     get status() { return M.status; }, get ok() { return M.ok; }, get actif() { return M.ok && !M.off; }, get ins() { return M.ins; }, get outs() { return M.outs; }, get maps() { return M.maps; },
     get learning() { return M.learn; }, get mon() { return M.mon; }, get monRev() { return M.monRev; }, get clock() { return M.clock; }, get clockFollow() { return M.clockFollow; }, get smcSeen() { return M.smcSeen; },
     enable, setEnabled, bind, route, retarget, panic, envoyer, inject, virtual, removeVirtual, learnStart, learnCancel, forget, mapsFor, sigText, uncatch, ghost, keyOf, syncLeds, ledsOff, active,
-    clockOutRefresh, clockOutStop, rafraichirSuivi, couperSuivi,
+    clockOutRefresh, clockOutStop, rafraichirSuivi, couperSuivi, verrouActif,
     get syncSource() { return M.syncSource; }, get syncLockAge() { return M.syncSource ? performance.now() - M.syncLastPulse : null; },
     onNote(fn) { if (typeof fn !== 'function') return () => {}; abonnesNote.add(fn); return () => abonnesNote.delete(fn); },
     cfg, isSmcDev, roleOf, pageOf, testMeter, unknownFaders, navLearnStart, navLearnSkip, get navLearn() { return M.navLearn; }, NAVNAMES, NAVLBL, NAVDEF, get devices() { return devList(); },
@@ -24333,7 +24329,7 @@ const MIDI = (() => {
     // [CONTRÔLEUR CLASSIQUE] « classique » = notes et CC traités comme un vrai clavier ; sinon table TAMBOUR (canaux 15/16)
     setClassic(key, on) { cfg(key).classic = on ? 1 : 0; CTRL.saveSoon(); CTRL.emit('midi'); },
     getClassic(key) { return !!cfg(key).classic; },
-    test: { onMsg, perform, log, owner, src, devs, ledWant, dev, faderWant } // pour les essais automatiques
+    test: { onMsg, perform, log, owner, src, devs, ledWant, dev, faderWant, clockOut } // pour les essais automatiques
   };
 })();
 
@@ -25375,26 +25371,25 @@ const UI = (() => {
     } catch (e) { /* rien */ }
     return false;
   }
-  // [TAMPON] le module natif DEMANDE une préférence de latence à iOS ; iOS/WebKit décide et peut l'ignorer.
-  // Aucune taille en échantillons et aucune fréquence ne sont imposées depuis le banc d'essai : la valeur
-  // obtenue (ioBufferDuration × sampleRate) est celle qui compte et elle est affichée.
-  // [CRAQUEMENTS] tailles revues : TRÈS STABLE = 23 ms, STABLE = 12 ms, NORMALE = 9 ms, MINIMALE = laissé à iOS.
-  const TAMPON_MS = { min: 0, normale: 9, stable: 12, large: 23 };
-  U.tamponInfo = null;
-  let tamponEnCours = null;
+  // [TAMPON] préférence commune en échantillons matériels : ST.bufferFrames (0 = laisser iOS, 128 / 256 / 512).
+  // Le module natif DEMANDE cette durée à iOS (frames / sampleRate) ; iOS/WebKit décide et peut l'ignorer.
+  // La valeur réellement accordée (ioBufferDuration × sampleRate) est relue et affichée telle quelle.
+  // [FRÉQUENCE] le graphe Web Audio est fixé à 48 000 Hz par le moteur (FREQ_GRAPHE) sur tous les iPad.
+  U.tamponInfo = null; let tamponEnCours = null;
   function tampon(force) {
     const NP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
     if (!NP || !NP.audioBuffer) return Promise.resolve(null);
     if (!force && tamponEnCours) return tamponEnCours;
-    let ms = 0;
-    try { ms = TAMPON_MS[TB.latency.get()] || 0; } catch (e) { /* rien */ }
-    if (coupe('tamponNatif')) ms = 0;   // [SUSPECTS] 0 = « laisser iOS » : le natif ne redemande plus rien
-    const pr = NP.audioBuffer({ ms, force: !!force }).then((r) => {
-      const obtenu = r && r.tamponMs != null ? r.tamponMs : null;
-      const frequence = r && r.frequence != null ? r.frequence : null;
-      U.tamponInfo = { demande: ms, frames: null, obtenu, obtenuFrames: obtenu != null && frequence ? Math.round(obtenu / 1000 * frequence) : null, frequence, frequenceDemandee: null, latenceSortieMs: r && r.latenceSortieMs, bluetooth: !!(r && r.bluetooth) };
+    let frames = 256;
+    try { const f = +ST.bufferFrames; frames = [0, 128, 256, 512].includes(f) ? f : 256; } catch (e) { /* rien */ }
+    if (coupe('tamponNatif')) frames = 0;   // [SUSPECTS] 0 = « laisser iOS » : le natif ne redemande plus rien
+    const pr = NP.audioBuffer({ frames, force: !!force }).then((r) => {
+      const obtenu = r && r.tamponMs != null ? r.tamponMs : null, frequence = r && r.frequence != null ? r.frequence : null;
+      const obtenuFrames = r && r.tamponFrames != null ? +r.tamponFrames : (obtenu != null && frequence ? Math.round(obtenu / 1000 * frequence) : null);
+      const graphe = (typeof TB !== 'undefined' && TB.ctx && TB.ctx.sampleRate) ? TB.ctx.sampleRate : 48000;
+      U.tamponInfo = { demandeFrames: frames, demande: frames ? +(frames / 48000 * 1000).toFixed(2) : 0, frames: obtenuFrames, obtenu, obtenuFrames, frequence, frequenceGraphe: graphe, frequenceDemandee: graphe, latenceSortieMs: r && r.latenceSortieMs, bluetooth: !!(r && r.bluetooth) };
       avertirSortie();
-      if (typeof DEV !== 'undefined') DEV.note('son', 'tampon demandé ' + (ms || 'par iOS') + (ms ? ' ms' : '') + (force ? ' · RÉAPPLIQUÉ' : '') + ' · obtenu ' + (obtenu != null ? obtenu.toFixed(1) + ' ms' : '?') + (frequence != null ? ' @ ' + Math.round(frequence) + ' Hz' : ''));
+      if (typeof DEV !== 'undefined') DEV.note('son', 'tampon demandé ' + (frames ? frames + ' éch. (' + (frames / 48000 * 1000).toFixed(2) + ' ms @48k)' : 'par iOS') + (force ? ' · RÉAPPLIQUÉ' : '') + ' · obtenu ' + (obtenuFrames != null ? obtenuFrames + ' éch. (' + (obtenu != null ? obtenu.toFixed(2) : '?') + ' ms)' : '?') + (frequence != null ? ' · sortie ' + Math.round(frequence) + ' Hz' : ''));
       return r;
     }).catch(() => null);
     if (!force) { tamponEnCours = pr; pr.then(() => { if (tamponEnCours === pr) tamponEnCours = null; }); }
@@ -32922,15 +32917,15 @@ const REG = (() => {
       if (typeof COLORS !== 'undefined') out.push(...COLORS.panel({ line }));
       return out;
     },
-    // [SYNCHRO] modes exclusifs : OFF · LINK · MIDI SEND (maître de l'horloge) · MIDI RECEIVE (esclave).
-    // Le mode stocké est 'off', 'link', 'midi-send' ou 'midi-receive' ; en LINK, syncRole garde le rôle.
+    // [SYNCHRO] l'autorité de tempo/transport : OFF · LINK · MIDI (TAMBOUR suit l'horloge MIDI reçue).
+    // L'horloge MIDI (émission et réception) est une route indépendante : elle ne change jamais le mode de synchro.
     sync() {
-      const st = h('span', { class: 'rtxt' }), ap = h('span', { class: 'rtxt' }), clk = h('span', { class: 'rtxt' });
+      const st = h('span', { class: 'rtxt' }), ap = h('span', { class: 'rtxt' }), clk = h('span', { class: 'rtxt' }), audioLk = h('span', { class: 'rtxt' }, '—');
       let modeBusy = false, roleBusy = false;
       const setSel = (el, k) => { [...el.children].forEach((c, i) => c.classList.toggle('on', i === k)); };
       const roleDe = () => (ST.syncRole === 'slave' ? 'slave' : 'master');
-      const MODES = ['off', 'link', 'midi-send', 'midi-receive'];
-      const modeSeg = seg(['OFF', 'LINK', 'MIDI SEND', 'MIDI RECEIVE'], Math.max(0, MODES.indexOf(ST.syncMode)), async (v) => {
+      const MODES = ['off', 'link', 'midi'];
+      const modeSeg = seg(['OFF', 'LINK', 'MIDI'], Math.max(0, MODES.indexOf(ST.syncMode)), async (v) => {
         modeBusy = true;
         if (!(await SYNCHRO.setMode(MODES[v]))) toast((SYNCHRO.error || 'CHANGEMENT DE MODE IMPOSSIBLE').toUpperCase());
         modeBusy = false; open('sync');
@@ -32940,6 +32935,21 @@ const REG = (() => {
         if (!(await SYNCHRO.setRole(v ? 'slave' : 'master'))) toast((SYNCHRO.error || 'CHANGEMENT DE RÔLE IMPOSSIBLE').toUpperCase());
         roleBusy = false; open('sync');
       });
+      // [MIDI CLOCK] émission et réception : routes indépendantes de la SYNCHRO (jamais de canal pour l'horloge).
+      const clkOutSeg = seg(['NON', 'OUI'], ST.clockOut ? 1 : 0, (v) => {
+        ST.clockOut = v ? 1 : 0;
+        try { CTRL.saveUI(); } catch (e) { /* rien */ }
+        try { if (typeof MIDI !== 'undefined' && MIDI.clockOutRefresh) MIDI.clockOutRefresh(!ST.clockOut); } catch (e) { /* rien */ }
+        try { CTRL.emit('sync'); } catch (e) { /* rien */ }
+        open('sync');
+      });
+      const clkInSeg = seg(['NON', 'OUI'], ST.clockIn ? 1 : 0, (v) => {
+        ST.clockIn = v ? 1 : 0;
+        try { CTRL.saveUI(); } catch (e) { /* rien */ }
+        try { if (typeof MIDI !== 'undefined' && MIDI.rafraichirSuivi) MIDI.rafraichirSuivi(); } catch (e) { /* rien */ }
+        try { CTRL.emit('sync'); } catch (e) { /* rien */ }
+        open('sync');
+      });
       const dec = h('input', { type: 'range', min: -200, max: 200, step: 1, value: LINK.offset, class: 'pd-rg', 'aria-label': 'Décalage Link' });
       const decV = h('span', { class: 'rtxt' }, LINK.offset + ' ms');
       dec.addEventListener('input', () => { LINK.setOffset(+dec.value); decV.textContent = LINK.offset + ' ms'; });
@@ -32948,7 +32958,7 @@ const REG = (() => {
         const mode = ST.syncMode, role = roleDe();
         const etat = mode === 'off' ? 'OFF'
           : mode === 'link' ? 'LINK ' + (role === 'slave' ? 'ESCLAVE' : 'MAÎTRE')
-          : mode === 'midi-send' ? 'MIDI SEND · MAÎTRE' : 'MIDI RECEIVE · ESCLAVE';
+          : 'MIDI · ESCLAVE DE L’HORLOGE';
         if (mode === 'link') {
           if (!LINK.available) st.textContent = etat + ' · INDISPONIBLE ICI (APP iPAD SEULEMENT)';
           else if (!s) st.textContent = etat + ' · DÉMARRAGE…';
@@ -32959,45 +32969,58 @@ const REG = (() => {
             else if (s.conflit) st.textContent += ' · AUTRE MAÎTRE DÉTECTÉ';
           }
           if (s && s.enabled && s.error) st.textContent += ' · ' + String(s.error).toUpperCase();
-        } else if (mode === 'midi-receive') {
-          const src = MIDI.syncSource;
-          st.textContent = etat + ' · ' + (src ? 'SOURCE VERROUILLÉE' : 'EN ATTENTE D’UNE IMPULSION');
-        } else if (mode === 'midi-send') st.textContent = etat + ' · HORLOGE ENVOYÉE';
-        else st.textContent = etat + ' · AUCUNE SYNCHRO';
+        } else if (mode === 'midi') {
+          const src = typeof MIDI !== 'undefined' ? MIDI.syncSource : '';
+          st.textContent = etat + (!ST.clockIn ? ' · RÉCEPTION HORLOGE NON' : src ? ' · SOURCE VERROUILLÉE' : ' · EN ATTENTE D’UNE IMPULSION');
+        } else st.textContent = etat + ' · AUCUNE SYNCHRO';
         ap.textContent = !LINK.available ? 'APP iPAD SEULEMENT' : !s ? '—' : n === 0 ? 'AUCUN APPAREIL' : n === 1 ? '1 APPAREIL' : n + ' APPAREILS';
         if (s && s.enabled && n) ap.textContent += ' · ' + (s.tempo ? s.tempo.toFixed(2) : '—') + ' BPM · TEMPS ' + (s.phase != null ? (s.phase + 1).toFixed(1) : '—') + ' / ' + LINK.quantum + (s.startStop ? ' · LECTURE PARTAGÉE' : '');
         if (!modeBusy) setSel(modeSeg, Math.max(0, MODES.indexOf(mode)));
         if (!roleBusy) setSel(roleSeg, role === 'slave' ? 1 : 0);
       });
-      let lastC = -1, tC = 0;
+      let lastSuivie = -1, tSuivie = 0, lastRecue = -1, tRecue = 0;
       live.push(() => {
-        const c = (typeof MIDI !== 'undefined' ? MIDI.clockFollow : 0) | 0, now = performance.now();
-        if (c !== lastC) { lastC = c; tC = now; }
-        const t = ST.syncMode !== 'midi-receive' ? 'HORS MODE RECEIVE'
-          : now - tC < 1200 ? 'HORLOGE REÇUE' + (MIDI.syncSource ? ' · SOURCE ' + MIDI.syncSource : '') : 'PAS D’HORLOGE';
+        if (typeof MIDI === 'undefined') { clk.textContent = ''; return; }
+        const now = performance.now(), sf = (MIDI.clockFollow | 0), rc = (MIDI.clock | 0);
+        if (sf !== lastSuivie) { lastSuivie = sf; tSuivie = now; }
+        if (rc !== lastRecue) { lastRecue = rc; tRecue = now; }
+        let t;
+        if (!ST.clockIn) t = ST.syncMode === 'midi' ? 'RÉCEPTION NON · SYNCHRO MIDI EN ATTENTE' : 'RÉCEPTION HORLOGE NON';
+        else if (ST.syncMode === 'midi') t = now - tSuivie < 1200 ? 'HORLOGE SUIVIE' + (MIDI.syncSource ? ' · SOURCE ' + MIDI.syncSource : '') : 'EN ATTENTE D’HORLOGE';
+        else t = now - tRecue < 1200 ? 'HORLOGE REÇUE · IGNORÉE (SYNCHRO ' + (ST.syncMode === 'link' ? 'LINK' : 'OFF') + ')' : 'RÉCEPTION : EN ATTENTE';
         if (clk.textContent !== t) clk.textContent = t;
+      });
+      live.push(() => {
+        const c = TB.ctx, i = UI.tamponInfo;
+        const gr = c ? Math.round(c.sampleRate) : 48000;
+        const buf = i && i.obtenuFrames != null ? i.obtenuFrames + ' ÉCH. (' + (i.obtenu != null ? i.obtenu.toFixed(2).replace('.', ',') : '?') + ' ms)' : '—';
+        const lat = c && Number.isFinite(c.outputLatency) && c.outputLatency > 0 ? (c.outputLatency * 1000).toFixed(1).replace('.', ',') + ' ms' : (i && i.latenceSortieMs != null ? (+i.latenceSortieMs).toFixed(1).replace('.', ',') + ' ms (NATIF)' : '—');
+        const t = 'GRAPHE ' + gr + ' Hz · QUANTUM 128 · TAMPON RÉEL ' + buf + ' · LATENCE SORTIE ' + lat;
+        if (audioLk.textContent !== t) audioLk.textContent = t;
       });
       const rows = [
         line('SYNCHRO', modeSeg, st),
-        h('p', { class: 'rpara' }, 'UN SEUL MODE À LA FOIS. OFF : aucune synchronisation externe. LINK : entre applications TAMBOUR (le maître envoie tempo, phase, départ et arrêt ; l’esclave suit). MIDI SEND : TAMBOUR est maître de l’horloge MIDI (départ, 24 impulsions par noire, arrêt) et l’envoie aux appareils MIDI branchés. MIDI RECEIVE : TAMBOUR suit une source d’horloge MIDI verrouillée. L’esclave ne peut ni lancer ni arrêter la lecture, ni imposer un tempo.'),
+        h('p', { class: 'rpara' }, 'LA SYNCHRO DÉCIDE QUI PILOTE LE TEMPO ET LE TRANSPORT. OFF : autonome. LINK : entre applications TAMBOUR (rôle MAÎTRE ou ESCLAVE ci-dessous). MIDI : TAMBOUR suit l’horloge MIDI reçue ; il en est l’esclave dès qu’une source est verrouillée.'),
+        line('MIDI CLOCK ENVOI', clkOutSeg, h('span', { class: 'rnote' }, 'TAMBOUR émet l’horloge (24 impulsions par noire, départ, reprise, arrêt) vers les sorties MIDI, jamais vers le SMC-Mixer')),
+        line('MIDI CLOCK RÉCEPTION', clkInSeg, clk),
       ];
       if (ST.syncMode === 'link') {
         rows.push(
           line('RÔLE', roleSeg, h('span', { class: 'rnote' }, 'MAÎTRE : envoie le tempo, le départ et l’arrêt ; les esclaves lui obéissent. ESCLAVE : reçoit tempo, départ et arrêt du maître et ne décide pas.')),
           line('APPAREILS CONNECTÉS', ap),
-          line('DÉCALAGE', dec, decV, h('span', { class: 'rnote' }, 'pour cet iPad seulement, si sa sortie audio est plus lente que la référence'))
+          line('DÉCALAGE', dec, decV, h('span', { class: 'rnote' }, 'pour cet iPad seulement, si sa sortie audio est plus lente que la référence')),
+          line('AUDIO', audioLk, h('span', { class: 'rnote' }, 'LE GRAPHE (48 000 Hz) ET LE QUANTUM (128 FRAMES · 2,67 ms) SONT IDENTIQUES SUR TOUS LES iPAD ; LE TAMPON RÉEL EST CELUI ACCORDÉ PAR iOS ET PEUT DIFFÉRER SELON LE MODÈLE.'))
         );
-      } else if (ST.syncMode === 'midi-receive' || ST.syncMode === 'midi-send') {
-        rows.push(line('HORLOGE MIDI', clk));
       }
       rows.push(
-        h('p', { class: 'rpara' }, 'LINK TAMBOUR fonctionne uniquement entre applications TAMBOUR. Le mode Ableton Link vers Ableton Live ou djay demande une autorisation multicast d’Apple qui n’est pas accordée à cette signature.'),
-        h('p', { class: 'rpara' }, 'HORLOGE SEND : TAMBOUR envoie départ, impulsions et arrêt aux appareils MIDI branchés (jamais au SMC-Mixer). HORLOGE RECEIVE : TAMBOUR suit une seule source d’horloge MIDI ; hors MIDI RECEIVE, les messages d’horloge et de transport MIDI entrants sont ignorés. Les notes et contrôleurs continuent de fonctionner dans tous les modes.')
+        h('p', { class: 'rpara' }, 'L’HORLOGE MIDI EST UNE ROUTE INDÉPENDANTE DE LA SYNCHRO : elle s’émet ou se reçoit dans n’importe quel mode. Reçue hors SYNCHRO MIDI, elle est ignorée (comptée, sans piloter tempo ni transport). L’HORLOGE MIDI n’a pas de canal : tous les appareils du port la voient. Les notes, contrôleurs et programmes MIDI, eux, circulent sur 16 canaux (omni ou canal choisi) et sont toujours reçus.'),
+        h('p', { class: 'rpara' }, 'LINK TAMBOUR fonctionne uniquement entre applications TAMBOUR. Le mode Ableton Link vers Ableton Live ou djay demande une autorisation multicast d’Apple qui n’est pas accordée à cette signature.')
       );
       return rows;
     },
     audio() {
       const st = h('span', { class: 'rtxt' });
+      const natif = !!(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif);
       live.push(() => {
         const c = TB.ctx;
         const ms = (x) => Math.round((x || 0) * 1000);
@@ -33005,7 +33028,7 @@ const REG = (() => {
         const lsrc = c && !(c.outputLatency > 0) && lsort > 0 ? ' (NATIF)' : '';
         st.textContent = c ? (c.state === 'running' ? 'ACTIF' : 'EN PAUSE (TOUCHEZ L’ÉCRAN)') + ' · ' + c.sampleRate + ' Hz · TAMBOUR·5 ' + ms(c.baseLatency) + ' ms + SYSTÈME ' + ms(lsort) + ' ms' + lsrc : 'NON DÉMARRÉ';
         { const L = TB.eco.load, pc = Math.round(L * 100); ld.textContent = (TB.eco.src === 'audio' ? 'RENDU AUDIO ' : 'INTERFACE ') + pc + ' %' + (L > .8 ? ' · TROP CHARGÉ : ESSAYEZ LE MODE ÉCO' : L > .5 ? ' · CHARGÉ' : ' · OK') + (TB.eco.gov > 0 ? ' · RÉGULATEUR : VOIX LIMITÉES (PALIER ' + TB.eco.gov + ')' : ''); ld.style.color = L > .8 ? '#E5484D' : L > .5 ? '#E8A33C' : ''; }
-        lat.textContent = c ? 'LATENCE DE BASE (WEB AUDIO) : ' + ms(c.baseLatency) + ' ms · EFFETS ET COMPRESSEURS : 0 ms · SORTIE DU SYSTÈME (pilote, carte son, casque) : ' + ms(lsort) + ' ms' + lsrc + (lsrc ? ' · estimation de la page' : ', hors de portée de la page') : '';
+        lat.textContent = c ? 'GRAPHE ' + Math.round(c.sampleRate) + ' Hz (48 000 FIXE) · QUANTUM 128 FRAMES (2,67 ms) · BASE ' + ms(c.baseLatency) + ' ms · SORTIE ' + ms(lsort) + ' ms' + lsrc : 'GRAPHE 48 000 Hz (FIXE) · QUANTUM 128 FRAMES (2,67 ms)';
         // [DÉMASQUAGE] les corrections en cours (les 4 plus fortes)
         if (TB.dmq) { const C = TB.dmq.coll.slice().sort((a, b) => a.db - b.db).slice(0, 4), t = !TB.dmq.actif ? 'ÉTEINT' : C.length ? C.map((x) => 'T' + (x.sub + 1) + ' ' + (x.f >= 1000 ? (x.f / 1000).toFixed(1).replace('.', ',') + ' kHz' : x.f + ' Hz') + ' ' + x.db.toFixed(1).replace('.', ',') + ' dB (sous T' + (x.dom + 1) + ')').join(' · ') : 'AUCUNE COLLISION EN CE MOMENT'; if (dmqT.textContent !== t) dmqT.textContent = t; }
         // [SAMPLER] relevés du lecteur
@@ -33018,26 +33041,31 @@ const REG = (() => {
       const ecoSeg = seg(['BASSE', 'MOYENNE', 'HAUTE'], TB.qualite.idx(), (v) => { TB.qualite.set(v); TB.save(); CTRL.saveUI();
         pop(ecoSeg, (p) => { p.append(h('div', { class: 'pop-t' }, 'RELANCER LE MOTEUR AUDIO ?'), h('div', { class: 'pop-v' }, 'La qualité s’applique au démarrage du son. Le motif et les sons sont gardés.'),
           h('div', { class: 'pop-row' }, pbtn('RELANCER MAINTENANT', () => location.reload()), pbtn('PLUS TARD', UI.closePop))); }); });
-      const LV = ['min', 'normale', 'stable', 'large'], cur = TB.latency.get();
-      const latSeg = seg(['MINIMALE', 'NORMALE', 'STABLE', 'TRÈS STABLE'], Math.max(0, LV.indexOf(cur)), (v) => {
-        TB.latency.set(LV[v]); TB.save(); CTRL.saveUI(); if (UI.tampon) UI.tampon();   // [TAMPON] préférence redemandée à iOS, sans couper la session
-        if (TB.ctx) pop(latSeg, (p) => { p.append(h('div', { class: 'pop-t' }, 'RELANCER LE MOTEUR AUDIO ?'), h('div', { class: 'pop-v' }, 'Le réglage de latence s’applique au démarrage du son. Le motif et les sons sont gardés.'),
+      // [TAMPON] préférence commune en échantillons (0 = laisser iOS) ; iOS/WebKit décide de la valeur réellement accordée.
+      const BF = ['auto', '128', '256', '512'];
+      const bfVal = () => { const f = +ST.bufferFrames; return [0, 128, 256, 512].includes(f) ? f : 256; };
+      const bufSeg = seg(['LAISSER À iOS', '128', '256', '512'], Math.max(0, BF.indexOf(String(bfVal()))), (v) => {
+        ST.bufferFrames = BF[v] === 'auto' ? 0 : +BF[v];
+        try { CTRL.saveUI(); } catch (e) { /* rien */ }
+        if (UI.tampon) UI.tampon(true);   // demande la préférence à iOS et relit la valeur réellement accordée
+        if (TB.ctx) pop(bufSeg, (p) => { p.append(h('div', { class: 'pop-t' }, 'RELANCER LE MOTEUR AUDIO ?'), h('div', { class: 'pop-v' }, 'La taille du tampon est relue par iOS au démarrage du son ; le motif et les sons sont gardés.'),
           h('div', { class: 'pop-row' }, pbtn('RELANCER MAINTENANT', () => location.reload()), pbtn('PLUS TARD', UI.closePop))); });
       });
       return [
         line('MOTEUR AUDIO', st),
-        line('LATENCE', latSeg, lat),
+        ...(natif ? [line('TAMPON DEMANDÉ', bufSeg, lat)] : [line('TAMPON DEMANDÉ', h('span', { class: 'rnote' }, 'APP iPAD SEULEMENT — MODULE NATIF ABSENT ICI'))]),
         // [TAMPON] ce que l'iPad a vraiment accordé (fréquence et tampon imposés par iOS/WebKit)
-        ...(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif ? [(() => {
+        ...(natif ? [(() => {
           const tt = h('span', { class: 'rtxt' }, '—'), btT = h('span', { class: 'rnote' }, '');
           live.push(() => {
-            const i = UI.tamponInfo, s = !i ? '—' : (i.demande ? 'DEMANDÉ ' + i.demande + ' ms' : 'LAISSÉ À iOS') + ' · OBTENU ' + (i.obtenu != null ? i.obtenu.toFixed(1).replace('.', ',') + ' ms' : '?') + (i.obtenuFrames != null ? ' (' + i.obtenuFrames + ' ÉCH.)' : '') + (i.frequence ? ' · ' + Math.round(i.frequence) + ' Hz' : '');
+            const i = UI.tamponInfo, c = TB.ctx, gr = c ? Math.round(c.sampleRate) : 48000;
+            const s = !i ? '—' : (i.demandeFrames ? 'DEMANDÉ ' + i.demandeFrames + ' ÉCH.' : 'LAISSÉ À iOS') + ' · OBTENU ' + (i.obtenuFrames != null ? i.obtenuFrames + ' ÉCH.' : '?') + (i.obtenu != null ? ' (' + i.obtenu.toFixed(2).replace('.', ',') + ' ms)' : '') + ' · GRAPHE ' + gr + ' Hz' + (i.frequence ? ' · SORTIE ' + Math.round(i.frequence) + ' Hz' : '');
             if (tt.textContent !== s) tt.textContent = s;
             const bt = !!(i && i.bluetooth), sb = bt ? '⚠ SORTIE BLUETOOTH : LATENCE AUDIO ÉLEVÉE · POUR LA BATTERIE, CASQUE FILAIRE OU HAUT-PARLEUR · ÉVITEZ AUSSI BLUETOOTH + MICRO (FREDONNE)' : '';
             if (btT.textContent !== sb) btT.textContent = sb;
             btT.style.color = bt ? '#E8A33C' : '';
           });
-          return line('TAMPON iPAD', tt, btT, h('span', { class: 'rnote' }, 'TAILLE DU TAMPON DEMANDÉE À iOS : NORMALE 9 ms · STABLE 12 ms · TRÈS STABLE 23 ms. iOS/WebKit DÉCIDE DE LA FRÉQUENCE ET DU TAMPON : LA VALEUR OBTENUE EST CELLE QUI COMPTE, ET L’APP NE COUPE JAMAIS LA SESSION POUR L’IMPOSER. VIEIL iPAD QUI CRAQUE : ALLÉGEZ (QUALITÉ, 4 PISTES).'));
+          return line('TAMPON RÉEL', tt, btT, h('span', { class: 'rnote' }, 'TAILLE DEMANDÉE À iOS (PRÉFÉRENCE) : 128 / 256 / 512 ÉCHANTILLONS MATÉRIELS — 256 = 5,33 ms À 48 kHz. iOS/WebKit DÉCIDE : LA VALEUR OBTENUE (ioBufferDuration × FRÉQUENCE) EST CELLE QUI COMPTE. LE GRAPHE WEB AUDIO EST À 48 000 Hz FIXE SUR TOUS LES iPAD (RÉÉCHANTILLONNÉ PAR WEBKIT SI LA SORTIE EST À 44 100 Hz) · QUANTUM 128 FRAMES (2,67 ms).'));
         })()] : []),
         // [4 PISTES] seules les pistes allumées tournent (iPad les plus faibles) ; chaque piste garde son moteur au choix
         (() => { const A = TB.pistes.actives, n = A.filter(Boolean).length, box = h('div', { class: 'rl' });
@@ -33398,6 +33426,1498 @@ const REG = (() => {
   // section précédente / suivante (◀ ▶ du SMC dans la page RÉGLAGES)
   function step(d) { const k = SECTIONS.findIndex((x) => x[0] === cur); open(SECTIONS[(k + d + SECTIONS.length) % SECTIONS.length][0]); }
   return { build, cibles, open: (s) => { if (body) open(s); }, step: (d) => { if (body) step(d); } };
+})();
+
+</script>
+<script>
+/* interface/dvs-calibration.js */
+/* TAMBOUR BATTERIE — [DVS · GRAPHE DE CALIBRATION DE LA PORTEUSE]
+ *
+ * Outil de mesure et de visualisation pour le timecode vinyle (et non une correction RIAA de numérisation).
+ * Il trace, sur les derniers points valides reçus du décodeur tb-deck :
+ *   - la courbe MESURÉE : fréquence de la porteuse / porteuse nominale (Hz/1000 ou Hz/2000) ;
+ *   - la courbe CORRIGÉE : vitesse tc effectivement appliquée après calage f0 ;
+ *   - la CIBLE : vitesse 1,000×.
+ * Le verdict chiffre la dérive moyenne résiduelle en ms/s : c'est elle qui fait que le vinyle « rattrape »
+ * la séquence après un scratch sans SLIP. Le calage f0 (bouton CALIBRER) mesure la porteuse moyenne et
+ * ramène tc sur 1,000× ; le graphe montre la courbe corrigée qui rejoint la cible.
+ *
+ * Aucun traitement temps réel ici : calculs et affichage seulement. Le DSP reste dans l'AudioWorklet.
+ */
+const DVSCAL = (() => {
+  'use strict';
+  const MAXPTS = 300, WINDOW = 80, W = 512, H = 230;
+  const fmt = (x, d) => Number(x).toFixed(d).replace('.', ',');
+  const nomHz = (f0) => (Math.abs(f0 - 2000) < Math.abs(f0 - 1000) ? 2000 : 1000);
+
+  function valide(p) {
+    return !!(p && p.q === 2 && Number.isFinite(p.hz) && Number.isFinite(p.tc) && p.tc > 0.5 && p.tc < 1.5);
+  }
+
+  /** Statistiques de la fenêtre = derniers 80 points valides (~9,6 s à 120 ms), ou moins. */
+  function stats(points, opt) {
+    opt = opt || {};
+    const L = (points || []).filter(valide);
+    const win = L.slice(-(opt.window || WINDOW));
+    if (!win.length) return null;
+    let s = 0, s2 = 0, hz = 0, lo = Infinity, hi = -Infinity;
+    for (const p of win) {
+      const v = Math.abs(p.tc);
+      s += v; s2 += v * v; hz += Math.abs(p.hz);
+      if (v < lo) lo = v; if (v > hi) hi = v;
+    }
+    const mean = s / win.length, variance = Math.max(0, s2 / win.length - mean * mean);
+    const sd = Math.sqrt(variance);
+    return { n: win.length, mean, meanHz: hz / win.length, sd,
+      driftMsS: (mean - 1) * 1000, ppm: (mean - 1) * 1e6, sdPct: sd * 100, min: lo, max: hi };
+  }
+
+  function verdict(st) {
+    if (!st) return { code: 'attente', color: '#FFB347', label: 'EN ATTENTE DU TIMECODE STÉRÉO (q = 2)' };
+    if (st.n < 8) return { code: 'mesure', color: '#FFD34D', label: 'MESURE EN COURS…' };
+    const a = Math.abs(st.ppm), sg = st.ppm >= 0 ? '+' : '−', txt = sg + fmt(a / 1000, 2) + ' ms/s';
+    if (a <= 1000) return { code: 'cale', color: '#56E08F', label: 'CALÉ · DÉRIVE ' + txt };
+    if (a <= 3000) return { code: 'faible', color: '#FFD34D', label: 'FAIBLE DÉRIVE ' + txt + ' · AFFINER LA CALIBRATION' };
+    return { code: 'derive', color: '#FF8A65', label: 'NON CALÉ · DÉRIVE ' + txt + ' → LE VINYLE RATTRAPE LA SÉQUENCE' };
+  }
+
+  /** Dessine le graphe sur un canvas (logique 512 × 230, mise à l’échelle du canvas réel). */
+  function draw(cv, points, opt) {
+    opt = opt || {};
+    if (!cv || !cv.getContext) return;
+    const ctx = cv.getContext('2d'); if (!ctx) return;
+    ctx.save();
+    ctx.setTransform(cv.width / W, 0, 0, cv.height / H, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#06141C'; ctx.fillRect(0, 0, W, H);
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    ctx.font = '800 11px "Segoe UI",Arial,sans-serif'; ctx.fillStyle = '#8CEBFF';
+    ctx.fillText('DVS · COURBE DE CALIBRATION DE LA PORTEUSE', 12, 17);
+
+    const all = (points || []).filter(valide).slice(-MAXPTS);
+    const f0 = +opt.f0 || 1000, nom = nomHz(f0), q = opt.q;
+
+    // état du décodeur en haut à droite
+    ctx.textAlign = 'right'; ctx.font = '700 9px "Segoe UI",Arial,sans-serif';
+    if (q === 2) { ctx.fillStyle = '#56E08F'; ctx.fillText('q = 2 · STÉRÉO' + (opt.ch ? ' · ' + opt.ch + ' CANAUX' : ''), W - 12, 17); }
+    else if (q === 1) { ctx.fillStyle = '#FFD34D'; ctx.fillText('q = 1 · MONO · SENS IMPOSSIBLE', W - 12, 17); }
+    else { ctx.fillStyle = '#FFB347'; ctx.fillText('PAS DE VERROU TIMECODE', W - 12, 17); }
+    ctx.textAlign = 'left';
+
+    // légende : cible / mesurée / corrigée
+    const legend = (x, color, dash, txt) => {
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.setLineDash(dash);
+      ctx.beginPath(); ctx.moveTo(x, 29); ctx.lineTo(x + 17, 29); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = '#C6D8E5'; ctx.font = '600 8px "Segoe UI",Arial,sans-serif'; ctx.fillText(txt, x + 21, 32);
+    };
+    legend(12, '#56E08F', [4, 3], 'CIBLE 1,000×');
+    legend(117, '#FFB04A', [3, 2], 'MESURÉE Hz/' + nom);
+    legend(250, '#38DFFF', [], 'CORRIGÉE Hz/f0');
+
+    const x0 = 50, x1 = W - 10, y0 = 45, y1 = 170;
+    ctx.strokeStyle = 'rgba(150,200,220,.25)'; ctx.lineWidth = 1; ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+
+    if (all.length < 2 || q !== 2) {
+      ctx.textAlign = 'center'; ctx.fillStyle = '#FFD34D'; ctx.font = '700 11px "Segoe UI",Arial,sans-serif';
+      ctx.fillText(q === 1 ? 'SIGNAL MONO : IL FAUT 2 CANAUX POUR DÉCODER LE SENS' : (q === 2 ? 'MESURE EN COURS…' : 'EN ATTENTE D’UN TIMECODE STÉRÉO VALIDE'), (x0 + x1) / 2, 108);
+      ctx.fillStyle = '#9BB3C3'; ctx.font = '500 9px "Segoe UI",Arial,sans-serif';
+      ctx.fillText('LANCEZ LA PLATINE, PUIS CALIBREZ AVEC f0 SUR LA PORTEUSE MOYENNE', (x0 + x1) / 2, 126);
+      ctx.restore(); return;
+    }
+
+    const raw = all.map((p) => Math.abs(p.hz) / nom), corr = all.map((p) => Math.abs(p.tc));
+    let maxdev = 0.012;
+    for (let i = 0; i < all.length; i++) maxdev = Math.max(maxdev, Math.abs(raw[i] - 1) + 0.004, Math.abs(corr[i] - 1) + 0.004);
+    const dev = Math.min(0.12, maxdev), yMin = 1 - dev, yMax = 1 + dev;
+    const xOf = (p, i) => (p.t != null && all.length > 1 ? x0 + (p.t - all[0].t) / Math.max(1, all[all.length - 1].t - all[0].t) * (x1 - x0) : x0 + (all.length > 1 ? i / (all.length - 1) : 0) * (x1 - x0));
+    const yOf = (v) => y1 - (Math.max(yMin, Math.min(yMax, v)) - yMin) / (yMax - yMin) * (y1 - y0);
+    const step = dev <= 0.02 ? 0.005 : dev <= 0.04 ? 0.01 : 0.02;
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.font = '500 8px ui-monospace,Consolas,monospace';
+    for (let k = Math.ceil(yMin / step); k * step <= yMax + 1e-9; k++) {
+      const v = k * step, y = yOf(v);
+      ctx.strokeStyle = Math.abs(v - 1) < 1e-9 ? 'rgba(86,224,143,.35)' : 'rgba(150,200,220,.12)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+      ctx.fillStyle = '#9BB3C3'; ctx.fillText(fmt(v, step < 0.01 ? 3 : 2) + '×', x0 - 5, y);
+    }
+    ctx.textBaseline = 'alphabetic';
+    for (let k = 1; k < 4; k++) { const xx = x0 + (x1 - x0) * k / 4; ctx.strokeStyle = 'rgba(150,200,220,.07)'; ctx.beginPath(); ctx.moveTo(xx, y0); ctx.lineTo(xx, y1); ctx.stroke(); }
+    const span = Math.max(0, (all[all.length - 1].t - all[0].t) / 1000);
+    ctx.fillStyle = '#9BB3C3'; ctx.font = '500 8px "Segoe UI",Arial,sans-serif';
+    ctx.textAlign = 'left'; ctx.fillText('−' + fmt(span, 1) + ' s', x0, y1 + 12);
+    ctx.textAlign = 'right'; ctx.fillText('MAINTENANT', x1, y1 + 12);
+
+    // ligne cible 1,000×
+    ctx.strokeStyle = '#56E08F'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 3]); ctx.beginPath(); ctx.moveTo(x0, yOf(1)); ctx.lineTo(x1, yOf(1)); ctx.stroke(); ctx.setLineDash([]);
+    const trace = (vals, color, dash, width) => {
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash); ctx.beginPath();
+      for (let i = 0; i < all.length; i++) { const X = xOf(all[i], i), Y = yOf(vals[i]); if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); }
+      ctx.stroke(); ctx.setLineDash([]);
+      const X = xOf(all[all.length - 1], all.length - 1), Y = yOf(vals[vals.length - 1]);
+      ctx.fillStyle = color; ctx.beginPath(); ctx.arc(X, Y, 2.5, 0, 6.283185307179586); ctx.fill();
+    };
+    trace(raw, '#FFB04A', [3, 2], 1.5);
+    trace(corr, '#38DFFF', [], 2);
+
+    const st = stats(all), vd = verdict(st);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = vd.color; ctx.font = '800 10px "Segoe UI",Arial,sans-serif'; ctx.fillText(vd.label, 12, 190);
+    if (st) {
+      ctx.fillStyle = '#C6D8E5'; ctx.font = '600 8.5px ui-monospace,Consolas,monospace';
+      ctx.fillText('MOY ' + fmt(st.mean, 5) + '×  ·  ÉCART-TYPE ' + fmt(st.sdPct, 3) + ' %  ·  ' + st.n + ' PTS  ·  PORTEUSE ' + fmt(st.meanHz, 1) + ' Hz', 12, 205);
+      ctx.fillText('f0 ' + fmt(f0, 2) + ' Hz  ·  NOMINALE ' + nom + ' Hz  ·  CALAGE ' + (Math.abs(f0 - nom) > 0.005 * nom ? 'APPLIQUÉ' : 'NON APPLIQUÉ'), 12, 219);
+    }
+    ctx.restore();
+  }
+
+  return { MAXPTS, WINDOW, W, H, valide, nomHz, stats, verdict, draw, fmt };
+})();
+
+if (typeof window !== 'undefined') window.DVSCAL = DVSCAL;
+if (typeof module !== 'undefined' && module.exports) module.exports = DVSCAL;
+
+</script>
+<script>
+/* interface/dvs-branchement.js */
+/* TAMBOUR BATTERIE — [DVS · BRANCHEMENT SIMPLE] une platine / carte son USB branchée propose le mode VINYLE.
+ *
+ *   « CONTRÔLEUR DVS RECONNU — VOULEZ-VOUS L’ACTIVER ? »  OUI / NON
+ *
+ * OUI : la platine passe en source VINYLE (entrée USB timecode ouverte) et l’écran DJ est montré.
+ * NON : rien n’est changé ; on ne repose pas la question tant que la platine reste branchée.
+ * Un débranchement puis un rebranchement reposent la question.
+ *
+ * iPad : la présence vient du module natif (usbState + événement usb). Côté natif, la présence USB est aussi
+ * lue dans currentRoute.outputs : en catégorie playback, AVAudioSession.availableInputs est vide.
+ * Chrome : aucun module natif ; on lit navigator.mediaDevices (devicechange + sondage). Avant l’autorisation
+ * micro, Chrome cache les noms : une entrée audio EN PLUS par rapport au chargement vaut platine branchée.
+ */
+const DVSB = (() => {
+  'use strict';
+
+  const RE_USB = /usb|codec|turntable|platine|dvs|audio interface|interface audio|scarlett|focusrite|behringer|reloop|numark|pioneer|denon|vestax|traktor|serato|native instruments|komplete|arturia|m-audio|midiplus|akai|hercules|stanton|gemini|omnitronic|zoom|roland|motu|presonus|steinberg|ur22|ur44/i;
+  const RE_PAS_DVS = /headset|casque|headphone|manette|gamepad|webcam|caméra|camera|intégr|built-in|realtek|conexant|smart sound|haut-parleur|speaker/i;
+
+  let natif = null;      // plugin TambourNatif quand l’app tourne sur iPad, sinon null (Chrome)
+  let usb = null;        // dernière présence connue : null = pas encore lue
+  let boite = null;      // bulle de proposition ouverte
+  let report = 0;        // minuteur d’affichage différé (écran de démarrage, autre menu)
+  let refNb = null;      // Chrome sans noms : nombre d’entrées au chargement
+  let surplus = false;   // Chrome sans noms : une entrée est apparue depuis
+  let minuteur = 0;      // sondage périodique de présence (filet) ; arrêtable pour diagnostic
+
+  const actif = () => { try { return !!(TB && TB.dj && TB.dj.on); } catch (e) { return false; } };
+
+  // [CHROME] un nom qui désigne une entrée audio USB (carte son / platine), pas un micro interne ni un casque.
+  function candidat(d) {
+    const nom = String((d && d.label) || '').trim();
+    if (!nom || nom === 'Entrée audio') return false;
+    if (RE_PAS_DVS.test(nom)) return false;
+    return RE_USB.test(nom);
+  }
+
+  function fermer() {
+    if (boite && boite.isConnected && typeof UI !== 'undefined' && UI.closePop) UI.closePop();
+    boite = null;
+  }
+
+  // [DVS · iPADOS 26] Depuis iPadOS 26, le système gère aussi l’entrée audio par app (Centre de contrôle → TAMBOUR →
+  // Entrée audio) et setPreferredInput peut être ignoré. Le natif présente alors le sélecteur officiel
+  // (AVInputPickerInteraction) ; on attend que la route RÉELLE passe à l’USB, puis on relance l’ouverture.
+  async function choisirEntreeSysteme() {
+    if (!natif || typeof natif.choisirEntree !== 'function') return { ok: false, err: 'SÉLECTEUR SYSTÈME INDISPONIBLE' };
+    try { await natif.choisirEntree(); } catch (e) { montrerErreur((e && e.message) || String(e)); return { ok: false }; }
+    let vuUsb = false;
+    for (let i = 0; i < 60 && !vuUsb; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      try {
+        const r = await natif.audioRoute();
+        vuUsb = !!(r && (r.entreeUsbActive || (r.inputs || []).some((x) => /usb/i.test(String((x && x.type) || '')))));
+      } catch (e) { vuUsb = false; }
+    }
+    return activer();     // l’entrée USB est devenue la route réelle : tcOpen la trouve toute prête
+  }
+
+  function montrerErreur(err) {
+    if (typeof UI === 'undefined' || !UI.app) return;
+    try {
+      UI.pop(null, (b) => {
+        const systeme = !!(natif && typeof natif.choisirEntree === 'function');
+        const rangee = [];
+        if (systeme) rangee.push(UI.pbtn('CHOISIR L’ENTRÉE USB', () => { UI.closePop(); choisirEntreeSysteme(); }));
+        rangee.push(UI.pbtn('RÉESSAYER', () => { UI.closePop(); activer(); }));
+        rangee.push(UI.pbtn('OK', () => UI.closePop()));
+        b.append(
+          UI.h('div', { class: 'pop-t' }, 'MODE VINYLE NON ACTIVÉ'),
+          UI.h('div', { class: 'pop-v' }, String(err || 'ENTRÉE USB INDISPONIBLE').toUpperCase()),
+          systeme
+            ? UI.h('div', { class: 'pop-s' }, 'SUR iPADOS 26, LE SYSTÈME CHOISIT L’ENTRÉE : TOUCHEZ « CHOISIR L’ENTRÉE USB », PUIS LA PLATINE USB. SINON : CENTRE DE CONTRÔLE → TAMBOUR → ENTRÉE AUDIO → USB AUDIO CODEC.')
+            : UI.h('div', { class: 'pop-s' }, 'VÉRIFIEZ QUE LA PLATINE EST BRANCHÉE EN USB, PUIS TOUCHEZ RÉESSAYER.'),
+          UI.h('div', { class: 'pop-row' }, ...rangee)
+        );
+      }, { cls: 'wide', sansSilence: true });
+    } catch (e) { /* l’erreur ne doit jamais bloquer */ }
+  }
+
+  function proposer() {
+    if (!usb || !actif()) return;
+    if (boite && boite.isConnected) return;
+    // ne pas voler un menu ouvert ni passer devant l’écran de démarrage : on réessaie
+    if (typeof UI === 'undefined' || !UI.app || document.getElementById('ecran-noir') || document.querySelector('.pop')) {
+      clearTimeout(report); report = setTimeout(proposer, 500); return;
+    }
+    const h = UI.h;
+    const oui = UI.pbtn('OUI', () => {
+      boite = null; UI.closePop();
+      activer();
+    });
+    const non = UI.pbtn('NON', () => {
+      boite = null; UI.closePop();       // refus : rien ne change, pas de nouvelle question tant que la platine reste là
+    });
+    boite = UI.pop(null, (b) => {
+      b.append(
+        h('div', { class: 'pop-t' }, 'CONTRÔLEUR DVS RECONNU'),
+        h('div', { class: 'pop-v' }, 'VOULEZ-VOUS L’ACTIVER ?'),
+        h('div', { class: 'pop-s' }, 'OUI : LA PLATINE PASSE EN MODE VINYLE ET L’ENTRÉE USB TIME CODE S’OUVRE. NON : RIEN NE CHANGE.'),
+        h('div', { class: 'pop-row' }, oui, non)
+      );
+    }, { cls: 'wide', sansSilence: true, onClose: () => { boite = null; } });
+  }
+
+  function presence(on) {
+    on = !!on;
+    if (usb === on) return;
+    usb = on;
+    if (!on) { clearTimeout(report); fermer(); return; }
+    proposer();
+  }
+
+  // [DVS · MICRO] Sur iPad, l’accès « microphone » (Réglages → Confidentialité et sécurité → Microphone → TAMBOUR) est
+  // exigé pour TOUTE entrée audio, USB de la platine comprise : sans lui, pas de timecode. Le voyant orange est normal
+  // et ne signifie pas que le micro intégré est utilisé (cf. l’aide Serato sur macOS, même principe côté iOS).
+  async function permissionMicroOk() {
+    if (!natif || typeof natif.permissionMicro !== 'function') return true;
+    let etat = 'granted';
+    try { etat = ((await natif.permissionMicro()) || {}).etat || 'granted'; } catch (e) { return true; }
+    if (etat === 'undetermined' && typeof natif.demanderPermissionMicro === 'function') {
+      try { etat = ((await natif.demanderPermissionMicro()) || {}).etat || 'denied'; } catch (e) { etat = 'denied'; }
+    }
+    if (etat !== 'granted') {
+      montrerErreur('AUTORISEZ LE MICROPHONE POUR TAMBOUR : RÉGLAGES → CONFIDENTIALITÉ ET SÉCURITÉ → MICROPHONE → TAMBOUR. L’ACCÈS « MICROPHONE » COUVRE AUSSI L’ENTRÉE USB DE LA PLATINE (VOYANT ORANGE NORMAL).');
+      return false;
+    }
+    return true;
+  }
+
+  // [DVS] OUI : la platine A (ou la première libre) passe en source VINYLE (1), puis l’entrée USB s’ouvre.
+  async function activer() {
+    if (!usb || !actif()) return { ok: false, err: 'AUCUNE PLATINE USB' };
+    if (!(await permissionMicroOk())) return { ok: false, err: 'MICROPHONE NON AUTORISÉ' };
+    let k = 0;
+    try {
+      const src = [0, 1].map((i) => +TB.dj.deck(i).src || 0);
+      // déjà en mode vinyle : on ne change pas la source choisie (VINYLE ou TAMBOUR VINYLE)
+      if (src[0] === 1 || src[0] === 4) k = 0;
+      else if (src[1] === 1 || src[1] === 4) k = 1;
+      else if (src[0] === 0) k = 0;
+      else if (src[1] === 0) k = 1;
+      else if (src[0] === 2) k = 0;
+      else if (src[1] === 2) k = 1;
+      try { if (UI.show) UI.show('dj'); } catch (e) { /* écran DJ déjà là ou absent */ }
+      try { if (TB.dj.setUsbOut) TB.dj.setUsbOut(true); } catch (e) { /* rien */ }
+      if (!(src[k] === 1 || src[k] === 4)) TB.dj.src(k, 1);
+    } catch (e) { return Promise.resolve({ ok: false, err: (e && e.message) || String(e) }); }
+    // [DVS · ENTRÉE USB] en cas d’échec, relâcher usbOut : sinon la page restait en « play-and-record » et le micro
+    // de l’iPad restait actif (voyant orange) alors que le mode vinyle n’était pas activé.
+    const echec = (r) => {
+      try { if (TB.dj.setUsbOut) TB.dj.setUsbOut(false); } catch (e) { /* rien */ }
+      montrerErreur(r && r.err);
+      return r || { ok: false };
+    };
+    return Promise.resolve().then(() => TB.dj.autoInput()).then((r) => {
+      if (r && r.ok) return r;
+      return echec(r);
+    }, (e) => echec({ ok: false, err: (e && e.message) || String(e) }));
+  }
+
+  async function lireWeb() {
+    try {
+      const md = navigator.mediaDevices;
+      if (!md || !md.enumerateDevices) return false;
+      const L = (await md.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+      const nommes = L.filter((d) => d.label && d.label !== 'Entrée audio');
+      if (nommes.length) { refNb = null; surplus = false; return nommes.some(candidat); }
+      if (refNb == null) { refNb = L.length; return false; }
+      if (L.length > refNb) surplus = true;
+      if (L.length <= refNb) surplus = false;
+      refNb = Math.min(refNb, L.length);
+      return surplus;
+    } catch (e) { return false; }
+  }
+
+  // [DVS · DÉMARRAGE] Chrome masque les noms tant que le micro n'est pas autorisé. Si une entrée audio est DÉJÀ
+  // là au chargement (platine branchée avant d'ouvrir TAMBOUR), on demande l'autorisation une fois pour lire les
+  // noms et reconnaître la platine dès le démarrage, sans devoir débrancher et rebrancher.
+  async function demanderNoms() {
+    try {
+      const md = navigator.mediaDevices;
+      if (!md || !md.getUserMedia || !md.enumerateDevices) return;
+      const L = (await md.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+      if (!L.length) return;                                // aucune entrée : inutile de demander
+      if (L.some((d) => d.label && d.label !== 'Entrée audio')) return;  // noms déjà lisibles
+      let etat = 'prompt';
+      try { if (navigator.permissions && navigator.permissions.query) etat = (await navigator.permissions.query({ name: 'microphone' })).state; } catch (e) { /* rien */ }
+      if (etat === 'denied') return;                        // refusé : on ne redemande pas (le comptage reste actif)
+      const st = await md.getUserMedia({ audio: true });
+      st.getTracks().forEach((t) => t.stop());             // on ne garde pas le micro : on voulait seulement les noms
+      const R = await md.enumerateDevices();
+      presence(R.filter((d) => d.kind === 'audioinput').some(candidat));
+    } catch (e) { /* refusé : le comptage des entrées (devicechange) reste actif */ }
+  }
+
+  function brancher(plugin) {
+    natif = plugin || null;
+    let lire;
+    if (natif && typeof natif.usbState === 'function' && natif.addListener) {
+      try { natif.addListener('usb', (e) => presence(!!(e && e.on))); } catch (e) { /* rien */ }
+      lire = () => { try { Promise.resolve(natif.usbState()).then((r) => presence(!!(r && r.on)), () => {}); } catch (e) { /* rien */ } };
+    } else if (typeof navigator !== 'undefined' && navigator.mediaDevices) {
+      const md = navigator.mediaDevices;
+      try { if (md.addEventListener) md.addEventListener('devicechange', () => { lire(); }); } catch (e) { /* rien */ }
+      lire = () => { lireWeb().then(presence, () => {}); };
+      demanderNoms();
+    } else return;
+    lire();   // [DVS · BRANCHEMENT] pas de sondage périodique : il faisait réénumérer les appareils toutes les 1,2 s et
+    // la liste audio de Chrome pouvait clignoter (prompt en boucle). La présence est relue au chargement et sur « devicechange ».
+  }
+
+  return { brancher, presence, activer, candidat, choisirEntreeSysteme,
+    arreterSondage() { clearInterval(minuteur); minuteur = 0; },
+    get etat() { return usb; } };
+})();
+if (typeof window !== 'undefined') window.DVSB = window.DVSB || DVSB;
+if (typeof module !== 'undefined' && module.exports) module.exports = DVSB;
+
+</script>
+<script>
+/* interface/ui-dj-vinyle.js */
+/*
+ * TAMBOUR BATTERIE — [TAMBOUR VINYLE · GRAPHE] logique du fantôme et de la position.
+ *
+ * Le fantôme est fait des pas PRÉVUS par le séquenceur (pas du son enregistré) :
+ * timeline du motif courant, durée d'un pas selon sa division et sa multiplication,
+ * pistes muettes et inactives ignorées. Il est recalculé quand le motif change.
+ * La position du disque A est extrapolée entre deux messages du worklet (~21 ms).
+ */
+const DJVINYLE = (() => {
+  const DIVS = [1, 2, 4, 4 / 3, 3 / 2], MULS = [1, 2, 3, 4, 8];
+  let abonne = 0, stamp = 0, cache = { key: '', hits: [] };
+  // signature compacte des pas allumés : FNV-1a, sans allouer de grande chaîne
+  const bits = (T) => {
+    const s = T.s || []; let h = 2166136261, n = Math.min(s.length, 64);
+    for (let i = 0; i < n; i++) { if (s[i] && s[i].on) h ^= 1 << (i & 15); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  };
+  // séquence en attente (mode song) : le fantôme montre déjà la section suivante
+  const attente = (TB) => {
+    const p = TB.bank && TB.bank.pending >= 0 ? TB.bank.list[TB.bank.pending] : null;
+    return p && Array.isArray(p.t) ? p : null;
+  };
+  const tracksKey = (pat) => { let s = ''; for (const T of pat.t) { if (!T) continue; s += '|' + (T.mute ? 1 : 0) + ',' + (T.div | 0) + ',' + (T.mul | 0) + ',' + (T.len | 0) + (T.chainOn ? ',' + (T.chain || []).join(',') : '') + ':' + bits(T); } return s; };
+  const key = (TB) => {
+    const S = TB.S; if (!S || !S.pat || !(S.bpm > 0)) return '';
+    const p = attente(TB);
+    return S.bpm + '|' + stamp + tracksKey(S.pat) + (p ? '|P' + TB.bank.pending + tracksKey(p) : '');
+  };
+  function ghost(TB) {
+    if (!abonne) {
+      abonne = 1;
+      try { if (TB.on) TB.on((e) => { if (e && e.type !== 'pos' && e.type !== 'beat') stamp++; }); } catch (e) { /* rien */ }
+    }
+    const k = key(TB); if (k === cache.key) return cache;
+    const hits = [], S = TB.S;
+    if (S && S.pat && S.bpm > 0) {
+      const p = attente(TB), pat = p || S.pat;
+      const act = p && p._copy && Array.isArray(p._copy.act) ? p._copy.act : (TB.pistes && TB.pistes.actives ? TB.pistes.actives : null), base = 60 / S.bpm / 4;
+      let m = 16; for (const T of pat.t) m = Math.max(m, (T.len | 0) || 16);
+      const cyc = 16 * Math.ceil(m / 16), loop = cyc * base;
+      if (loop > 0) for (let i = 0; i < 8; i++) {
+        const T = pat.t[i]; if (!T || T.mute || (act && !act[i])) continue;
+        const ss = T.s || [], len = Math.min(ss.length, (T.len | 0) || 16);
+        const dur = base * (DIVS[T.div] == null ? 1 : DIVS[T.div]) / (MULS[T.mul] == null ? 1 : MULS[T.mul]);
+        for (let n = 0; n < len; n++) if (ss[n] && ss[n].on) { let ph = (n * dur / loop) % 1; if (ph < 0) ph += 1; hits.push({ ph, i }); }
+      }
+    }
+    cache = { key: k, hits }; return cache;
+  }
+  // position [0,1) du disque A : dernière position + vitesse × temps écoulé ;
+  // figée dès que le worklet ne parle plus (aiguille levée, source quittée).
+  function disquePos(TB, d) {
+    if (!d || !(d.vlong > 0)) return null;
+    let dt = 0; if (TB.ctx) { const x = TB.ctx.currentTime - (d.vt || 0); if (x >= 0 && x < 0.08) dt = x; }
+    let p = (d.vr || 0) + (d.vsp || 0) * dt * (TB.ctx ? TB.ctx.sampleRate : 48000) / d.vlong;
+    return p - Math.floor(p);
+  }
+  // [VINYLE · PRISE EN MAIN A/B] bouton de la colonne centrale : une seule platine suit le timecode.
+  function selecteur(TB, UI, AB) {
+    const bs = [0, 1].map((k) => UI.pbtn(AB[k], () => { if (TB.dj.setVinyleDeck) TB.dj.setVinyleDeck(k); sync(); UI.toast('VINYLE · PLATINE ' + AB[k] + ' EN PRISE EN MAIN'); }, ''));
+    const el = UI.h('div', { class: 'pop-row dj-vsel', style: 'gap:6px;align-items:center' }, UI.h('span', { class: 'pop-s' }, 'VINYLE →'), ...bs);
+    function sync() {
+      const a = TB.dj.vinyleDeck | 0;
+      bs.forEach((b, k) => { b.classList.toggle('on', a === k); b.setAttribute('aria-pressed', a === k ? 'true' : 'false'); b.setAttribute('aria-label', 'Prise en main vinyle platine ' + AB[k]); });
+    }
+    sync(); return { el, sync };
+  }
+  return { ghost, disquePos, selecteur };
+})();
+
+</script>
+<script>
+/* interface/ui-dj.js */
+/* TAMBOUR·5 — interface : écran DJ (bouton DJ de la barre du bas). Le moteur est dans sources/moteur/25-dj.js (TB.dj).
+ * Formes d'onde à la Serato : les deux platines défilent sous une tête de lecture fixe (graves rouges, médiums verts, aigus bleus),
+ *   grille des temps, hot cues numérotés, boucle en surbrillance ; sous chaque platine, le morceau entier (toucher = aller à cet endroit).
+ * Chaque platine : CHARGER un morceau (MP3, WAV, AAC…), INTERNE (▶ CUE, pitch) ou VINYLE (la platine USB et son vinyle timecode),
+ *   SYNC (la platine suit TAMBOUR), volume, et 8 pads : HOT CUE (toucher = poser, puis sauter ; appui long = effacer), BOUCLE (1/8 → 16 temps),
+ *   ROLL (boucle tant que le pad est tenu, puis la lecture reprend comme si de rien n'était).
+ *   Sources : MORCEAU, VINYLE (timecode d'un morceau chargé), THRU, TAMBOUR (graphe du live seul) et TAMBOUR VINYLE
+ *   (le mix TAMBOUR est enregistré dans deux disques A/B à la longueur du motif ; A est lu et dessiné, B enregistre en arrière-plan).
+ * Centre : TAMBOUR SUIT A / B (le séquenceur prend le tempo et les temps de la platine), écarts de tempo et de phase, crossfader
+ *   (courbe réglable en continu, de DOUCE à SCRATCH, et inversion HAMSTER : les deux sont apprenables au MIDI ; le Mixfader s'y
+ *   branche par LEARN), ENTRÉE (choix de l'entrée audio, calibrage du timecode).
+ * Licence : GPL-3.0 (voir CREDITS.md).
+ */
+const DJUI = (() => {
+  'use strict';
+  const { h, key, press, drag, pop, pbtn, seg, toast, clamp } = UI;
+  const AB = 'AB', COLS = ['#E8343B', '#F28C28', '#F5D03B', '#46C35A', '#33C8D8', '#3F7CF0', '#9B5CF0', '#E85CB4'];
+  const GM = [null, null];   // [GRILLE] ouverture de la bulle de grille de chaque platine (touche GRILLE ou action MIDI djgrid:k)
+  // [GRILLE] mode d'édition direct sur la forme d'onde : premier point posé, puis glissé pour étirer la grille
+  const GEDIT = [{ on: false, anchor: null }, { on: false, anchor: null }];
+  // une bulle ouverte est fermée par le premier toucher hors d'elle (ui-base) : on retient son état AVANT ce toucher pour que
+  // la touche GRILLE puisse servir à la refermer (sans ce cliché, le toucher fermerait la bulle puis la rouvrirait aussitôt)
+  const POPG = [null, null], OUVG = [false, false];
+  if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('pointerdown', () => {
+    for (let i = 0; i < 2; i++) OUVG[i] = !!(POPG[i] && POPG[i].isConnected);
+  }, true);
+  // 0 MORCEAU · 1 VINYLE (timecode d'un morceau chargé) · 2 THRU · 3 TAMBOUR EN DIRECT · 4 TAMBOUR VINYLE (le timecode pilote le live)
+  const PMODES = ['HOT CUE', 'BOUCLE', 'ROLL', 'PATTERNS', 'CLAVIER', 'FX', 'COUCHES', 'SCRATCH'], SRCS = ['MORCEAU', 'VINYLE', 'THRU', 'TAMBOUR', 'TAMBOUR VINYLE'];
+  const PREF = 'tambour5.dj.v1';
+  // [VINYLE] app iPad : le timecode est lu par le module natif (entrée USB en stéréo, sans le traitement de la voix de WebKit)
+  (() => {
+    const NP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
+    if (!TB.dj.on || !NP || !NP.tcStart || !NP.addListener || !TB.dj.useNative) return;   // [MODULE DJ] coupé : ni timecode ni platine USB
+    try { NP.addListener('tc', (e) => TB.dj.ext(e)); NP.addListener('tcerr', (e) => TB.dj.extErr(e)); } catch (e) { return; }
+    // [DVS · SORTIE] état de routage natif : entrée USB → sortie iPad ou SORTIE SUR LA PLATINE (relu à chaque changement)
+    // [DVS · BRANCHEMENT] la détection USB et la question OUI / NON sont dans interface/dvs-branchement.js (DVSB).
+    try { if (NP.audioRoute && NP.addListener) NP.addListener('audioRoute', (e) => routePrendre(e)); } catch (e) { /* rien */ }
+    setTimeout(routeLire, 0);
+    // ancienne app sans cette fonction : on retombe sur l'entrée de la page (fallback)
+    const old = (e) => e && (e.code === 'UNIMPLEMENTED' || /not implemented|unimplemented|n.est pas implément/i.test(e.message || ''));
+    TB.dj.useNative({
+      start: (o) => NP.tcStart(o).then((r) => {
+        // [DVS · TAMPON] journalise la valeur réellement accordée (ioBufferDuration) et la fréquence — même en vinyle.
+        if (typeof DEV !== 'undefined' && DEV.note) { try { DEV.note('son', 'tampon vinyle demandé ' + (r.demandeMs != null ? (+r.demandeMs).toFixed(1) : '?') + ' ms · obtenu ' + (r.tamponMs != null ? (+r.tamponMs).toFixed(1) : '?') + ' ms (ioBufferDuration) · ' + Math.round(r.frequence || r.sr || 0) + ' Hz'); } catch (e) { /* rien */ } }
+        ROUTE.t = 0; setTimeout(routeLire, 50); setTimeout(routeLire, 600);
+        return { ok: true, label: r.input, ch: r.channels, tamponMs: r.tamponMs, frequence: r.frequence };
+      }, (e) => ({ ok: false, err: (e && e.message) || String(e), fallback: old(e) })),
+      stop: () => NP.tcStop().catch(() => {}),
+      set: (o) => NP.tcSet(o).catch(() => {}),
+    });
+  })();
+  // [DVS · BRANCHEMENT SIMPLE] platine USB branchée → « CONTRÔLEUR DVS RECONNU — VOULEZ-VOUS L’ACTIVER ? OUI / NON ».
+  // Le module gère les deux mondes : module natif iPad (usbState/usb) et Chrome (navigator.mediaDevices).
+  if (typeof DVSB !== 'undefined' && TB.dj.on) {
+    const NPb = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
+    DVSB.brancher(NPb && NPb.usbState && NPb.addListener ? NPb : null);
+  }
+  const prefs = (() => { try { return JSON.parse(STORE.lireTexte(PREF)) || {}; } catch (e) { return {}; } })();
+  const savePrefs = () => { try { STORE.ecrireTexte(PREF, JSON.stringify(prefs)); } catch (e) { /* rien */ } };
+  const fmtT = (s) => { s = Math.max(0, s); const m = Math.floor(s / 60), r = s - m * 60; return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1); };
+  const fr = (x, d) => x.toFixed(d).replace('.', ',');
+  const lenTxt = (b) => (b < 1 ? '1/' + Math.round(1 / b) : String(b));
+
+  // ---------- [DVS · SORTIE] routage natif : entrée USB, sortie iPad ou platine ----------
+  // L'application ne doit JAMAIS rester muette sans explication : quand iOS laisse le son sur la platine, on affiche
+  // « SORTIE SUR LA PLATINE » (bandeau du milieu + sous-titre de la platine + fenêtre ENTRÉE). Les toast() étant sans effet,
+  // c'est ce texte persistant qui explique le silence.
+  const ROUTE = { surPlatine: false, refuse: false, forcee: false, tamponMs: null, frequence: null, t: 0, lu: false };
+  const NPnative = () => window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
+  function routePrendre(r) {
+    if (!r) return;
+    ROUTE.surPlatine = !!r.sortieSurPlatine; ROUTE.refuse = !!r.sortieIpadRefusee; ROUTE.forcee = !!r.sortieIpadForcee;
+    if (r.tamponMs != null) ROUTE.tamponMs = +r.tamponMs; if (r.frequence != null) ROUTE.frequence = +r.frequence;
+    ROUTE.lu = true; ROUTE.t = performance.now();
+  }
+  async function routeLire() { const NP = NPnative(); if (!NP || !NP.audioRoute) return; try { routePrendre(await NP.audioRoute()); } catch (e) { /* pas de module natif */ } }
+  function routeTic() { const NP = NPnative(); if (!NP || !NP.audioRoute || !TB.dj.on) return; if (!ROUTE.t || performance.now() - ROUTE.t > 1200) { ROUTE.t = performance.now(); routeLire(); } }
+  // phrase affichée à côté de l'état de la platine : SORTIE SUR LA PLATINE est écrit en toutes lettres
+  function routeTexte() {
+    if (!ROUTE.lu) return '';
+    if (ROUTE.forcee) return ' · SORTIE IPAD FORCÉE';
+    if (ROUTE.surPlatine) return ' · SORTIE SUR LA PLATINE';
+    if (ROUTE.refuse) return ' · iOS REFUSE LA SORTIE IPAD';
+    return '';
+  }
+  // bandeau visible au milieu de l'écran DJ quand le son sort par la platine
+  function routeBandeau() {
+    if (!ROUTE.lu) return '';
+    // [DVS · SORTIE IPAD] repli : iPadOS n’a pas gardé le haut-parleur avec l’entrée USB (dvsSansHautParleur côté natif).
+    if (ROUTE.refuse && ROUTE.surPlatine) return 'SORTIE SUR LA PLATINE · L’IPAD N’A PAS PU GARDER SON HAUT-PARLEUR AVEC L’ENTRÉE USB · BRANCHEZ DES ENCEINTES OU UN CASQUE SUR LA SORTIE DE LA PLATINE (OU CENTRE DE CONTRÔLE → TAMBOUR → SORTIE AUDIO → IPAD)';
+    if (ROUTE.surPlatine) return 'SORTIE SUR LA PLATINE · iOS ENVOIE LE SON À LA PLATINE, PAS À L’IPAD · BRANCHEZ DES ENCEINTES SUR SA SORTIE (OU UNE INTERFACE AUDIO USB ENTRÉES + SORTIES)';
+    if (ROUTE.forcee) return 'SORTIE IPAD FORCÉE · ENTRÉE USB TIMECODE CONSERVÉE';
+    if (ROUTE.refuse) return 'SORTIE SUR LA PLATINE · BRANCHEZ DES ENCEINTES SUR SA SORTIE';
+    return '';
+  }
+
+  // ---------- une platine : en-tête, source, transport, réglages, pads ----------
+  // une molette : glisser = régler, MIDI learn quand le mode apprentissage est ouvert
+  const knob = (id, lab) => {
+    const rot = h('div', { class: 'rotor' }, h('i')), kn = h('div', { class: 'k62' }, UI.img('knob.png', '', ''), rot), v = h('span', { class: 'kv' });
+    drag(kn, () => id, { range: 170 });
+    const el = h('div', { class: 'kfil' }, kn, h('div', {}, h('span', { class: 'kl' }, lab), v));
+    let last = ''; el.sync = () => { const x = CTRL.get01(id), t = CTRL.text(id); if (t + x === last) return; last = t + x; rot.style.transform = 'rotate(' + (-135 + 270 * x).toFixed(1) + 'deg)'; v.textContent = t; };
+    return el;
+  };
+  function deck(k) {
+    const D = () => TB.dj.deck(k);
+    const file = h('input', { type: 'file', accept: 'audio/*,.mp3,.wav,.aif,.aiff,.m4a,.aac,.flac,.ogg', style: 'display:none' });
+    file.addEventListener('change', async () => {
+      const f = file.files && file.files[0]; file.value = ''; if (!f) return;
+      toast('PLATINE ' + AB[k] + ' · ANALYSE DE « ' + f.name.toUpperCase() + ' »…');
+      try { const r = await TB.dj.load(k, await f.arrayBuffer(), f.name.replace(/\.[^.]+$/, '')); toast('PLATINE ' + AB[k] + ' · ' + (r.bpm ? fr(r.bpm, 2) + ' BPM' : 'TEMPO NON TROUVÉ') + ' · ' + fmtT(r.dur)); }
+      catch (e) { toast('LECTURE IMPOSSIBLE : FORMAT NON PRIS EN CHARGE PAR CET APPAREIL'); }
+    });
+    const nm = h('div', { class: 'dj-nm' }, 'PLATINE ' + AB[k] + ' · VIDE'), sub = h('div', { class: 'dj-sub' }, '');
+    // [GRILLE] le nombre est le tempo RÉELLEMENT ENTENDU (interprétation ×2 / ½ comprise) ; la ligne dessous dit la confiance
+    // de l'analyse (point vert / orange / rouge + « 82 % ») ou « BPM ? » quand le tempo reste inconnu
+    const bpmN = h('span', { class: 'dj-bpmn' }, '—'), bpmDot = h('i', { class: 'dj-cdot' }), bpmPct = h('span', { class: 'dj-bpct' }, '');
+    const bpm = h('div', { class: 'dj-bpm lcd' }, bpmN, h('span', { class: 'dj-bpms' }, bpmDot, bpmPct));
+    const load = key(84, 40, 'k_sel', 'k_sel_on', 'CHARGER', { aria: 'Charger un morceau sur la platine ' + AB[k] });
+    // CHARGER : au choix, un fichier ou une boucle enregistrée (MÉMOIRE › BOUCLES)
+    press(load, { tap: () => pop(load, async (p) => {
+      p.classList.add('wide');
+      p.append(h('div', { class: 'pop-t' }, 'CHARGER SUR LA PLATINE ' + AB[k]), h('div', { class: 'pop-row' }, pbtn('UN FICHIER (MP3, WAV…)', () => { UI.closePop(); file.click(); })));
+      // SONGS (MÉMOIRE › SONGS) : le projet est remplacé, la platine passe en TAMBOUR (pads = les 16 patterns)
+      const sbox = h('div', { class: 'pop-row' }); p.append(h('div', { class: 'pop-s' }, 'SONGS (LE LIVE DE TAMBOUR SUR CETTE PLATINE)'), sbox);
+      let SL = []; try { SL = await TB.lib.list('song'); } catch (e) { /* rien */ }
+      if (!SL.length) sbox.append(h('div', { class: 'pop-v' }, 'Aucun song : MÉMOIRE › SONGS pour en enregistrer.'));
+      SL.slice(0, 24).forEach((x) => sbox.append(pbtn(x.name + (x.bpm ? ' · ' + x.bpm : ''), async () => { UI.closePop();
+        try { await TB.lib.load('song', x.name); UI.kitRev++; CTRL.syncFromPattern(); CTRL.emit('state', 'all'); TB.dj.src(k, 3); toast('PLATINE ' + AB[k] + ' · SONG ' + x.name + ' · PADS = SES 16 PATTERNS'); } catch (e) { toast('CHARGEMENT IMPOSSIBLE : ' + e.message); } })));
+      const box = h('div', {}); p.append(h('div', { class: 'pop-s' }, 'BOUCLES ENREGISTRÉES'), box);
+      let L = []; try { L = await TB.boucles.list(); } catch (e) { /* rien */ }
+      if (!L.length) { box.append(h('div', { class: 'pop-v' }, 'Aucune boucle : MÉMOIRE › BOUCLES pour en enregistrer pendant la lecture.')); return; }
+      const row = h('div', { class: 'pop-row' }); box.append(row);
+      L.slice(0, 24).forEach((b) => row.append(pbtn(b.name, async () => { UI.closePop(); const r = await TB.boucles.toDeck(k, b.id); if (r) toast('PLATINE ' + AB[k] + ' · ' + b.name); })));
+    }) });
+    const srcBox = h('div', { class: 'dj-src' });
+    // [MAÎTRE / ESCLAVE] transport de la platine : ▶, CUE, ⟲ et le bouton TIME STRETCH (hauteur conservée ou non).
+    // Le SYNC est un seul bouton au milieu (A ou B) ; les platines n'ont plus leur propre touche SYNC.
+    const play = key(52, 40, 'k_sel', 'k_sel_on', '▶', { icon: true, aria: 'Lecture / pause platine ' + AB[k] + ' : en SYNC, le départ est calé sur le maître' }),
+      cue = key(52, 40, 'k_sel', 'k_sel_on', 'CUE', { aria: 'CUE platine ' + AB[k] + ' : en lecture, retour au point et pause ; à l’arrêt, poser le point ici (sans aimantation) ; appui long = poser aussi' }),
+      hom = key(44, 40, 'k_sel', 'k_sel_on', '⟲', { icon: true, aria: 'Retour au début du morceau, platine ' + AB[k] }),
+      stx = key(64, 40, 'k_sel', 'k_sel_on', 'STRETCH', { aria: 'TIME STRETCH : garder la hauteur quand le tempo change' });
+    press(play, { tap: () => CTRL.fire('djplay:' + k), id: 'djplay:' + k });
+    press(cue, { tap: () => CTRL.fire('djcue:' + k), long: () => CTRL.fire('djsetpoint:' + k), id: 'djcue:' + k });
+    press(hom, { tap: () => CTRL.fire('djhome:' + k), id: 'djhome:' + k });
+    press(stx, { tap: () => CTRL.fire('djsttoggle:' + k), id: 'djsttoggle:' + k });
+    const kp = knob('dj:pitch:' + k, 'PITCH'), kv = knob('dj:vol:' + k, 'VOLUME');
+    const modeBox = h('div', { class: 'dj-pm' });
+    const pads = [], padBox = h('div', { class: 'dj-pads' }); let padConf = -1;
+    for (let i = 0; i < 16; i++) {
+      const b = h('button', { class: 'dj-pad', 'aria-label': 'Pad ' + (i + 1) + ' platine ' + AB[k] }, h('b', {}, String(i + 1)), h('span', {}, ''));
+      // FX : toucher allume l'effet, glisser module son réglage (haut = fort) ; SCRATCH : toucher retient le disque, glisser le fait avancer/reculer
+      b.addEventListener('pointermove', (e) => { if (!e.buttons) return; const r = b.getBoundingClientRect();
+        if (D().pm === 5) { const x = clamp(1 - (e.clientY - r.top) / r.height), dy = x - TB.pfx.x[i]; if (dy) TB.dj.fxDrag(k, i, dy); }
+        else if (D().pm === 7) { const v = clamp((e.clientX - (b._sx == null ? e.clientX : b._sx)) / r.width * 8, -4, 4); TB.dj.scratch(k, 1, v); } });
+      // PATTERNS : toucher = lancer (au lâcher), appui long = enregistrer le pattern en cours ici (deux appuis longs si le pad est plein)
+      press(b, { down: (e) => { b._long = false; b._sx = e.clientX; if (D().pm !== 3) CTRL.fire('djpad:' + k + ':' + i, true);
+          if (D().pm === 5) { const r = b.getBoundingClientRect(), x = clamp(1 - (e.clientY - r.top) / r.height); TB.dj.fxDrag(k, i, x - TB.pfx.x[i]); } },
+        up: () => { if (D().pm === 3) { if (!b._long) CTRL.fire('djpad:' + k + ':' + i, true); return; } CTRL.fire('djpad:' + k + ':' + i, false); }, id: 'djpad:' + k + ':' + i,
+        long: () => { b._long = true;
+          if (D().pm === 3) { const full = !!TB.bank.list[i]; if (full && padConf !== i && TB.bank.slot !== i) { padConf = i; toast('PATTERN ' + (i + 1) + ' PLEIN · APPUI LONG ENCORE POUR REMPLACER'); return; } padConf = -1; TB.bank.store(i); toast('PATTERN EN COURS → ' + (i + 1)); return; } if (D().pm === 0 && D().cues[i] != null) { TB.dj.cueClear(k, i); toast('HOT CUE ' + (i + 1) + ' EFFACÉ'); } } });
+      pads.push(b); padBox.append(b);
+    }
+    // COUCHES : la matrice 8×8 (rangée = piste, colonne = couche, 1 = BASE) ; toucher = ON / OFF selon LANCEMENT ; FILL tenu = couches « FILL »
+    const lays = [], layGrid = h('div', { class: 'dj-lay' }), fillK = key(70, 30, 'k_sel', 'k_sel_on', 'FILL', { aria: 'Tenir pour jouer les couches FILL' });
+    press(fillK, { down: () => { TB.couches.fill(true); fillK.setOn(true); }, up: () => { TB.couches.fill(false); fillK.setOn(false); } });
+    for (let r = 0; r < 8; r++) for (let q = 0; q < 8; q++) { const b = h('button', { class: 'dj-lc', 'aria-label': 'Piste ' + (r + 1) + ' couche ' + (q + 1) }, q ? '' : 'T' + (r + 1)); b.style.setProperty('--c', COLS[r]);
+      press(b, { tap: () => {
+        if (ST.shift) {
+          // [COUCHES] SHIFT + case : efface l'automation de cette case (les pas de la couche restent)
+          if (ST.auLay && ST.auLay.i === r && ST.auLay.k === q) { ST.auLay = null; if (typeof AUTO !== 'undefined') AUTO.endRec(); }
+          if (q === 0) { const T = TB.S.pat.t[r]; if (T) { delete T.au; T.auOn = 0; } }
+          else { const L = TB.couches.get(r, q); if (L) delete L.au; }
+          TB.save(); CTRL.emit('pattern', r); CTRL.emit('state', 'all'); CTRL.commitSoon(250);
+          return;
+        }
+        TB.couches.toggle(r, q); TB.save();
+      } }); lays.push(b); layGrid.append(b); }
+    const layBox = h('div', { class: 'dj-layb' }, layGrid, fillK); layBox.style.display = 'none';
+    // forme d'onde du morceau entier (dessinée une fois au chargement) : toucher = aller à cet endroit
+    const ov = h('canvas', { class: 'dj-ov', width: 520, height: 26 }), ovx = ov.getContext('2d'); let ovImg = null, ovSig = '', ovGrid = null;
+    // vue d'ensemble : un appui va à cet endroit, AIMANTÉ sur la grille (le glissé de la grande forme d'onde, lui, reste brut)
+    ov.addEventListener('pointerdown', (e) => { const d = D(); if (!d.n) return; const r = ov.getBoundingClientRect(); TB.dj.seekQ(k, clamp((e.clientX - r.left) / r.width) * d.dur); });
+    // BPM : saisie fine, TAP, flèches de calage ; l'avertissement apparaît quand le tempo n'a pas été trouvé.
+    // Chaque touche porte un nom CTRL (règle 8) : press(...) avec id → MIDI learn, SMC et interface perso.
+    const bv = h('span', { class: 'dj-bv' }, '—'), bwarn = h('span', { class: 'dj-bwarn' }, 'BPM NON TROUVÉ · TAP OU SAISIE');
+    const ab = (t, id, lab) => { const b = h('button', { class: 'dj-bb', type: 'button', 'aria-label': lab || t }, t); press(b, { tap: () => CTRL.fire(id), id }); return b; };
+    // ◀ retenir le disque, ▶ le pousser : la platine ralentit ou accélère tant qu'on garde le doigt dessus (action tenue)
+    const nud = (t, s, lab) => { const id = 'djnudge:' + k + ':' + s, b = h('button', { class: 'dj-bb dj-nud', type: 'button', 'aria-label': lab }, t);
+      press(b, { down: () => { b.classList.add('on'); CTRL.fire(id, true); }, up: () => { b.classList.remove('on'); CTRL.fire(id, false); }, id }); return b; };
+    // [GRILLE] ½ / ×2 (l'alternative trouvée par l'analyse) et la bulle des réglages de grille, sur la ligne de la vue d'ensemble
+    const altH = h('button', { class: 'dj-bb dj-altb', type: 'button', 'aria-label': 'Interpréter le morceau en demi-temps' }, '½');
+    const altD = h('button', { class: 'dj-bb dj-altb', type: 'button', 'aria-label': 'Interpréter le morceau en double temps' }, '×2');
+    const gridQ = h('i', { class: 'dj-gridq' }, 'Q1');
+    const gridK = h('button', { class: 'dj-bb dj-gridb', type: 'button', 'aria-label': 'Grille : début de mesure, temps fort, quantisation' }, h('span', { class: 'dj-gridl' }, 'GRILLE'), gridQ);
+    press(altH, { tap: () => CTRL.fire('djhalf:' + k), id: 'djhalf:' + k }); press(altD, { tap: () => CTRL.fire('djdouble:' + k), id: 'djdouble:' + k });
+    press(gridK, { tap: () => CTRL.fire('djgrid:' + k), id: 'djgrid:' + k });
+    altH.style.display = altD.style.display = 'none';   // montrés seulement quand l'analyse propose une alternative
+    GM[k] = gridPopToggle;
+    const ovRow = h('div', { class: 'dj-ovrow' }, ov, altH, altD, gridK);
+    const bpmRow = h('div', { class: 'dj-bpmrow' }, ab('−.1', 'djbpm:' + k + ':-0.1'), ab('−.01', 'djbpm:' + k + ':-0.01'), bv,
+      ab('+.01', 'djbpm:' + k + ':0.01'), ab('+.1', 'djbpm:' + k + ':0.1'), ab('TAP', 'djtap:' + k, 'TAP : le tempo au rythme des appuis'),
+      nud('◀', -1, 'Retenir le disque (tenir)'), nud('▶', 1, 'Pousser le disque (tenir)'), bwarn);
+    const el = h('div', { class: 'dj-deck kb-scr' }, h('div', { class: 'dj-hd' }, h('span', { class: 'dj-l' }, AB[k]), h('div', { class: 'dj-id' }, nm, sub), bpm, load), ovRow,
+      h('div', { class: 'dj-ctl' }, play, cue, hom, stx, kp, kv), bpmRow, h('div', { class: 'dj-modes' }, srcBox, modeBox), padBox, layBox, file, h('div', { class: 'rglass' }));
+    let sig = '';
+    // [GRILLE] la grille de la vue d'ensemble (barres de mesure + marqueur de début) est dessinée à part et gardée en cache :
+    // elle ne se refait que si la grille change (bpm, b0, temps fort, durée), pas à chaque image
+    function bakeOvGrid(d) {
+      if (!ovGrid) { ovGrid = document.createElement('canvas'); ovGrid.width = ov.width; ovGrid.height = ov.height; }
+      const g = ovGrid.getContext('2d'), W0 = ovGrid.width, H0 = ovGrid.height;
+      g.clearRect(0, 0, W0, H0);
+      if (!(d.bpm > 0) || !(d.dur > 0)) return;
+      const bt = 60 / d.bpm, mes = 4 * bt, pas = mes / d.dur * W0;
+      if (pas >= 4) {   // barres de mesure, seulement si l'espacement les rend lisibles
+        g.fillStyle = 'rgba(255,255,255,.3)';
+        for (let m = Math.ceil(-d.b0 / mes); ; m++) {
+          const t = d.b0 + m * mes; if (t > d.dur) break;
+          if (t >= 0) g.fillRect(Math.round(t / d.dur * W0), 0, 2, H0);
+        }
+      }
+      // marqueur de début : fanion orange à b0
+      const xb = d.b0 / d.dur * W0;
+      if (xb >= 0 && xb <= W0) {
+        g.fillStyle = 'rgba(255,177,61,.6)'; g.fillRect(Math.round(xb), 0, 2, H0);
+        g.fillStyle = '#FFB13D'; g.beginPath(); g.moveTo(xb, 0); g.lineTo(xb + 13, 5); g.lineTo(xb, 10); g.closePath(); g.fill();
+      }
+    }
+    function drawOv(d) {
+      const W = ov.width, H = ov.height, wf = d.wf; ovx.clearRect(0, 0, W, H);
+      if (!wf) return;
+      const img = ovx.createImageData(W, H), px = new Uint32Array(img.data.buffer);
+      for (let x = 0; x < W; x++) {
+        const b0 = Math.floor(x / W * wf.n), b1 = Math.max(b0 + 1, Math.floor((x + 1) / W * wf.n)); let a = 0, l = 0, m = 0, hh = 0;
+        for (let b = b0; b < b1; b++) { if (wf.a[b] > a) a = wf.a[b]; l += wf.lo[b]; m += wf.mi[b]; hh += wf.hi[b]; }
+        const mx = Math.max(l, m, hh, 1), c = (255 << 24) | (Math.round(hh / mx * 255) << 16) | (Math.round(m / mx * 220) << 8) | Math.round(l / mx * 255);
+        const hgt = Math.round(a / 255 * (H - 2) / 2), cy = H >> 1;
+        for (let y = cy - hgt; y <= cy + hgt; y++) px[y * W + x] = c;
+      }
+      ovImg = img;
+      bakeOvGrid(d);
+    }
+    // [GRILLE] mode d'édition directe : pas de fenêtre. La touche allume/éteint le mode ; sur la forme d'onde on place
+    // le premier point (b0) puis on glisse à gauche/droite pour étirer la grille (BPM). Nouvel appui sur GRILLE = sortie.
+    function gridPopToggle() {
+      const g = GEDIT[k];
+      g.on = !g.on; g.anchor = null;
+      toast(g.on ? 'PLATINE ' + AB[k] + ' · GRILLE : TOUCHEZ LA FORME D’ONDE POUR POSER LE PREMIER POINT, PUIS GLISSEZ POUR ÉTIRER'
+        : 'PLATINE ' + AB[k] + ' · GRILLE : SORTIE');
+      sig = '';
+    }
+    return {
+      el,
+      sync() {
+        const d = D(), I = TB.dj.info(k), isM = TB.dj.followed === k;
+        let s = [d.n, d.name, d.src, d.pm, d.sync, d.arm, d.cue, isM, TB.bank.slot, TB.bank.pending, TB.bank.list.map((x) => (x ? 1 : 0)).join(''), TB.pfx ? TB.pfx.on.join('') + '|' + TB.pfx.slot.join('') : '', TB.dj.kbTrack, Math.floor(performance.now() / 250) % 2, d.cues.map((c) => (c == null ? 0 : 1)).join(''), d.loop ? d.loop.i + ':' + (d.loop.roll ? 1 : 0) : -1, TB.dj.followed, d.stretch, d.scratch, GEDIT[k].on].join('|');
+        // [FREEZE] la signature suit l'armement, la capture et les clips WAV (sélection haute / choix bas).
+        s += '|' + (d.fz ? [d.fz.sel, d.fz.arm, d.fz.rec, d.fz.pick, d.fz.clips.map((x) => (x ? 1 : 0)).join('')].join(',') : '');
+        if (s !== sig) {
+          sig = s;
+          nm.textContent = d.n ? d.name.toUpperCase() : 'PLATINE ' + AB[k] + ' · VIDE';
+          srcBox.textContent = ''; srcBox.append(seg(SRCS, d.src, (v) => {
+            TB.dj.src(k, v);
+            if ((v === 1 || v === 2 || v === 4) && !TB.dj.inputOn) { toast(SRCS[v] + ' : OUVERTURE DE L’ENTRÉE USB…'); TB.dj.autoInput().then((r) => toast(r.ok ? 'ENTRÉE : ' + (r.label || 'PAR DÉFAUT').toUpperCase() + (r.ch === 1 ? ' · MONO : LE TIMECODE DEMANDE LA STÉRÉO' : '') : 'ENTRÉE REFUSÉE (' + r.err + ') · BRANCHEZ LA PLATINE EN USB ET AUTORISEZ LE MICRO')); }
+            if (v === 3) toast('PLATINE ' + AB[k] + ' = TAMBOUR EN DIRECT · ▶ / CUE / ⟲ PILOTENT LE SÉQUENCEUR · LE CROSSFADER COUPE/MIXE LE TAMBOUR DE CE CÔTÉ · PADS = LES 16 PATTERNS');
+            if (v === 4) toast('PLATINE ' + AB[k] + ' = TAMBOUR SUR LE VINYLE · ▶ POUR LANCER TAMBOUR · LE VINYLE FAIT AVANCER, RECULER OU ARRÊTER LE SON EN DIRECT · PADS = LES 16 PATTERNS');
+          }));
+          modeBox.textContent = '';
+          // [FREEZE] en TAMBOUR (direct ou vinyle) : SHIFT + SCRATCH arme/désarme FREEZE (libellé clignotant à la place
+          // de SCRATCH) ; un appui simple sur FREEZE armé déclenche la capture au début du song.
+          const fzSrc = d.src === 3 || d.src === 4;
+          const fzs = fzSrc ? (d.fz || null) : null;
+          const mSeg = seg(PMODES, d.pm, (v) => {
+            if (v === 7 && fzSrc) {
+              if (ST.shift) { if (d.pm !== 7) TB.dj.padMode(k, 7); TB.dj.freeze.arm(k); sig = ''; return; }
+              if (d.pm === 7 && fzs && fzs.arm) { TB.dj.freeze.start(k); sig = ''; return; }
+            }
+            CTRL.fire('djmode:' + k + ':' + v);
+          });
+          modeBox.append(mSeg);
+          if (fzSrc && fzs && fzs.arm) { const fb = mSeg.lastChild; fb.textContent = 'FREEZE'; fb.style.color = '#FFB13D'; fb.style.animation = 'recblink .55s steps(2) infinite'; }
+          if (d.pm === 4) modeBox.append(seg([...Array(8)].map((_, j) => ({ n: 'T' + (j + 1), v: j })), TB.dj.kbTrack, (v) => { TB.dj.setKbTrack(v); sig = ''; }));
+          padBox.classList.toggle('p16', d.pm >= 3); padBox.style.display = d.pm === 6 ? 'none' : ''; layBox.style.display = d.pm === 6 ? '' : 'none';
+          const L = TB.bank.list, cur = TB.bank.slot, pnd = TB.bank.pending, bl = Math.floor(performance.now() / 250) % 2, PN = TB.pfx ? [...Array(16)].map((_, i) => TB.pfx.name(i)) : [];
+          pads.forEach((b, i) => {
+            let t = '', on = false, col = '';
+            b.style.display = i < 8 || d.pm >= 3 ? '' : 'none';
+            if (d.pm === 3) { t = i === pnd ? 'ATTENTE' : L[i] ? 'PLEIN' : 'VIDE'; on = i === cur || (i === pnd && !!bl); col = L[i] ? COLS[i >> 1] : '#555'; b.style.opacity = L[i] || i === cur ? 1 : 0.55; }
+            else if (d.pm === 4) { t = ''; on = false; col = '#46C35A'; b.style.opacity = 1; }
+            else if (d.pm === 5) { t = PN[i] || ''; on = !!(TB.pfx && TB.pfx.on[i]); col = i < 8 ? '#E85CB4' : '#F5E6C8'; b.style.opacity = 1; }
+            else if (d.pm === 0) { b.style.opacity = 1; t = d.cues[i] == null ? '' : fmtT(d.cues[i]); on = d.cues[i] != null; col = COLS[i]; }
+            else if (d.pm === 1) { b.style.opacity = 1; t = lenTxt(TB.dj.LOOPS[i]); on = !!(d.loop && !d.loop.roll && d.loop.i === i); col = '#33C8D8'; }
+            else if (d.pm === 7 && (d.src === 3 || d.src === 4) && d.fz) {
+              const F = d.fz, bl2 = Math.floor(performance.now() / 250) % 2;
+              if (i < 8) { t = 'T' + (i + 1); on = !!(F.sel & (1 << i)); col = COLS[i]; b.style.opacity = 1; }
+              else { const j = i - 8, c = F.clips[j]; if (c) { t = 'T' + (j + 1); on = !!(F.pick & (1 << j)) && !!bl2; col = COLS[j]; b.style.opacity = 1; } else { t = '—'; on = false; col = '#555'; b.style.opacity = 0.45; } }
+            }
+            else if (d.pm === 7) { b.style.opacity = 1; t = 'SCR'; on = !!d.scratch; col = '#C9A227'; }
+            else { b.style.opacity = 1; t = lenTxt(TB.dj.ROLLS[i]); on = !!(d.loop && d.loop.roll && d.loop.i === i); col = '#F28C28'; }
+            b.lastChild.textContent = t; b.classList.toggle('on', on); b.style.setProperty('--c', col);
+          });
+          play.style.opacity = d.src && d.src < 3 ? 0.45 : 1; cue.style.opacity = d.src === 2 ? 0.45 : 1;
+          if (d.src >= 2) { nm.textContent = d.src === 2 ? 'THRU · SON DE L’ENTRÉE (VRAI DISQUE)' : d.src === 4 ? 'TAMBOUR · VINYLE EN DIRECT' : 'TAMBOUR EN DIRECT'; }
+        }
+        // [GRILLE] la vue d'ensemble se redessine dès que la grille change (bpm, b0, temps fort, confiance), hors du bloc
+        // ci-dessus : un décalage de temps fort doit se voir tout de suite, pas au prochain clignotement
+        if (d.wf) { const os = [d.name, d.n, d.bpm, d.b0, d.bar, d.conf].join('|'); if (ovSig !== os) { ovSig = os; drawOv(d); } }
+        play.setOn((!!d.play && d.src < 3) || !!(d.arm && Math.floor(performance.now() / 250) % 2) || (d.src >= 3 && !!TB.playing));
+        stx.setOn(!!d.stretch);
+        gridK.classList.toggle('on', !!GEDIT[k].on);
+        cue.setOn(!!d.cueP);   // allumé seulement quand le point a été POSÉ (pas au chargement)
+        if (d.pm === 6) { const A = TB.couches.all(), bl = Math.floor(performance.now() / 250) % 2;
+          lays.forEach((b, j) => { const r = j >> 3, L = A[r][j & 7], q = j & 7, has = q === 0 || TB.couches.has(r, q), on = q === 0 ? !!(TB.S.pat.t[r] && TB.S.pat.t[r].auOn !== 0) : has && (L.at ? !!bl : !!L.want);
+            if (b._s !== on + '' + has) { b._s = on + '' + has; b.classList.toggle('on', on); b.classList.toggle('has', has); } }); }
+        // [GRILLE] BPM réellement entendu + confiance de l'analyse ; « BPM ? » et nombre grisé quand le tempo est inconnu.
+        // [TAMBOUR] une platine en direct affiche le tempo du séquenceur, sans confiance à montrer : c'est lui qui joue.
+        { const live3 = d.src >= 3, conf = I ? (I.conf || 0) : 0, bpmNow = I ? (I.bpm || 0) : 0, okBpm = live3 || (bpmNow > 0 && conf >= 0.2);
+          const num = live3 ? fr(TB.S.bpm, 1) : okBpm ? fr(I.tempo > 0 ? I.tempo : bpmNow, 1) : 'BPM ?';
+          if (bpmN.textContent !== num) bpmN.textContent = num;
+          const cl = 'dj-bpm lcd' + (okBpm ? '' : ' unk'); if (bpm.className !== cl) bpm.className = cl;
+          const pct = live3 ? (d.src === 4 ? 'TAMBOUR · VINYLE' : 'TAMBOUR · LIVE') : okBpm ? Math.round(conf * 100) + ' %' + (conf >= 0.7 ? ' ANALYSÉ' : '') : 'TEMPO ?';
+          if (bpmPct.textContent !== pct) bpmPct.textContent = pct;
+          const cd = 'dj-cdot ' + (live3 ? 'ok' : !okBpm ? 'off' : conf >= 0.7 ? 'ok' : conf >= 0.45 ? 'warn' : 'bad'); if (bpmDot.className !== cd) bpmDot.className = cd;
+          // ½ / ×2 seulement quand l'analyse a trouvé une alternative (alt) et que la platine a un tempo
+          const hasAlt = !!(d.alt && d.n && d.bpm > 0), disp = hasAlt ? '' : 'none';
+          if (altH.style.display !== disp) { altH.style.display = disp; altD.style.display = disp; }
+          // quantisation en cours, en clair sur la touche GRILLE (Q– = NON, Q1 = 1 temps, Q4 = 1 mesure…)
+          const qi = TB.dj.QUANTS.indexOf(d.quant | 0), qTxt = ['Q–', 'Q1', 'Q4', 'Q8', 'Q16'][qi < 0 ? 0 : qi];
+          if (gridQ.textContent !== qTxt) gridQ.textContent = qTxt;
+        }
+        // [MAÎTRE / ESCLAVE] l'état du transport passe avant la position : armé (le maître ne tourne pas encore), ou
+        // maître/esclave, puis la source. En TAMBOUR : le graphe du live, sans un mot sur un routage qui ne change pas.
+        let st;
+        if (d.arm) st = 'ARMÉ · PART AU DÉPART DU MAÎTRE, CALÉ SUR SON TEMPS';
+        else if (d.src === 3) {
+          const F = d.fz;
+          if (d.pm === 7 && F) st = F.rec ? 'FREEZE · CAPTURE ARMÉE · DÉPART AU DÉBUT DU SONG · PISTES ' + [...Array(8)].map((_, j) => ((F.mask >> j) & 1 ? 'T' + (j + 1) : '')).filter(Boolean).join(' ')
+            : F.arm ? 'FREEZE ARMÉ · COCHE LES PISTES SUR LES PADS HAUT · APPUIE SUR FREEZE POUR ENREGISTRER · SHIFT+SCRATCH POUR SORTIR'
+            : 'SCRATCH · TAMBOUR → PADS JOUÉS SUR LE ROUTAGE DE LA PLATINE A · SHIFT+SCRATCH = FREEZE';
+          else st = 'TAMBOUR EN DIRECT · ' + Math.round(TB.S.bpm * 10) / 10 + ' BPM · PATTERN ' + (TB.bank.slot >= 0 ? TB.bank.slot + 1 : '–') + (TB.bank.pending >= 0 ? ' → ' + (TB.bank.pending + 1) : '') + ' · CROSSFADER SUR CE CÔTÉ';
+        }
+        else if (d.src === 4) {
+          const F = d.fz;
+          if (d.pm === 7 && F) st = F.rec ? 'FREEZE · CAPTURE ARMÉE · DÉPART AU DÉBUT DU SONG · PISTES ' + [...Array(8)].map((_, j) => ((F.mask >> j) & 1 ? 'T' + (j + 1) : '')).filter(Boolean).join(' ')
+            : F.arm ? 'FREEZE ARMÉ · COCHE LES PISTES SUR LES PADS HAUT · APPUIE SUR FREEZE POUR ENREGISTRER · SHIFT+SCRATCH POUR SORTIR'
+            : 'SCRATCH · PADS HAUT = PISTES À GRAVER · PADS BAS = CLIPS WAV · SHIFT+SCRATCH = FREEZE';
+          else {
+            // [DVS · AIGUILLE] sans timecode valide (aiguille levée / hors sillon) TAMBOUR VINYLE est muet : aucun repli direct.
+            // Après verrouillage, un crossfader de l'autre côté coupe le vinyle → on le dit.
+            const xg = typeof TB.dj.xfGain === 'function' ? TB.dj.xfGain(k) : 1;
+            if (!d.tcLock) st = 'TAMBOUR SUR VINYLE · MUET · AIGUILLE HORS DU TIMECODE' + (TB.dj.inputOn ? ' · POSITIONNEZ L’AIGUILLE SUR LE TIMECODE' : (TB.dj.inputOpening ? ' · OUVERTURE DE L’ENTRÉE USB…' : ' · ENTRÉE FERMÉE · BRANCHEZ LA PLATINE EN USB')) + ' · PADS = LES 16 PATTERNS';
+            else if (xg < 0.002) st = 'TAMBOUR SUR VINYLE · CROSSFADER DE L’AUTRE CÔTÉ : SON COUPÉ · RAMENEZ LE CROSSFADER DE CE CÔTÉ';
+            else st = 'TAMBOUR SUR VINYLE · ' + (TB.playing ? 'SÉQUENCEUR EN MARCHE' : '▶ POUR LANCER TAMBOUR') + ' · VITESSE ' + fr((d.ss || 0) * 100, 1) + ' % · DISQUES A/B' + (d.v2 ? ' · GRAPHE SUR A' : '') + ' · PADS = LES 16 PATTERNS';
+          }
+        }
+        else if (isM) st = 'MAÎTRE · COMMANDE LE DÉPART, L’ARRÊT ET LE TEMPO DES PLATINES EN SYNC';
+        else if (d.src === 2) st = TB.dj.inputOn ? 'ENTRÉE BRANCHÉE · VOLUME ET CROSSFADER ACTIFS' : (TB.dj.inputOpening ? 'OUVERTURE DE L’ENTRÉE USB…' : 'ENTRÉE FERMÉE · BRANCHEZ LA PLATINE EN USB');
+        else if (d.src === 1 && !TB.dj.inputOn) st = TB.dj.inputOpening ? 'OUVERTURE DE L’ENTRÉE USB…' : 'ENTRÉE FERMÉE · BRANCHEZ LA PLATINE EN USB';
+        else if (I) st = (d.sync ? 'ESCLAVE DU MAÎTRE · ' : '') + fmtT(I.pos) + ' / ' + fmtT(I.dur) + ' · ' + (d.bpm ? fr(d.bpm, 2) + ' BPM' : 'TEMPO ?') + ' · ' + (d.src ? 'VIT. ' + fr(I.speed * 100, 1) + ' %' : 'PITCH ' + (d.pitch >= 0 ? '+' : '') + fr(d.pitch * 100, 1) + ' %');
+        else st = 'CHARGER UN MORCEAU';
+        st += routeTexte();   // [DVS · SORTIE] SORTIE SUR LA PLATINE / SORTIE IPAD FORCÉE, en clair dans chaque platine
+        if (sub.textContent !== st) sub.textContent = st;
+        kp.sync(); kv.sync();
+        { const bd = D(); const bt2 = bd.bpm ? bd.bpm.toFixed(2) : '—'; if (bv.textContent !== bt2) bv.textContent = bt2; const wv2 = bd.n && !bd.bpm ? '' : 'none'; if (bwarn.style.display !== wv2) bwarn.style.display = wv2; }
+        // position sur le morceau entier + grille (barres de mesure, marqueur de début) dessinée en cache
+        if (ovImg) { ovx.putImageData(ovImg, 0, 0); if (ovGrid) ovx.drawImage(ovGrid, 0, 0); if (I) { const x = I.pos / I.dur * ov.width; ovx.fillStyle = '#fff'; ovx.fillRect(x - 1, 0, 2, ov.height); d.cues.forEach((c, i) => { if (c != null) { ovx.fillStyle = COLS[i]; ovx.fillRect(c / I.dur * ov.width, 0, 2, 7); } }); if (d.cue != null) { ovx.fillStyle = '#46C35A'; ovx.fillRect(d.cue / I.dur * ov.width - 1, 0, 3, ov.height); } } }
+      }
+    };
+  }
+
+  // ---------- formes d'onde qui défilent (les deux platines), tête de lecture au milieu ----------
+  function waves() {
+    const W = 1108, H = 250, LH = 118, cv = h('canvas', { class: 'dj-cv', width: W, height: H }), cx = cv.getContext('2d');
+    const img = cx.createImageData(W, H), px = new Uint32Array(img.data.buffer);
+    let zoom = 6;   // secondes visibles
+    const geo = [null, null];   // position de chaque platine dans la grande forme d'onde (mise à jour à chaque dessin)
+    let drag = null, gdrag = null, lblFont = '';
+    // [TAMBOUR VINYLE · GRAPHE] fantôme prévu par le séquenceur (interface/ui-dj-vinyle.js).
+    const ghost = () => DJVINYLE.ghost(TB);
+    const police = () => lblFont || (lblFont = getComputedStyle(document.body).getPropertyValue('--lbl'));
+    // [SYNC] échelle temporelle de la forme d'onde d'une platine esclave : même espacement des temps et même vitesse
+    // de défilement que le maître. pps = pixels par seconde DU MORCEAU ; on le multiplie par bpm_platine / bpm_maître.
+    const refBpm = () => { const f = TB.dj.followed; if (f >= 0) { const M = TB.dj.deck(f); if (M && M.bpm > 0) return M.bpm * (M.syncM || 1); } return TB.S.bpm > 0 ? TB.S.bpm : 120; };
+    const ppsOf = (k) => { const d = TB.dj.deck(k), p = W / zoom; if (d && d.sync && d.bpm > 0) { const ref = refBpm(); if (ref > 0) return p * (d.bpm * (d.syncM || 1)) / ref; } return p; };
+    const toT = (e) => { const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height, k = y < LH + 7 ? 0 : 1, g = geo[k]; return g && !g.live ? { k, x, t: g.t0 + x / g.pps, pos: g.I.pos, pps: g.pps } : null; };
+    // toucher la grande forme d'onde : un APPUI va à cet endroit, aimanté sur la grille (seekQ) ; un GLISSÉ déplace la platine
+    // comme un doigt sur le disque (seek brut, sans aimantation : le scratch doit rester libre)
+    cv.addEventListener('pointerdown', (e) => { const p = toT(e); if (!p) return; e.preventDefault();
+      const ge = GEDIT[p.k];
+      if (ge.on) { const d = TB.dj.deck(p.k); if (!d || !d.n) return;
+        if (ge.anchor == null) { ge.anchor = p.t; if (TB.dj.gridAnchor) TB.dj.gridAnchor(p.k, p.t); else TB.dj.seekQ(p.k, p.t); }
+        gdrag = { k: p.k, t0: p.t, beat0: d.bpm > 0 ? 60 / d.bpm : 0.5, moved: false };
+        try { cv.setPointerCapture(e.pointerId); } catch (x) { /* rien */ }
+        return; }
+      drag = { k: p.k, x0: p.x, pos0: p.pos, pps: p.pps, moved: false }; try { cv.setPointerCapture(e.pointerId); } catch (x) { /* rien */ } });
+    cv.addEventListener('pointermove', (e) => {
+      if (gdrag) { const p = toT(e); if (!p || p.k !== gdrag.k) return; const dt = p.t - gdrag.t0; if (Math.abs(dt) > 0.004) gdrag.moved = true;
+        if (gdrag.moved) { const bt = clamp(gdrag.beat0 + dt, 60 / 250, 60 / 40); TB.dj.setBpm(gdrag.k, 60 / bt); } return; }
+      if (!drag) return; const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, dx = x - drag.x0; if (Math.abs(dx) > 3) drag.moved = true; if (drag.moved) TB.dj.seek(drag.k, drag.pos0 - dx / drag.pps); });
+    const endDrag = (e) => { if (gdrag) { gdrag = null; return; } if (!drag) return; if (!drag.moved && e.type === 'pointerup') { const p = toT(e); if (p) TB.dj.seekQ(p.k, p.t); } drag = null; };
+    cv.addEventListener('pointerup', endDrag); cv.addEventListener('pointercancel', endDrag);
+    cv.addEventListener('wheel', (e) => { zoom = clamp(zoom * (e.deltaY > 0 ? 1.15 : 1 / 1.15), 2, 24); e.preventDefault(); }, { passive: false });
+    function lane(k, y0) {
+      const d = TB.dj.deck(k), I = TB.dj.info(k), cy = y0 + LH / 2, bg = 0xFF0E0A07;
+      for (let y = y0; y < y0 + LH; y++) px.fill(bg, y * W, y * W + W);
+      if (d.src === 4) return laneDisque(k, y0, cy);   // [TAMBOUR VINYLE] le disque A que la tête lit
+      if (d.src >= 3) return laneLive(k, y0, cy);   // [TAMBOUR] le graphe du live : lecture seule, aucune interaction
+      if (!d.wf || !I) return null;
+      const wf = d.wf, bps = TB.dj.BPS, pps = ppsOf(k), t0 = I.pos - W / 2 / pps;
+      for (let x = 0; x < W; x++) {
+        const b = Math.floor((t0 + x / pps) * bps); if (b < 0 || b >= wf.n) continue;
+        const l = wf.lo[b], m = wf.mi[b], hh = wf.hi[b], mx = Math.max(l, m, hh, 1), a = wf.a[b] / 255;
+        const past = x < W / 2 ? 0.55 : 1, r = Math.round(l / mx * 255 * past), g = Math.round(m / mx * 210 * past), bl = Math.round(hh / mx * 255 * past);
+        const c = (255 << 24) | (bl << 16) | (g << 8) | r, hg = Math.round(a * (LH / 2 - 4));
+        for (let y = cy - hg; y <= cy + hg; y++) px[y * W + x] = c;
+      }
+      return { d, I, pps, t0, cy, y0 };
+    }
+    const disquePos = (d) => DJVINYLE.disquePos(TB, d);
+    // Le disque que la tête lit : crêtes en boucle (passé à gauche, suite à droite), son réellement enregistré dans A.
+    function laneDisque(k, y0, cy) {
+      const d = TB.dj.deck(k), G = d.vgraph, pps = W / zoom, hpos = disquePos(d), sr = TB.ctx ? TB.ctx.sampleRate : 48000;
+      const loopSec = d.vlong > 0 ? d.vlong / sr : 0;
+      if (G && d.vlong > 0 && G.ver === d.vver && hpos != null) {
+        const pk = G.pk || 1e-6, cols = G.cols;
+        for (let x = 0; x < W; x++) {
+          let ph = hpos + ((x - W / 2) / pps) / loopSec; ph -= Math.floor(ph);
+          let c = Math.floor(ph * cols); if (c < 0) c = 0; else if (c >= cols) c = cols - 1;
+          const l = G.lo[c], m = G.mi[c], hh = G.hi[c], mx = Math.max(l, m, hh);
+          if (!(mx > 0)) continue;
+          const past = x < W / 2 ? 0.55 : 1, r = Math.round(l / mx * 255 * past), g = Math.round(m / mx * 210 * past), bl = Math.round(hh / mx * 255 * past);
+          const col = (255 << 24) | (bl << 16) | (g << 8) | r, hg = Math.round(Math.min(1, mx / pk) * (LH / 2 - 4));
+          for (let y = cy - hg; y <= cy + hg; y++) px[y * W + x] = col;
+        }
+      }
+      return { d, I: null, pps, t0: 0, cy, y0, live: 2, disque: 1, hpos, loopSec };
+    }
+    // Grille et fantôme du disque : les frappes prévues, à droite de la tête, dans la couleur de leur piste.
+    function marksDisque(L, k) {
+      if (!L) return;
+      const { y0, hpos, loopSec, pps } = L, d = TB.dj.deck(k);
+      if (loopSec > 0 && hpos != null) {
+        const hits = ghost().hits, pxPerLoop = loopSec * pps;
+        for (const h of hits) {
+          let ph = h.ph - hpos; if (ph < 0) ph += 1;
+          let x = W / 2 + ph * pxPerLoop; if (x < W / 2 - 1 || x > W + 3) continue;
+          for (let n = 0; x < W + 3; n++, x += pxPerLoop) {
+            if (x < W / 2 - 1) continue;
+            cx.save(); cx.globalAlpha = n ? 0.2 : 0.42; cx.fillStyle = COLS[h.i];
+            cx.fillRect(x - 1, y0 + 5, 2, LH - 10);
+            cx.globalAlpha = n ? 0.35 : 0.85; cx.fillRect(x - 3, y0 + 5 + (h.i % 4) * 4, 6, 3);
+            cx.restore();
+          }
+        }
+      }
+      cx.fillStyle = 'rgba(232,52,59,.85)'; cx.fillRect(8, y0 + 6, 48, 12);
+      cx.fillStyle = '#fff'; cx.font = '800 9px ' + police(); cx.fillText('VINYLE', 12, y0 + 15);
+      cx.fillStyle = CTRL.rgba('.9'); cx.font = '800 13px ' + police();
+      const sec = d.vlong > 0 ? d.vlong / (TB.ctx ? TB.ctx.sampleRate : 48000) : 0, sp = Math.round((d.vsp || 0) * 100);
+      cx.fillText(AB[k] + ' · TAMBOUR VINYLE · DISQUE A · BOUCLE ' + sec.toFixed(2).replace('.', ',') + ' S · VITESSE ' + sp + ' % · FANTÔME = PAS PRÉVUS', 8, y0 + LH - 12);
+    }
+    // [TAMBOUR] forme d'onde du LIVE : les mêmes colonnes que les morceaux (graves rouges, médiums verts, aigus bleus),
+    // défilées sous la tête de lecture. Elle vient de l'analyseur de la sortie master (TB.dj.live) : le son de TAMBOUR n'est
+    // ni atténué, ni réacheminé par la platine — on ne fait QUE le regarder. La grille est celle du séquenceur.
+    function laneLive(k, y0, cy) {
+      const L = TB.dj.live ? TB.dj.live() : null, pps = W / zoom, t0 = L ? L.t - W / 2 / pps : 0;
+      if (L && L.k > -1e8) for (let x = 0; x < W; x++) {
+        const c = Math.round((t0 + x / pps) * L.bps); if (c > L.k || c <= L.k - L.n) continue;
+        const ix = ((c % L.n) + L.n) % L.n, l = L.lo[ix], m = L.mi[ix], hh = L.hi[ix], mx = Math.max(l, m, hh, 1), a = L.a[ix] / 255;
+        const past = x < W / 2 ? 0.55 : 1, r = Math.round(l / mx * 255 * past), g = Math.round(m / mx * 210 * past), bl = Math.round(hh / mx * 255 * past);
+        const col = (255 << 24) | (bl << 16) | (g << 8) | r, hg = Math.round(a * (LH / 2 - 4));
+        for (let y = cy - hg; y <= cy + hg; y++) px[y * W + x] = col;
+      }
+      return { d: TB.dj.deck(k), I: null, pps, t0, cy, y0, live: 1 };
+    }
+    // grille du séquenceur sur la forme d'onde du live : temps, débuts de mesure, numéros de mesure
+    function marksLive(L, k) {
+      const { pps, y0 } = L, now = TB.transport && TB.transport.beat ? TB.transport.beat() : null;
+      const bt = TB.S.bpm > 0 ? 60 / TB.S.bpm : 0;
+      if (bt > 0 && now != null) {
+        const sp = W / 2 / pps / bt, n0 = Math.ceil(now - sp) - 1, n1 = Math.floor(now + sp) + 1;
+        for (let n = n0; n <= n1; n++) {
+          const x = W / 2 + (n - now) * bt * pps; if (x < -2 || x > W + 2) continue;
+          const pos = ((n % 4) + 4) % 4;
+          if (pos === 0) { cx.fillStyle = 'rgba(255,255,255,.55)'; cx.fillRect(x, y0, 2, LH); }
+          else if (pos === 2) { cx.fillStyle = 'rgba(255,255,255,.34)'; cx.fillRect(x, y0, 1, 16); cx.fillRect(x, y0 + LH - 16, 1, 16); }
+          else { cx.fillStyle = 'rgba(255,255,255,.2)'; cx.fillRect(x, y0, 1, 8); cx.fillRect(x, y0 + LH - 8, 1, 8); }
+        }
+        if (4 * bt * pps >= 34) {
+          cx.font = '700 10px ' + police(); cx.fillStyle = 'rgba(255,236,200,.78)';
+          const m0 = Math.floor((now - sp) / 4) - 1, m1 = Math.ceil((now + sp) / 4) + 1;
+          for (let m = m0; m <= m1; m++) {
+            const x = W / 2 + (4 * m - now) * bt * pps; if (x < 30 || x > W - 8) continue;
+            cx.strokeStyle = 'rgba(0,0,0,.85)'; cx.lineWidth = 3; cx.strokeText('M' + (m + 1), x + 4, y0 + 25);
+            cx.fillText('M' + (m + 1), x + 4, y0 + 25);
+          }
+        }
+      }
+      // badge LIVE + libellé : on dit clairement que c'est le graphe du TAMBOUR, pas une source audio de la platine
+      cx.fillStyle = 'rgba(232,52,59,.85)'; cx.fillRect(8, y0 + 6, 34, 12);
+      cx.fillStyle = '#fff'; cx.font = '800 9px ' + police(); cx.fillText('LIVE', 13, y0 + 15);
+      cx.fillStyle = CTRL.rgba('.9'); cx.font = '800 13px ' + police();
+      { const tv = TB.dj.deck(k).src === 4, sp = tv ? Math.round((TB.dj.deck(k).ss || 0) * 100) : 88;
+        cx.fillText(AB[k] + ' · ' + (tv ? 'TAMBOUR VINYLE · VITESSE ' + sp + ' % · LE VINYLE PILOTE LE SON' : 'TAMBOUR EN DIRECT · ' + Math.round(TB.S.bpm * 10) / 10 + ' BPM · LE SON NE PASSE PAS PAR LA PLATINE'), 8, y0 + LH - 12); }
+    }
+    function marks(L, k) {
+      if (!L) return;
+      const { d, pps, t0, y0 } = L, X = (t) => (t - t0) * pps;
+      // [GRILLE] mode édition : ligne du premier point (ou tête de lecture avant le premier toucher) et consigne
+      { const ge = GEDIT[k];
+        if (ge.on) {
+          const ta = ge.anchor != null ? ge.anchor : (L.I ? L.I.pos : d.b0), xa = X(ta);
+          if (xa > -30 && xa < W + 30) {
+            cx.fillStyle = 'rgba(255,214,0,.95)'; cx.fillRect(xa - 1, y0, 3, LH);
+            cx.fillStyle = 'rgba(0,0,0,.78)'; cx.fillRect(xa + 5, y0 + 4, 190, 18);
+            cx.fillStyle = '#FFD600'; cx.font = '800 11px ' + police();
+            cx.fillText(ge.anchor != null ? 'GRILLE · 1ER POINT · GLISSEZ POUR ÉTIRER' : 'GRILLE · TOUCHEZ POUR POSER LE 1ER POINT', xa + 8, y0 + 17);
+          }
+        }
+      }
+      // [GRILLE] temps, temps forts, débuts de mesure et numéros de mesure : l'origine est b0 et le temps fort de la mesure
+      // vaut b0 + (bar + 4k) × durée d'un temps — plus de « n % 4 » codé en dur (le temps fort se décale, la grille suit).
+      const bt = d.bpm > 0 ? 60 / d.bpm : 0;
+      if (bt > 0) {
+        const bar = (d.bar | 0) || 0, n0 = Math.ceil((t0 - d.b0) / bt) - 1, n1 = Math.floor((t0 + W / pps - d.b0) / bt) + 1;
+        for (let n = n0; n <= n1; n++) {
+          const x = X(d.b0 + n * bt); if (x < -2 || x > W + 2) continue;
+          const pos = ((n - bar) % 4 + 4) % 4;
+          if (pos === 0) { cx.fillStyle = 'rgba(255,255,255,.55)'; cx.fillRect(x, y0, 2, LH); }                     // début de mesure
+          else if (pos === 2) { cx.fillStyle = 'rgba(255,255,255,.34)'; cx.fillRect(x, y0, 1, 16); cx.fillRect(x, y0 + LH - 16, 1, 16); }   // temps fort (temps 3)
+          else { cx.fillStyle = 'rgba(255,255,255,.2)'; cx.fillRect(x, y0, 1, 8); cx.fillRect(x, y0 + LH - 8, 1, 8); }   // temps
+        }
+        // numéros de mesure (M1, M2…) là où la place le permet
+        if (4 * bt * pps >= 34) {
+          cx.font = '700 10px ' + police(); cx.fillStyle = 'rgba(255,236,200,.78)';
+          const m0 = Math.floor(((t0 - d.b0) / bt - bar) / 4), m1 = Math.ceil(((t0 + W / pps - d.b0) / bt - bar) / 4);
+          for (let m = m0; m <= m1; m++) {
+            if (m < 0) continue;   // avant le marqueur de début : pas de numéro
+            const x = X(d.b0 + (bar + 4 * m) * bt); if (x < 30 || x > W - 8) continue;
+            cx.strokeStyle = 'rgba(0,0,0,.85)'; cx.lineWidth = 3; cx.strokeText('M' + (m + 1), x + 4, y0 + 25);
+            cx.fillText('M' + (m + 1), x + 4, y0 + 25);
+          }
+        }
+        // marqueur de début : ligne + fanion triangulaire à b0
+        const xb = X(d.b0);
+        if (xb >= -10 && xb <= W + 10) {
+          cx.fillStyle = 'rgba(255,177,61,.5)'; cx.fillRect(xb, y0, 2, LH);
+          cx.fillStyle = '#FFB13D'; cx.beginPath(); cx.moveTo(xb, y0); cx.lineTo(xb + 11, y0 + 5); cx.lineTo(xb, y0 + 10); cx.closePath(); cx.fill();
+        }
+      }
+      if (d.loop) { cx.fillStyle = d.loop.roll ? 'rgba(242,140,40,.22)' : 'rgba(51,200,216,.2)'; const a = X(d.loop.a), b = X(d.loop.b); cx.fillRect(a, y0, b - a, LH); cx.fillStyle = d.loop.roll ? '#F28C28' : '#33C8D8'; cx.fillRect(a, y0, 2, LH); cx.fillRect(b - 2, y0, 2, LH); }
+      // [CUE] le POINT DE RETOUR (touche CUE) : un fanion vert sur la forme d'onde — il était mémorisé mais invisible
+      if (d.cue != null) { const x = X(d.cue); if (x >= -20 && x <= W + 20) {
+        cx.fillStyle = '#46C35A'; cx.fillRect(x, y0, 2, LH); cx.fillRect(x - 14, y0, 14, 13);
+        cx.fillStyle = '#0e0a07'; cx.font = '800 11px ' + police(); cx.fillText('C', x - 11, y0 + 11); } }
+      d.cues.forEach((c, i) => { if (c == null) return; const x = X(c); if (x < -20 || x > W + 20) return; cx.fillStyle = COLS[i]; cx.fillRect(x, y0, 2, LH); cx.fillRect(x, y0, 16, 14); cx.fillStyle = '#111'; cx.font = '700 11px ' + police(); cx.fillText(String(i + 1), x + 4, y0 + 11); });
+      cx.fillStyle = CTRL.rgba('.9'); cx.font = '800 13px ' + police(); cx.fillText(AB[k] + (d.n ? ' · ' + d.name.toUpperCase().slice(0, 48) : ' · CHARGER UN MORCEAU'), 8, y0 + LH - 12);
+    }
+    return {
+      el: cv, sig: '',
+      draw() {
+        // la signature comprend la grille (bpm, b0, temps fort, confiance) : elle se redessine quand la grille change,
+        // et pas à chaque image quand rien ne bouge (la position, elle, suffit quand ça joue). Une platine en TAMBOUR suit
+        // la dernière colonne écrite dans l'anneau du live : elle défile donc toute seule, que le morceau joue ou non.
+        const gh = ghost();
+        const s = [0, 1].map((k) => { const d = TB.dj.deck(k), I = TB.dj.info(k);
+          const lv = d.src === 4 ? [d.vver, d.vgraph ? d.vgraph.maj : 0, d.vlong, d.vr, d.vsp, d.vt, d.vmain].join(':') : d.src === 3 && TB.dj.live ? TB.dj.live().k : -1;
+          return [I ? I.pos.toFixed(3) : '-', d.n, d.src, d.name, d.cue, d.cues.join(), d.loop ? d.loop.a + ':' + d.loop.b : '', d.bpm, d.b0, d.bar, d.conf, lv, GEDIT[k].on, GEDIT[k].anchor, d.sync, d.syncM, ppsOf(k).toFixed(4)].join('|'); }).join('|') + zoom + '|' + gh.key;
+        if (s === this.sig) return; this.sig = s;
+        const A = lane(0, 0), B = lane(1, LH + 14);
+        geo[0] = A; geo[1] = B;
+        for (let y = LH; y < LH + 14; y++) px.fill(0xFF050403, y * W, y * W + W);
+        cx.putImageData(img, 0, 0);
+        if (A && A.disque) marksDisque(A, 0); else if (A && A.live) marksLive(A, 0); else marks(A, 0);
+        if (B && B.disque) marksDisque(B, 1); else if (B && B.live) marksLive(B, 1); else marks(B, 1);
+        cx.fillStyle = '#fff'; cx.fillRect(W / 2 - 1, 0, 2, H); cx.fillStyle = 'rgba(255,60,40,.9)'; cx.fillRect(W / 2 - 1, 0, 2, 6); cx.fillRect(W / 2 - 1, H - 6, 2, 6);
+      }
+    };
+  }
+
+  // ---------- entrée audio et timecode ----------
+  function inputPop(anchor) {
+    pop(anchor, (p) => {
+      p.classList.add('wide');
+      const body = h('div', {}), live = h('div', { class: 'pop-s dj-live' }, ''), routeEl = h('div', { class: 'pop-s' }, '');
+      // [DVS · CALIBRATION GRAPHIQUE] cible / fréquence mesurée / vitesse corrigée : le calage f0 se lit sur la courbe.
+      const calCv = h('canvas', { class: 'dvs-graph', width: 1024, height: 460, role: 'img', 'aria-label': 'Courbe de calibration DVS : cible 1,000×, fréquence mesurée et vitesse corrigée' });
+      calCv.style.cssText = 'display:block;width:100%;max-width:512px;height:auto;margin:6px 0 2px;border-radius:4px;background:#06141c;';
+      const calNote = h('div', { class: 'pop-s' }, 'GRAPHE DVS · CIBLE 1,000× / MESURÉE Hz/1000 / CORRIGÉE Hz/f0 · LE CALAGE f0 RAMÈNE tc SUR 1,000× POUR QUE LE VINYLE NE RATTRAPE PAS LA SÉQUENCE.');
+      const calHist = []; let calF0 = TB.dj.f0;
+      p.append(h('div', { class: 'pop-t' }, 'ENTRÉE · VINYLE TIMECODE'), live, calNote, calCv, routeEl, body);
+      // app iPad : la route choisie par iOS (d'où vient l'entrée, où part la sortie), relue en direct
+      const NP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
+      let rT = 0;
+      const route = async () => { if (!NP || !NP.audioRoute) return; try { const r = await NP.audioRoute(), nm2 = (l) => (l && l.length ? l.map((x) => x.name + ' (' + String(x.type || '').replace(/^AVAudioSessionPort/, '') + ')').join(', ') : '—').toUpperCase();
+        routePrendre(r);
+        const so = r.sortieIpadForcee ? ' · SORTIE IPAD FORCÉE (ENTRÉE USB TIMECODE CONSERVÉE)' : r.sortieSurPlatine ? ' · SORTIE SUR LA PLATINE : iOS N’ENVOIE PAS LE SON À L’IPAD — BRANCHEZ DES ENCEINTES SUR SA SORTIE (OU UNE INTERFACE AUDIO USB)' : r.sortieIpadRefusee ? ' · iOS REFUSE LA SORTIE IPAD : BRANCHEZ DES ENCEINTES SUR LA SORTIE DE LA PLATINE' : (TB.dj.inputNative ? ' · VINYLE : ENTRÉE USB TIMECODE → SORTIE CASQUE / HAUT-PARLEUR DE L’IPAD' : '');
+        const nonUsb = r.entreeUsbActive === false && TB.dj.inputNative ? ' · ENTRÉE TIMECODE NON USB (' + nm2(r.inputs) + ') : LE MICRO NE DOIT PAS PILOTER LE VINYLE' : '';
+        routeEl.textContent = 'iOS · ENTRÉE ' + nm2(r.inputs) + ' · SORTIE ' + nm2(r.outputs) + so + nonUsb
+          + (r.tamponMs != null ? ' · TAMPON ACCORDÉ ' + (+r.tamponMs).toFixed(1).replace('.', ',') + ' MS @ ' + Math.round(r.frequence || 0) + ' HZ' : ''); } catch (e) { /* module natif absent */ } };
+      const draw = async () => {
+        body.textContent = '';
+        const devs = await TB.dj.devices();
+        const sel = h('select', { class: 'mem-in' }, h('option', { value: '' }, 'AUTOMATIQUE (PLATINE USB EN PRIORITÉ)'), ...devs.map((d) => h('option', { value: d.id }, d.label)));
+        sel.value = prefs.dev && devs.some((d) => d.id === prefs.dev) ? prefs.dev : '';
+        const go = async () => { prefs.dev = sel.value; savePrefs(); const r = await TB.dj.input(sel.value || 'auto'); toast(r.ok ? 'ENTRÉE BRANCHÉE' + (r.label ? ' : ' + r.label.toUpperCase() : '') + (r.ch === 1 ? ' · MONO : LE TIMECODE DEMANDE LES DEUX CANAUX (STÉRÉO)' : '') : 'ENTRÉE REFUSÉE (' + r.err + ')'); draw(); };
+        body.append(h('div', { class: 'pop-row' }, sel, pbtn(TB.dj.inputOn ? 'REBRANCHER' : 'BRANCHER', go), TB.dj.inputOn ? pbtn('DÉBRANCHER', async () => {
+          // [TIMECODE PAR MIDI] débrancher coupe aussi la réception réseau, sinon l'entrée restait « ouverte » sans source locale.
+          if (typeof DJMIDI !== 'undefined' && TB.dj.netExt) DJMIDI.setRecu(false);
+          await TB.dj.input(false); draw();
+        }) : ''),
+          h('div', { class: 'pop-s' }, TB.dj.inputOn ? 'EN COURS : ' + (TB.dj.inputLabel || 'ENTRÉE PAR DÉFAUT').toUpperCase() + ' · ' + (TB.dj.inputCh || '?') + ' CANAUX' : 'AUCUNE ENTRÉE OUVERTE'),
+          h('div', { class: 'pop-s' }, 'TIMECODE : PORTEUSE ' + Math.round(TB.dj.f0) + ' HZ · SENS ' + (TB.dj.dir > 0 ? 'NORMAL' : 'INVERSÉ')),
+          h('div', { class: 'pop-row' },
+            pbtn('CALIBRER (VINYLE À 33 TOURS, PITCH À 0, 2 S)', () => { if (!TB.dj.inputOn) { toast('BRANCHEZ D’ABORD L’ENTRÉE'); return; } TB.dj.calibrate(0); toast('CALIBRAGE… LAISSEZ TOURNER LE VINYLE'); setTimeout(() => { prefs.f0 = TB.dj.f0; prefs.dir = TB.dj.dir; savePrefs(); draw(); }, 1800); }),
+            pbtn('SERATO 1 KHZ', () => { TB.dj.carrier(1000); prefs.f0 = 1000; savePrefs(); draw(); }), pbtn('TRAKTOR 2 KHZ', () => { TB.dj.carrier(2000); prefs.f0 = 2000; savePrefs(); draw(); }),
+            pbtn('INVERSER LE SENS', () => { TB.dj.carrier(0, -TB.dj.dir); prefs.dir = TB.dj.dir; savePrefs(); draw(); })),
+          h('div', { class: 'pop-row' }, h('span', { class: 'pop-s' }, 'DÉMARRAGE INSTANTANÉ'),
+            seg(['OUI', 'NON'], TB.dj.instant ? 0 : 1, (v) => { TB.dj.setInstant(v === 0); prefs.inst = v === 0 ? 1 : 0; savePrefs(); })),
+          h('div', { class: 'pop-row' }, h('span', { class: 'pop-s' }, 'ARRÊT INSTANTANÉ'),
+            seg(['OUI', 'NON'], TB.dj.instantStop ? 0 : 1, (v) => { TB.dj.setInstantStop(v === 0); prefs.instp = v === 0 ? 1 : 0; savePrefs(); })),
+          // [DVS · TAMPON] choix 5 / 10 / 20 ms, défaut 10 ms, respecté aussi en vinyle (tcBuffer → tampon du moteur natif)
+          h('div', { class: 'pop-row' }, h('span', { class: 'pop-s' }, 'TAMPON VINYLE'),
+            seg([5, 10, 20].map((n) => ({ n: n + ' MS', v: n })), [5, 10, 20].includes(+prefs.dvsMs) ? +prefs.dvsMs : 10, (v) => {
+              prefs.dvsMs = v; savePrefs();
+              if (NP && NP.tcBuffer) { try { NP.tcBuffer({ ms: v }).then((r) => { if (r && r.tamponMs != null) { ROUTE.tamponMs = +r.tamponMs; ROUTE.frequence = +r.frequence; } draw(); }, () => {}); } catch (e) { /* rien */ } }
+              else if (NP && NP.audioBuffer) { try { NP.audioBuffer({ ms: v }).catch(() => {}); } catch (e) { /* rien */ } }
+              draw();
+            })),
+          // [RESTAURATION VINYLE] source VINYLE chargée uniquement : infrason, déclick, expandeur/transitoire, sécurité douce.
+          h('div', { class: 'pop-row' }, h('span', { class: 'pop-s' }, 'RESTAURATION VINYLE'),
+            seg([{ n: 'NON', v: 0 }, { n: 'DOUX', v: 1 }, { n: 'STANDARD', v: 2 }, { n: 'FORT', v: 3 }], TB.dj.vinylPreset | 0, (v) => { prefs.rest = v; savePrefs(); TB.dj.setVinylRestore(v, TB.dj.vinylRiaa); draw(); })),
+          // [RIAA INVERSE] à n'activer que pour une prise PHONO BRUTE (avant préampli RIAA), jamais pour un vinyle déjà égalisé.
+          h('div', { class: 'pop-row' }, h('span', { class: 'pop-s' }, 'RIAA INVERSE · PHONO BRUT'),
+            seg(['NON', 'OUI'], TB.dj.vinylRiaa ? 1 : 0, (v) => { prefs.riaa = v ? 1 : 0; savePrefs(); TB.dj.setVinylRestore(TB.dj.vinylPreset, !!v); draw(); })),
+          h('div', { class: 'pop-s' }, 'RESTAURATION VINYLE (SOURCE VINYLE CHARGÉE SEULEMENT) : INFRASON 12 HZ, DÉCLICK, EXPANSEUR SOUS −26 DBFS + ACCENT DE TRANSIENT, ÉCRÊTAGE DOUX DE SÉCURITÉ. RIAA INVERSE = UNIQUEMENT POUR UNE PRISE PHONO BRUTE (COUPE LE GRAVE, +19 DB À 20 KHZ, −6 DB DE MARGE) ; NE PAS ACTIVER SUR UNE NUMÉRISATION DÉJÀ ÉGALISÉE.'),
+          h('div', { class: 'pop-s' }, 'TAMPON VINYLE 5 / 10 / 20 MS (DÉFAUT 10) : LA VALEUR RÉELLEMENT ACCORDÉE (ioBufferDuration) ET LA FRÉQUENCE SONT JOURNALISÉES. TAMBOUR VINYLE LIT LE DISQUE A (LE SON ENTENDU ET DESSINÉ) ET ENREGISTRE EN ARRIÈRE-PLAN LE DISQUE B À LA LONGUEUR DU MOTIF. ÉCHANGE A/B AU DÉBUT DE BOUCLE, MAIN LEVÉE, AVEC UN FONDU DE 12 MS. NI SLIP NI TLAG : APRÈS UN SCRATCH, LA TÊTE REPART DE LÀ OÙ TA MAIN L’A LAISSÉE. PORTEUSE 1000 HZ PAR DÉFAUT : CALIBREZ SELON LE DISQUE UTILISÉ.'),
+          h('div', { class: 'pop-s' }, 'PASSEZ LA PLATINE A OU B EN « VINYLE » OU « TAMBOUR VINYLE » : L’ENTRÉE S’OUVRE SEULE SUR LA PLATINE USB. ELLE DOIT ARRIVER EN STÉRÉO, SANS TRAITEMENT.'));
+        // [TIMECODE PAR MIDI] réception du flux d'une passerelle iPad mini (réglage persistant, instance qui joue)
+        if (typeof DJMIDI !== 'undefined' && DJMIDI.reglages) body.append(DJMIDI.reglages());
+      };
+      draw();
+      const Q = ['PAS DE TIMECODE', 'MONO : VITESSE SEULEMENT, PAS DE MARCHE ARRIÈRE', 'STÉRÉO : AVANT ET ARRIÈRE'];
+      const tick = () => { if (!p.isConnected) return;
+        const kk = (TB.dj.deck(0).src !== 1 && TB.dj.deck(0).src !== 4 && (TB.dj.deck(1).src === 1 || TB.dj.deck(1).src === 4)) ? 1 : 0, d = TB.dj.deck(kk), db = d.lev > 0 ? 10 * Math.log10(d.lev) : -99;
+        live.textContent = TB.dj.inputOn ? 'PLATINE ' + AB[kk] + ' · ' + Q[d.q | 0] + ' · ' + Math.round(Math.abs(d.hz || 0)) + ' HZ · NIVEAU ' + (db > -90 ? Math.round(db) + ' DB' : '—') + ' · VITESSE ' + fr((d.tc || 0) * 100, 1) + ' %' + (d.tcLock ? (d.src === 4 ? ' · DISQUE A LU / DISQUE B EN ARRIÈRE-PLAN · SANS SLIP' : '') : ' · SON DIRECT CONSERVÉ (PAS ENCORE DE TIMECODE VALIDE)') + (TB.dj.calibrating ? ' · CALIBRAGE…' : '') : 'ENTRÉE NON BRANCHÉE';
+        // [DVS · CALIBRATION GRAPHIQUE] trace la porteuse et la vitesse réellement appliquée (une mesure / 120 ms).
+        {
+          const nowMs = performance.now();
+          // [DVS · CALIBRATION GRAPHIQUE] f0 vient de changer (CALIBRER, 1 kHz, 2 kHz, INVERSER) : on repart d'une
+          // courbe corrigée propre, sans mélanger les anciens tc calculés avec l'ancien f0.
+          const f0Change = Math.abs((TB.dj.f0 || 0) - calF0) > 1e-6;
+          if (f0Change) { calF0 = TB.dj.f0 || 0; calHist.length = 0; }
+          if (!f0Change && d && d.q === 2 && Number.isFinite(d.hz) && Number.isFinite(d.tc) && d.tc > 0.5 && d.tc < 1.5) {
+            if (!calHist.length || nowMs - calHist[calHist.length - 1].t >= 50) calHist.push({ t: nowMs, hz: d.hz, tc: d.tc, q: d.q });
+            while (calHist.length > DVSCAL.MAXPTS) calHist.shift();
+          }
+          try { DVSCAL.draw(calCv, calHist, { f0: TB.dj.f0, q: d ? d.q : 0, ch: TB.dj.inputCh }); } catch (e) { /* le graphe ne bloque jamais l'audio */ }
+        }
+        const now = performance.now(); if (now - rT > 1500) { rT = now; route(); }
+        setTimeout(tick, 120); };
+      setTimeout(tick, 0);   // la bulle n'est dans la page qu'après sa construction
+    });
+  }
+
+  // ---------- effets STRAWBERRY / VANILLA (à la place des formes d'onde, bouton EFFETS) ----------
+  // [CHOIX] le mode DJ reprend LES 16 CASES DE LA PAGE EFFETS (STRAWBERRY + VANILLA) : mêmes effets, même ordre.
+  //   - le nom allume / éteint la case (comme la page EFFETS) ;
+  //   - la BARRE : la hauteur du doigt règle l'intensité, l'effet n'est actif que tant qu'on tient le doigt (sauf HOLD) ;
+  //   - le choix de l'effet d'une case se fait en page EFFETS (appui long sur le nom de la barre), pas ici.
+  function build() {
+    // [COURBE] largeur de la coupure du crossfader (DJ.cut) : 0 = DOUCE, 1 = SCRATCH ; gardée d'une séance à l'autre
+    if (prefs.cut != null) TB.dj.setCut(prefs.cut); else if (prefs.curve != null) TB.dj.setCurve(prefs.curve);
+    if (prefs.f0 || prefs.dir) TB.dj.carrier(prefs.f0 || 0, prefs.dir || 0);
+    if (prefs.inst != null) TB.dj.setInstant(!!prefs.inst);
+    if (prefs.instp != null) TB.dj.setInstantStop(!!prefs.instp);
+    // [DVS] réglages du vinyle : tampon 5 / 10 / 20 ms (défaut 10 ms) respecté aussi en vinyle.
+    // Ni SLIP ni TLAG : le disque A/B n'en a plus besoin (ce qui était enregistré dans les préférences est ignoré).
+    if (prefs.rest != null) TB.dj.setVinylRestore(+prefs.rest | 0, !!prefs.riaa);   // [RESTAURATION VINYLE] préférence conservée
+    { const NP = NPnative(); if (NP && NP.tcBuffer) { try { NP.tcBuffer({ ms: [5, 10, 20].includes(+prefs.dvsMs) ? +prefs.dvsMs : 10 }).catch(() => {}); } catch (e) { /* rien */ } } }
+    const routeAvis = h('div', { class: 'dj-sub', style: 'color:#FFB13D;line-height:1.25;margin-top:4px' }, '');
+    const wv = waves(), A = deck(0), B = deck(1);
+    const wbox = h('div', { class: 'kb-scr dj-wbox' }, wv.el, h('div', { class: 'rglass' }));
+    // centre : MAÎTRE / SYNC, écarts, crossfader, entrée
+    // [MAÎTRE / ESCLAVE] le bouton SYNC du milieu CHOISIT LE MAÎTRE (TAMBOUR, A ou B) : appui = maître suivant, appui long =
+    // menu clair. Les SYNC des platines, eux, ne font qu'une chose : suivre le maître (ou non). Une seule autorité à la fois.
+    const folBox = h('div', { class: 'dj-fol' }), folOwner = h('div', { class: 'dj-fowner' }, 'MAÎTRE : TAMBOUR');
+    const MN = (v) => (v < 0 ? 'TAMBOUR' : 'PLATINE ' + AB[v]);
+    const syncK = key(96, 34, 'k_sel', 'k_sel_on', 'SYNC', { aria: 'SYNC : appui = choisir le maître A ou B (appui long : menu du maître)' });
+    const syncM = h('i', { class: 'dj-kmult' }, ''); syncK.append(syncM); folBox.append(syncK);
+    const sayMaster = (v) => toast('MAÎTRE : ' + MN(v) + (v < 0 ? ' · LES PLATINES EN SYNC LE SUIVENT (TEMPO, DÉPART, ARRÊT)' : ' · TAMBOUR ET L’AUTRE PLATINE LE SUIVENT'));
+    press(syncK, { tap: () => { const c = TB.dj.followed;
+      // cycle demandé : éteint → maître A → maître B → éteint
+      if (c === 0) { TB.dj.master(1); TB.dj.sync(1, 0); TB.dj.sync(0, 1); toast('SYNC · MAÎTRE B'); }
+      else if (c === 1) { TB.dj.sync(0, 0); TB.dj.sync(1, 0); TB.dj.master(-1); toast('SYNC · COUPÉ'); }
+      else { TB.dj.master(0); TB.dj.sync(0, 0); TB.dj.sync(1, 1); toast('SYNC · MAÎTRE A'); } }, long: () => pop(syncK, (p) => {
+      p.classList.add('wide'); p.append(h('div', { class: 'pop-t' }, 'SYNC · LE MAÎTRE'),
+        h('div', { class: 'pop-v' }, 'Le maître donne le TEMPO et commande le DÉPART et l’ARRÊT. Une platine en SYNC ne joue pas tant qu’il ne tourne pas : elle s’arme, puis part calée sur son temps.'));
+      const r = h('div', { class: 'pop-row' });
+      [-1, 0, 1].forEach((v) => r.append(pbtn(MN(v), () => { UI.closePop(); CTRL.fire('djmaster:' + v); sayMaster(v); }, TB.dj.followed === v ? 'on' : '')));
+      p.append(r);
+    }) });
+    const meters = [0, 1].map((k) => h('div', { class: 'dj-m' }, h('b', {}, AB[k]), h('span', { class: 'dj-mt' }, '—'), h('i', { class: 'dj-mb' }, h('u')), h('span', { class: 'dj-mx' }, '')));
+    const xfT = h('div', { class: 'dj-xft' }), xfK = h('div', { class: 'dj-xfk' }), xf = h('div', { class: 'dj-xf', role: 'slider', 'aria-label': 'Crossfader' }, xfT, xfK);
+    xf._tip = 'CROSSFADER · LEARN puis bougez le Mixfader (ou un fader du SMC) pour l’y brancher';
+    const setX = (e) => { const r = xf.getBoundingClientRect(); CTRL.set01('dj:xf', clamp((e.clientX - r.left - 14) / (r.width - 28)), 'ui'); };
+    let drg = false;
+    xf.addEventListener('pointerdown', (e) => { e.preventDefault(); if (ST.learnMode) { MIDI.learnStart('dj:xf'); return; } drg = true; try { xf.setPointerCapture(e.pointerId); } catch (x) { /* rien */ } setX(e); });
+    xf.addEventListener('pointermove', (e) => { if (drg) setX(e); });
+    xf.addEventListener('pointerup', () => { drg = false; }); xf.addEventListener('pointercancel', () => { drg = false; });
+    // [COURBE] réglage continu, de DOUCE à SCRATCH : petit curseur horizontal, apprenable au MIDI (« COURBE DU CROSSFADER »)
+    const cvT = h('div', { class: 'dj-crt' }), cvH = h('div', { class: 'dj-crk' }), cvV = h('span', { class: 'dj-crvv' }, '—');
+    const cv = h('div', { class: 'dj-crv', role: 'slider', 'aria-label': 'Courbe du crossfader' },
+      h('span', { class: 'dj-crl' }, 'COURBE'), h('div', { class: 'dj-crs' }, cvT, cvH), cvV);
+    const setC = (e) => { const r = cvT.getBoundingClientRect(); CTRL.set01('dj:curve', clamp((e.clientX - r.left) / Math.max(1, r.width)), 'ui'); };
+    let cdrg = false;
+    cv.addEventListener('pointerdown', (e) => { e.preventDefault(); if (ST.learnMode) { MIDI.learnStart('dj:curve'); return; } cdrg = true; try { cv.setPointerCapture(e.pointerId); } catch (x) { /* rien */ } setC(e); });
+    cv.addEventListener('pointermove', (e) => { if (cdrg) setC(e); });
+    cv.addEventListener('pointerup', () => { cdrg = false; }); cv.addEventListener('pointercancel', () => { cdrg = false; });
+    const lnBox = h('div', {}), hamK = key(92, 40, 'k_sel', 'k_sel_on', 'HAMSTER', { aria: 'Inverser le crossfader' });
+    press(hamK, { tap: () => CTRL.fire('djinv'), id: 'djinv' });
+    // MIXFADER (SDK natif, Bluetooth LE, appli iPad seulement) : son fader pilote le crossfader, comme la souris.
+    // Connexion automatique au lancement ; la touche s'allume une fois connecté, un appui relance la recherche.
+    const MFX = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
+    const MFT = { bluetooth: 'BLUETOOTH ÉTEINT OU PAS PRÊT', recherche: 'RECHERCHE… (FERMEZ MIXFADER DJ)', connexion: 'CONNEXION…', connecte: 'CONNECTÉ AU CROSSFADER', deconnecte: 'DÉCONNECTÉ, NOUVEL ESSAI…', echec: 'ÉCHEC, NOUVEL ESSAI… (FERMEZ MIXFADER DJ)', absent: 'INTROUVABLE, NOUVEL ESSAI… (ALLUMEZ-LE)' };
+    const mfK = key(92, 40, 'k_sel', 'k_sel_on', 'MIXFADER', { aria: 'Mixfader Bluetooth sur le crossfader' });
+    let mfS = '', mfAsk = 0;
+    const mfGo = () => { try { MFX.mixfaderStart(); } catch (e) { toast('MIXFADER : MODULE NATIF ABSENT'); } };
+    if (MFX && MFX.addListener) {
+      try {
+        // le SDK donne 1 quand le fader est à gauche (exemple de Djit) : 1 − valeur = 0 à gauche, comme le crossfader
+        MFX.addListener('mixfader', (e) => CTRL.set01('dj:xf', clamp(1 - e.value), 'ui'));
+        MFX.addListener('mixfaderState', (e) => {
+          const st = e.state; if (st === mfS) return; mfS = st; mfK.setOn(st === 'connecte');
+          if (st === 'connecte' || st === 'deconnecte' || Date.now() - mfAsk < 30000) toast('MIXFADER : ' + (MFT[st] || st.toUpperCase()));
+        });
+        mfGo();
+      } catch (e) { /* rien */ }
+    }
+    press(mfK, { tap: () => {
+      if (!MFX || !MFX.addListener) { toast('MIXFADER : SEULEMENT DANS L’APPLI iPAD'); return; }
+      mfAsk = Date.now(); toast('MIXFADER : ' + (mfS ? MFT[mfS] || mfS.toUpperCase() : 'RECHERCHE…'));
+      if (mfS !== 'connecte') { mfS = ''; mfGo(); }
+    } });
+    const inK = key(96, 40, 'k_sel', 'k_sel_on', 'ENTRÉE', { aria: 'Entrée audio et timecode' }); const vsel = DJVINYLE.selecteur(TB, UI, AB);
+    press(inK, { tap: () => inputPop(inK) });
+    const mid = h('div', { class: 'dj-mid kb-scr' }, h('div', { class: 'kb-t' }, 'MAÎTRE · SYNC'), folOwner, folBox,
+      h('div', { class: 'kb-t' }, 'CROSSFADER'), xf, cv, h('div', { class: 'dj-xfk2' }, hamK, mfK),
+      h('div', { class: 'dj-lnrow' }, h('span', { class: 'kb-t' }, 'LANCEMENT'), lnBox), inK, vsel.el, routeAvis, h('div', { class: 'rglass' }));
+    const el = h('section', { class: 'scr dj hidden' }, wbox, h('div', { class: 'dj-row' }, A.el, mid, B.el));
+    let cSig = '';
+    return {
+      el,
+      frame() {
+        routeTic();   // [DVS · SORTIE] relit le routage natif toutes les ~1,2 s (entrée USB → iPad ou platine)
+        { const a = routeBandeau(); if (routeAvis.textContent !== a) routeAvis.textContent = a; }
+        wv.draw(); A.sync(); B.sync(); vsel.sync();
+        const s = TB.dj.followed + '|' + TB.dj.inputOn + '|' + TB.dj.hamster + '|' + TB.dj.launch + '|' + (TB.sync ? TB.sync.owner : '') + '|' + TB.dj.masterRun() + '|' + TB.dj.deck(0).sync + '|' + TB.dj.deck(1).sync;
+        if (s !== cSig) {
+          cSig = s;
+          // [MAÎTRE / ESCLAVE] qui commande : le maître choisi (TAMBOUR, A, B) et, s'il y a lieu, l'autorité extérieure
+          const ow = (TB.sync && TB.sync.owner) || '', mv = TB.dj.followed;
+          const ot = ow ? 'TEMPO : ' + ow.toUpperCase() : 'MAÎTRE : ' + MN(mv) + (TB.dj.masterRun() ? ' · EN LECTURE' : ' · À L’ARRÊT');
+          if (folOwner.textContent !== ot) folOwner.textContent = ot;
+          folOwner.classList.toggle('ext', !!ow); folBox.classList.toggle('ext', !!ow);
+          { const t = mv < 0 ? 'T' : AB[mv]; if (syncM.textContent !== t) syncM.textContent = t; syncK.setOn(mv >= 0); }
+          inK.setOn(TB.dj.inputOn); hamK.setOn(!!TB.dj.hamster);
+          lnBox.textContent = ''; const ln = h('select', { class: 'dj-sel', 'aria-label': 'Lancement des patterns' }, ...TB.dj.LAUNCH.map((n, j) => h('option', { value: j }, n))); ln.value = TB.dj.launch; ln.addEventListener('change', () => { TB.dj.setLaunch(+ln.value); toast('LANCEMENT DES PATTERNS : ' + TB.dj.LAUNCH[+ln.value]); }); lnBox.append(ln);
+        }
+        // [COURBE] le curseur suit DJ.cut (y compris quand le MIDI ou le SMC la règle) ; la valeur est gardée pour la prochaine séance
+        cvH.style.left = 'calc(' + (TB.dj.cut * 100).toFixed(1) + '% - 6px)';
+        { const t = CTRL.text('dj:curve'); if (cvV.textContent !== t) cvV.textContent = t; }
+        if (prefs.cut !== TB.dj.cut) { prefs.cut = TB.dj.cut; savePrefs(); }
+        // [SYNC] tempo réellement entendu (interprétation ×2 / ½ comprise), % de vitesse et phase issue de dPh
+        // (elle vient du fil audio quand la PLL est active). On n'affiche pas un écart de tempo faux : c'est le tempo
+        // réel qui est montré, pas un Δ qui deviendrait trompeur quand le SYNC interprète en ½ ou ×2.
+        meters.forEach((m, k) => {
+          const I = TB.dj.info(k), ds = TB.dj.deck(k);
+          let t = '—', x = '';
+          if (I) {
+            const mult = I.mult === 2 ? '×2' : I.mult === 0.5 ? '½' : '×1';
+            // [MAÎTRE / ESCLAVE] « MAÎTRE », « SUIT » ou rien (platine libre), puis le tempo réellement entendu
+            t = (TB.dj.followed === k ? 'MAÎTRE ' : ds.arm ? 'ARMÉ ' : ds.sync ? 'SUIT ' : '') + (I.tempo > 0 ? fr(I.tempo, 1) + ' BPM' : '—') + ' ' + mult;
+            x = 'VIT. ' + fr((I.speed || 0) * 100, 1) + ' %' + (I.dPh != null ? ' · PH ' + (I.dPh >= 0 ? '+' : '') + fr(I.dPh, 2) + ' T' : '') + (ds.arm ? ' · ATTENTE MAÎTRE' : '');
+          }
+          if (m.children[1].textContent !== t) m.children[1].textContent = t;
+          if (m.children[3].textContent !== x) m.children[3].textContent = x;
+          const ph = I && I.dPh != null ? I.dPh : 0; m.children[2].firstChild.style.transform = 'translateX(' + (ph * 100).toFixed(1) + '%)';
+          m.classList.toggle('ok', !!I && I.dPh != null && Math.abs(I.dPh) < 0.03 && Math.abs(I.dBpm) < 0.1);
+        });
+        xfK.style.left = 'calc(' + (TB.dj.xf * 100).toFixed(2) + '% - ' + (TB.dj.xf * 28 - 14 + 14).toFixed(1) + 'px + 0px)';
+      }
+    };
+  }
+  return { build, gridMenu: (k) => { const f = GM[k | 0]; if (f) f(); } };
+})();
+
+</script>
+<script>
+/* interface/ui-duo.js */
+/* TAMBOUR·5 — écran DUO : une platine à gauche, la matrice 8×8 à droite.
+ * Deux modules seulement (PLATINE A + MATRICE), activés dans RÉGLAGES › DÉVELOPPEUR.
+ * La platine passe par TB.dj (nœud tb-deck), la matrice par TB.motif (motifs + son).
+ * Licence : GPL-3.0 (voir CREDITS.md). */
+const DUO = (() => {
+  'use strict';
+  const { h, press, toast } = UI;
+  const CLE = 'tambour5.duo';
+  const N = 8;
+  let ON = lire();
+  let rafraichir = () => {};
+
+  function lire() {
+    try { return Object.assign({ deck: 1, matrix: 1 }, JSON.parse(STORE.lireTexte(CLE) || '{}')); }
+    catch (e) { return { deck: 1, matrix: 1 }; }
+  }
+  function garder() { try { STORE.ecrireTexte(CLE, JSON.stringify(ON)); } catch (e) { /* plein */ } }
+  const actif = (n) => ON[n] !== 0;
+  function setActif(n, v) {
+    if (!(n in ON)) return;
+    ON[n] = v ? 1 : 0; garder(); rafraichir();
+  }
+
+  const fmt = (s) => {
+    s = Math.max(0, +s || 0);
+    return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0') + '.' + String(Math.floor((s % 1) * 10));
+  };
+
+  function build() {
+    const el = h('section', { class: 'scr duo hidden' });
+    const grid = h('div', { class: 'duo-grid' });
+    const deck = h('section', { class: 'duo-half' });
+    const matrix = h('section', { class: 'duo-half' });
+    const mid = h('div', { class: 'duo-mid' });
+    const swap = h('button', { class: 'duo-swap', 'aria-label': 'Inverser les deux moitiés' }, '⇄');
+    mid.append(swap, h('div', { class: 'lab' }, 'INVERSER'));
+    grid.append(deck, mid, matrix);
+    el.append(grid);
+    let inverse = false;
+    press(swap, { tap: () => {
+      inverse = !inverse;
+      grid.classList.toggle('inverse', inverse);
+      grid.append(...(inverse ? [matrix, mid, deck] : [deck, mid, matrix]));
+    }, tip: 'INVERSER : la platine passe à droite, la matrice à gauche' });
+
+    // ---------- platine ----------
+    const dHead = h('div', { class: 'duo-head' },
+      h('span', { class: 'l' }, 'MOITIÉ 1'),
+      h('span', { class: 't' }, 'PLATINE A'),
+      h('span', { class: 'st' }, 'CHARGÉ'));
+    const dBody = h('div', { class: 'duo-body' });
+    const cv = h('canvas', { class: 'duo-cv' });
+    const wave = h('div', { class: 'duo-wave' }, cv,
+      h('div', { class: 'wlab' }, 'PLATINE A'),
+      h('div', { class: 'wsub' }, 'AUCUN MORCEAU'),
+      h('div', { class: 'wpos' }, '—'));
+    const wsub = wave.querySelector('.wsub');
+    const dTime = h('div', { class: 'duo-time' },
+      h('span', { class: 'g' }, '0:00.0'), h('span', { class: 's' }, '/ 0:00'),
+      h('span', { class: 'sp' }), h('span', { class: 'b' }, '— BPM'));
+    const tG = dTime.querySelector('.g'), tS = dTime.querySelector('.s'), tB = dTime.querySelector('.b');
+    const bPlay = h('button', { class: 'duo-btn' }, '▶ PLAY');
+    const bCue = h('button', { class: 'duo-btn' }, 'CUE');
+    const bSync = h('button', { class: 'duo-btn' }, 'SYNC');
+    const bLoad = h('button', { class: 'duo-btn' }, 'CHARGER');
+    const file = h('input', { type: 'file', accept: 'audio/*', style: 'display:none' });
+    const row = h('div', { class: 'duo-row' }, bPlay, bCue, bSync, bLoad);
+    press(bPlay, { tap: () => { if (TB.dj && TB.dj.on) TB.dj.play(0); }, tip: 'LECTURE / PAUSE DE LA PLATINE A' });
+    press(bCue, { tap: () => { if (TB.dj && TB.dj.on) TB.dj.cue(0); }, tip: 'RETOUR AU CUE' });
+    press(bSync, { tap: () => { if (TB.dj && TB.dj.on) TB.dj.sync(0); }, tip: 'SYNC : LA PLATINE A SUIT LE MAÎTRE' });
+    press(bLoad, { tap: () => file.click(), tip: 'CHARGER UN MORCEAU DANS LA PLATINE A' });
+    file.addEventListener('change', async () => {
+      const f = file.files && file.files[0]; if (!f) return;
+      bLoad.textContent = '…';
+      try {
+        const r = await TB.dj.load(0, await f.arrayBuffer(), f.name.replace(/\.[^.]+$/, ''));
+        toast('PLATINE A · ' + f.name + (r && r.bpm ? ' · ' + Math.round(r.bpm * 10) / 10 + ' BPM' : ''));
+      } catch (e) { toast('CHARGEMENT IMPOSSIBLE : ' + e.message); }
+      bLoad.textContent = 'CHARGER'; refresh();
+    });
+    const pitch = h('input', { type: 'range', min: '-8', max: '8', step: '.1', value: '0', 'aria-label': 'Pitch platine A' });
+    const vol = h('input', { type: 'range', min: '0', max: '1', step: '.01', value: '1', 'aria-label': 'Volume platine A' });
+    pitch.addEventListener('input', () => { if (TB.dj && TB.dj.on) TB.dj.pitch(0, +pitch.value / 100); });
+    vol.addEventListener('input', () => { if (TB.dj && TB.dj.on) TB.dj.vol(0, +vol.value); });
+    const sliders = h('div', { class: 'duo-sliders' },
+      h('div', { class: 'duo-sl' }, h('label', {}, 'PITCH'), pitch),
+      h('div', { class: 'duo-sl' }, h('label', {}, 'VOLUME'), vol));
+    dBody.append(wave, dTime, row, sliders, file);
+    deck.append(dHead, dBody);
+    const dOff = h('div', { class: 'duo-off' }, 'PLATINE A COUPÉE · RÉGLAGES › DÉVELOPPEUR');
+    deck.append(dOff); dOff.style.display = 'none';
+
+    // ---------- matrice ----------
+    const mHead = h('div', { class: 'duo-head' },
+      h('span', { class: 'l' }, 'MOITIÉ 2'),
+      h('span', { class: 't' }, 'MATRICE'),
+      h('span', { class: 'st' }, '8 × 8'));
+    const mBody = h('div', { class: 'duo-matrix' });
+    const head = h('div', { class: 'duo-mat-head' }, h('span', {}));
+    const cols = [];
+    for (let k = 0; k < N; k++) {
+      const b = h('button', { class: 'c', 'aria-label': 'Lancer la scène ' + (k + 1) }, String(k + 1));
+      press(b, { tap: () => lancerScene(k), long: () => toast('SCÈNE ' + (k + 1) + ' : TOUCHER POUR LANCER LES MOTIFS DE LA COLONNE') });
+      cols.push(b); head.append(b);
+    }
+    const cellsBox = h('div', { class: 'duo-cells' });
+    const cells = [];
+    for (let i = 0; i < N; i++) {
+      cellsBox.append(h('div', { class: 'duo-rl' }, 'T' + (i + 1)));
+      const rowC = [];
+      for (let k = 0; k < N; k++) {
+        const c = h('button', { class: 'duo-cell', 'aria-label': 'T' + (i + 1) + ' mémoire ' + (k + 1) });
+        press(c, { tap: () => charger(i, k), long: () => ranger(i, k), tip: 'T' + (i + 1) + ' · MÉMOIRE ' + (k + 1) + ' : TOUCHER = JOUER, APPUI LONG = ENREGISTRER' });
+        rowC.push(c); cellsBox.append(c);
+      }
+      cells.push(rowC);
+    }
+    const bScene = h('button', { class: 'duo-btn' }, '▶ SCÈNE 1');
+    const bStop = h('button', { class: 'duo-btn' }, 'STOP');
+    const bRand = h('button', { class: 'duo-btn' }, 'ALÉATOIRE');
+    let scene = -1;
+    press(bScene, { tap: () => lancerScene(scene), tip: 'LANCER LA SCÈNE SÉLECTIONNÉE' });
+    press(bStop, { tap: () => { if (TB.stop) TB.stop(); toast('STOP'); }, tip: 'ARRÊTER LE SÉQUENCEUR' });
+    press(bRand, { tap: () => { if (TB.random) { TB.random.full(0); toast('T1 ALÉATOIRE'); refresh(); } }, tip: 'NOUVEAU MOTIF ALÉATOIRE SUR T1' });
+    const tools = h('div', { class: 'duo-tools' }, bScene, bStop, bRand);
+    mBody.append(head, cellsBox, tools);
+    matrix.append(mHead, mBody);
+    const mOff = h('div', { class: 'duo-off' }, 'MATRICE COUPÉE · RÉGLAGES › DÉVELOPPEUR');
+    matrix.append(mOff); mOff.style.display = 'none';
+
+    // ---------- actions matrice ----------
+    function charger(i, k) {
+      if (!TB.motif) return;
+      if (TB.motif.load(i, k)) { TB.save(); CTRL.syncFromPattern(); toast('T' + (i + 1) + ' ← M' + (k + 1)); }
+      else toast('M' + (k + 1) + ' VIDE · APPUI LONG POUR ENREGISTRER');
+      refresh();
+    }
+    function ranger(i, k) {
+      if (!TB.motif) return;
+      TB.motif.store(i, k); TB.save();
+      toast('T' + (i + 1) + ' → M' + (k + 1));
+      refresh();
+    }
+    function lancerScene(k) {
+      if (!TB.motif) return;
+      scene = k; bScene.textContent = '▶ SCÈNE ' + (k + 1);
+      let n = 0;
+      for (let i = 0; i < N; i++) { const g = TB.motif.get(i); if (g.slots[k] && TB.motif.load(i, k)) n++; }
+      if (n) { TB.save(); CTRL.syncFromPattern(); toast('SCÈNE ' + (k + 1) + ' · ' + n + ' PISTE' + (n > 1 ? 'S' : '')); }
+      else toast('SCÈNE ' + (k + 1) + ' VIDE');
+      refresh();
+    }
+
+    // ---------- mise à jour ----------
+    let last = '', lastWf = '', t0 = 0;
+    function refresh() {
+      const dOn = actif('deck') && TB.dj && TB.dj.on;
+      dHead.querySelector('.st').textContent = dOn ? 'CHARGÉ' : 'COUPÉ';
+      dHead.querySelector('.st').classList.toggle('off', !dOn);
+      dBody.style.display = dOn ? '' : 'none'; dOff.style.display = dOn ? 'none' : '';
+
+      const mOn = actif('matrix');
+      mHead.querySelector('.st').textContent = mOn ? '8 × 8' : 'COUPÉ';
+      mHead.querySelector('.st').classList.toggle('off', !mOn);
+      mBody.style.display = mOn ? '' : 'none'; mOff.style.display = mOn ? 'none' : '';
+
+      if (mOn && TB.motif) {
+        const gs = []; let sig = '';
+        for (let i = 0; i < N; i++) {
+          const g = TB.motif.get(i); gs.push(g);
+          sig += g.slot + ':' + g.slots.slice(0, N).map((x) => x ? (x.len + '.' + x.notes) : '-').join(',') + '|';
+        }
+        if (sig !== last) {
+          last = sig;
+          for (let i = 0; i < N; i++) for (let k = 0; k < N; k++) {
+            const c = cells[i][k], s = gs[i].slots[k];
+            c.classList.toggle('on', !!s);
+            c.classList.toggle('cur', !!s && gs[i].slot === k);
+            c.textContent = s ? (k + 1) : '';
+            c.title = 'T' + (i + 1) + ' · M' + (k + 1) + (s ? ' · ' + s.notes + ' NOTE' + (s.notes > 1 ? 'S' : '') : ' · VIDE');
+          }
+          cols.forEach((b, k) => b.classList.toggle('cur', k === scene));
+        }
+      }
+      if (dOn) {
+        const D = TB.dj.deck(0), I = TB.dj.info(0);
+        const wf = D.wf ? [D.n, D.wf.length, D.wf[0], D.wf[D.wf.length - 1]].join('|') : '';
+        if (wf !== lastWf) { lastWf = wf; draw(); }
+        wsub.textContent = D.n ? (D.name || 'MORCEAU') + ' · ' + (D.bpm ? Math.round(D.bpm * 10) / 10 + ' BPM' : 'TEMPO ?') : 'AUCUN MORCEAU';
+        tG.textContent = I ? fmt(I.pos) : '0:00.0';
+        tS.textContent = '/ ' + (D.n ? fmt(D.dur) : '0:00');
+        tB.textContent = (D.bpm ? (Math.round(D.bpm * 10) / 10) + ' BPM' : '— BPM') + (D.src === 4 ? ' · TAMBOUR VINYLE' : D.src === 3 ? ' · TAMBOUR' : '');
+        bPlay.classList.toggle('on', !!D.play);
+        bPlay.textContent = D.play ? '❚❚ PAUSE' : '▶ PLAY';
+        bSync.classList.toggle('on', !!D.sync);
+        draw();
+      }
+    }
+
+    function draw() {
+      const D = TB.dj && TB.dj.on ? TB.dj.deck(0) : null;
+      const r = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+      const W = Math.max(1, Math.round(r.width * dpr)), H = Math.max(1, Math.round(r.height * dpr));
+      if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+      const g = cv.getContext('2d'); if (!g) return;
+      g.clearRect(0, 0, W, H);
+      g.strokeStyle = 'rgba(143,216,194,.12)'; g.lineWidth = 1;
+      for (let x = 0; x < W; x += 8 * dpr) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+      const wf = D && D.wf;
+      if (wf && wf.length) {
+        const n = Math.min(600, Math.floor(W / dpr));
+        g.fillStyle = '#5da28d';
+        for (let i = 0; i < n; i++) {
+          const v = Math.abs(wf[Math.floor(i / n * wf.length)] || 0), h = Math.max(1, v * H * 0.46);
+          g.fillRect(i * dpr, H / 2 - h, Math.max(1, dpr), h * 2);
+        }
+      } else {
+        g.strokeStyle = '#E8A33D'; g.lineWidth = 1.5 * dpr;
+        g.beginPath();
+        for (let x = 0; x <= W; x += 3 * dpr) {
+          const y = H / 2 + Math.sin(x / (18 * dpr)) * H * .16 + Math.sin(x / (7 * dpr)) * H * .04;
+          x ? g.lineTo(x, y) : g.moveTo(x, y);
+        }
+        g.stroke();
+      }
+      const I = D && TB.dj.info(0);
+      if (I && D.dur) {
+        const x = Math.max(0, Math.min(W, I.pos / D.dur * W));
+        g.strokeStyle = '#E8A33D'; g.lineWidth = 2 * dpr;
+        g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke();
+      }
+    }
+
+    function frame(now) {
+      if (now - t0 < 180) return;
+      t0 = now; refresh();
+    }
+    rafraichir = refresh;
+    refresh();
+    return { el, frame, enter: () => { refresh(); setTimeout(draw, 30); }, refresh };
+  }
+
+  return { build, actif, setActif, get on() { return ON; } };
 })();
 
 </script>
@@ -37746,6 +39266,114 @@ const MACKIE_EXT = (() => {
 
 </script>
 <script>
+/* interface/ui-dj-midi.js */
+/* TAMBOUR·5 — interface : TIMECODE PAR MIDI (DJ déporté). L’instance qui JOUE reçoit ici le timecode décodé par une
+ * autre instance (iPad mini sous iOS 9 avec la passerelle « PontMini », ou tout appareil qui parle ce flux).
+ *   · canal 15 (index 14), CC 20–29 : état (q, époque), vitesse 14 bits, position cumulée 28 bits (1/8192 s, décalée
+ *     de 16384 s), horodatage 21 bits (1/4096 s, bouclé sur 512 s et débouclé à la réception) ;
+ *   · chaque paquet complet reconstruit un événement ext et le passe à TB.dj.ext(), exactement comme le décodeur natif
+ *     d’un iPad local. La platine A ou B doit être en VINYLE ou TAMBOUR VINYLE ;
+ *   · case TIMECODE PAR MIDI dans la fenêtre ENTRÉE du DJ, retenue par appareil (STORE « tambour5.djnet »).
+ * Le flux est distinct de la table NRPN de télécommande (CC 6/38/98/99/102/103) : il ne touche ni à CTRL ni à l’apprentissage.
+ * Licence : GPL-3.0 (voir CREDITS.md).
+ */
+const DJMIDI = (() => {
+  'use strict';
+  const CLE = 'tambour5.djnet';
+  const CH = 14;                         // canal MIDI 15 (0-based), le même que la table étendue ; CC 20–29 réservés au timecode
+  const CC = { ETAT: 20, VMSB: 21, VLSB: 22, P0: 23, P1: 24, P2: 25, P3: 26, T0: 27, T1: 28, T2: 29 };
+  const POS_T = 8192, POS_OFF = 16384;   // position : 28 bits, 1/8192 s, décalée de 16384 s
+  const TIME_T = 4096, TIME_MOD = 1 << 21;   // horodatage : 21 bits, 1/4096 s (boucle 512 s)
+  const MASQUE = (1 << 10) - 1;          // 10 champs : état, vitesse×2, position×4, horodatage×3
+  let recu = false;
+  let last = null;                       // dernière trame reçue, pour l’affichage
+  const stat = { recus: 0, perdus: 0 };
+  const rx = { mask: 0, st: 0, vm: 0, vl: 0, pos: [0, 0, 0, 0], tm: [0, 0, 0], epN: -1, ep: 0, base: 0, prevRaw: null, wrap: 0, prevUnw: null };
+
+  function rreset() { rx.mask = 0; rx.prevRaw = null; rx.wrap = 0; rx.prevUnw = null; rx.epN = -1; }
+  function commit() {
+    const vn = (rx.vm << 7) | rx.vl;
+    const pn = rx.pos[0] | (rx.pos[1] << 7) | (rx.pos[2] << 14) | (rx.pos[3] << 21);
+    const raw = rx.tm[0] | (rx.tm[1] << 7) | (rx.tm[2] << 14);
+    const epN = (rx.st >> 3) & 15;
+    if (epN !== rx.epN) {
+      // nouvelle capture côté émetteur : nouvelle base de temps et nouvelle époque pour le worklet
+      rx.epN = epN; rx.ep = (rx.ep + 1) >>> 0; rx.base = performance.now() / 1000;
+      rx.prevRaw = null; rx.wrap = 0; rx.prevUnw = null;
+    }
+    if (rx.prevRaw != null) {
+      const d = raw - rx.prevRaw;
+      if (d < -(TIME_MOD >> 1)) rx.wrap += TIME_MOD;
+      else if (d > (TIME_MOD >> 1)) rx.wrap -= TIME_MOD;
+    }
+    rx.prevRaw = raw;
+    const unw = raw + rx.wrap;
+    if (rx.prevUnw != null && unw <= rx.prevUnw) { stat.perdus++; return; }   // paquet ancien ou doublon
+    rx.prevUnw = unw;
+    const q = (rx.st >> 1) & 3, v = (vn / 16383) * 8 - 4;
+    const e = {
+      v, q: q > 2 ? 0 : q, hz: 0, lev: 0,
+      position: pn / POS_T - POS_OFF,
+      hostTime: (rx.base + unw / TIME_T) * 1000, sr: 48000, epoch: rx.ep
+    };
+    stat.recus++;
+    try { TB.dj.ext(e); } catch (err) { /* une trame imparfaite ne bloque jamais la réception */ }
+    last = { v: e.v, q: e.q, position: e.position, at: performance.now() };
+  }
+  // appelée par NET.recv avant la table étendue : true = message pris (même s’il est incomplet, c’est un CC du flux)
+  function recv(data) {
+    if (!recu || !data || data.length < 3) return false;
+    if ((data[0] & 0xF0) !== 0xB0 || (data[0] & 15) !== CH) return false;
+    const n = data[1] | 0, v = data[2] | 0;
+    let bit = -1;
+    if (n === CC.ETAT) { rx.st = v; bit = 0; }
+    else if (n === CC.VMSB) { rx.vm = v; bit = 1; }
+    else if (n === CC.VLSB) { rx.vl = v; bit = 2; }
+    else if (n === CC.P0) { rx.pos[0] = v; bit = 3; }
+    else if (n === CC.P1) { rx.pos[1] = v; bit = 4; }
+    else if (n === CC.P2) { rx.pos[2] = v; bit = 5; }
+    else if (n === CC.P3) { rx.pos[3] = v; bit = 6; }
+    else if (n === CC.T0) { rx.tm[0] = v; bit = 7; }
+    else if (n === CC.T1) { rx.tm[1] = v; bit = 8; }
+    else if (n === CC.T2) { rx.tm[2] = v; bit = 9; }
+    if (bit < 0) return false;
+    rx.mask |= 1 << bit;
+    if (n === CC.T2) {
+      const ok = rx.mask === MASQUE; rx.mask = 0;
+      if (ok) commit();
+    }
+    return true;
+  }
+
+  function texteRecu() {
+    if (!recu) return 'RÉCEPTION COUPÉE · la platine reste sur son entrée audio locale';
+    const age = last ? (performance.now() - last.at) / 1000 : null;
+    return 'RÉCEPTION ACTIVE · ' + stat.recus + ' PAQUETS' + (age == null ? ' · EN ATTENTE DU PONT' : age < 2 ? ' · FLUX EN COURS' : ' · DERNIER PAQUET IL Y A ' + Math.round(age) + ' S');
+  }
+  function setRecu(on) {
+    recu = !!on;
+    try { STORE.ecrireTexte(CLE, recu ? 'oui' : 'non'); } catch (e) { /* stockage absent */ }
+    try { TB.dj.setNetExt(recu); } catch (e) { /* moteur absent */ }
+    if (recu) rreset();
+  }
+  function reglages() {
+    const st = UI.h('div', { class: 'pop-s djm-rx' }, texteRecu());
+    const sw = UI.seg(['NON', 'OUI'], recu ? 1 : 0, (v) => { setRecu(!!v); st.textContent = texteRecu(); });
+    const t = setInterval(() => { if (!st.isConnected) { clearInterval(t); return; } st.textContent = texteRecu(); }, 500);
+    return UI.h('div', { class: 'djm-reg' },
+      UI.h('div', { class: 'pop-row' }, UI.h('span', { class: 'pop-s' }, 'TIMECODE PAR MIDI · REÇU ICI'), sw), st,
+      UI.h('div', { class: 'pop-s' }, 'OUI : cet iPad joue la platine A ou B en VINYLE / TAMBOUR VINYLE avec le timecode décodé ailleurs (passerelle iPad mini « PontMini ») et envoyé par MIDI réseau. Aucune entrée audio locale n’est ouverte. NON : entrée audio locale comme avant. LE PONT DOIT ENVOYER SUR LE CANAL 15, CC 20–29.'));
+  }
+  function boot() {
+    let on = false; try { on = STORE.lireTexte(CLE) === 'oui'; } catch (e) { /* rien */ }
+    recu = on;
+    try { TB.dj.setNetExt(on); } catch (e) { /* rien */ }
+  }
+  return { boot, recv, setRecu, reglages, get recu() { return recu; } };
+})();
+
+</script>
+<script>
 /* interface/ui-link.js */
 /* TAMBOUR·5 — interface : LINK TAMBOUR (v9, liaison directe entre iPad TAMBOUR).
  *
@@ -37755,12 +39383,13 @@ const MACKIE_EXT = (() => {
  * TAMBOUR utilise donc son propre transport de session : Bonjour + UDP unicast
  * (TambourLinkLocal.swift), qui ne demande que l'autorisation « Réseau local ».
  *
- * La page montre le mode exclusif OFF · LINK · MIDI SEND · MIDI RECEIVE ; en LINK, le rôle
+ * La page montre la SYNCHRO : OFF · LINK · MIDI (TAMBOUR suit l'horloge MIDI reçue). En LINK, le rôle
  * MAÎTRE/ESCLAVE et les appareils connectés. LINK partage le tempo, une grille à 16 temps et le départ/arrêt.
- * [RÔLE MAÎTRE / ESCLAVE] Dans l'application, le rôle explicite décide de tout : le MAÎTRE
- * donne le tempo et commande TOUJOURS le départ et l'arrêt ; l'ESCLAVE reçoit ces trois
- * informations et ne décide pas. SYNC START/STOP n'est plus qu'un verrou de l'ancien mode
- * automatique (bancs d'essai sans ST.syncRole) : il n'est pas nécessaire en rôle explicite.
+ * [RÔLE MAÎTRE / ESCLAVE] En LINK, le rôle explicite décide de tout : le MAÎTRE donne le tempo et
+ * commande TOUJOURS le départ et l'arrêt ; l'ESCLAVE reçoit ces trois informations et ne décide pas.
+ * SYNC START/STOP n'est plus qu'un verrou de l'ancien mode automatique (bancs d'essai sans ST.syncRole).
+ * [HORLOGE MIDI] L'émission et la réception d'horloge MIDI sont une route indépendante de la SYNCHRO
+ * (elle ne change jamais qui pilote TAMBOUR) ; seule la SYNCHRO MIDI suit l'horloge reçue.
  *
  * [VERROU RAPIDE] La grille suit le iPad en lecture qui a lancé la session (référence
  * annoncée dans chaque message, la plus petite en cas de démarrages simultanés). Quand CE
@@ -37779,7 +39408,7 @@ const MACKIE_EXT = (() => {
  * par blocs. Le décalage (ms) reste le réglage fin d'une différence de sortie audio.
  * Sur PC (Chrome), le module natif n'existe pas : LINK reste « indisponible ici ».
  * Réglages : RÉGLAGES › SYNCHRO. Le voyant de l'afficheur BPM montre toujours le mode actif
- * (OFF, LINK et le nombre d'appareils, MIDI SEND ou MIDI RECV).
+ * (OFF, LINK et le nombre d'appareils, ou MIDI).
  * Licence : GPL-3.0 (voir CREDITS.md).
  */
 const LINK = (() => {
@@ -37789,7 +39418,7 @@ const LINK = (() => {
   // d'essai qui exécutent ce seul module sans interface ni état ST.
   const modeActif = () => (typeof ST !== 'undefined' && typeof ST.syncMode === 'string') ? ST.syncMode : 'link';
   // [SYNCHRO · RÔLE] 'master' / 'slave' dans l'application ; 'auto' seulement pour ces anciens bancs.
-  // Le rôle est commun à MIDI et LINK : le maître donne le tempo et la lecture, l'esclave suit.
+  // Le rôle est celui de LINK : le maître donne le tempo et la lecture, l'esclave suit.
   const roleActif = () => {
     if (typeof ST === 'undefined' || ST.syncRole == null) return 'auto';
     return ST.syncRole === 'slave' ? 'slave' : 'master';
@@ -38290,19 +39919,20 @@ const LINK = (() => {
     // texte court pour le voyant de l'afficheur BPM : le mode actif est toujours visible.
     get badge() {
       if (modeActif() === 'link') { const s = L.st; return 'LINK ' + (L.on && s && s.enabled ? (s.peers | 0) : 0); }
-      return { 'midi-send': 'MIDI SEND', 'midi-receive': 'MIDI RECV' }[modeActif()] || 'OFF';
+      return modeActif() === 'midi' ? 'MIDI' : 'OFF';
     }
   };
 })();
 
-// [SYNCHRO] un seul gestionnaire change réellement d'autorité : il coupe LINK et l'horloge MIDI,
-// attend l'arrêt de l'ancien transport, puis active le nouveau. Les demandes sont sérialisées et
-// une demande plus récente rend caduque une activation qui n'a pas encore commencé.
+// [SYNCHRO] un seul gestionnaire change réellement d'autorité (OFF · LINK · MIDI) : il coupe LINK
+// et le suivi de l'horloge MIDI, attend l'arrêt de l'ancien transport, puis active le nouveau.
+// L'émission d'horloge MIDI (route indépendante) n'est jamais coupée par un changement de synchro.
+// Les demandes sont sérialisées et une demande plus récente rend caduque une activation non commencée.
 const SYNCHRO = (() => {
   let generation = 0, chaine = Promise.resolve(), initialise = false;
   const LETAT = { error: '' };
-  const modes = typeof MODES_SYNCHRO !== 'undefined' ? MODES_SYNCHRO : ['off', 'link', 'midi-send', 'midi-receive'];
-  const noms = typeof NOMS_SYNCHRO !== 'undefined' ? NOMS_SYNCHRO : { off: 'OFF', link: 'LINK', 'midi-send': 'MIDI SEND', 'midi-receive': 'MIDI RECEIVE' };
+  const modes = typeof MODES_SYNCHRO !== 'undefined' ? MODES_SYNCHRO : ['off', 'link', 'midi'];
+  const noms = typeof NOMS_SYNCHRO !== 'undefined' ? NOMS_SYNCHRO : { off: 'OFF', link: 'LINK', midi: 'MIDI' };
   const valide = (m) => typeof modeSynchroValide === 'function' ? modeSynchroValide(m) : modes.includes(m);
   async function quiescer() {
     // Pendant l'arrêt, plus aucun mode n'est autorisé : un message MIDI entrant ne doit pas
@@ -38313,7 +39943,6 @@ const SYNCHRO = (() => {
     try { TB.sync.set('midi', false); } catch (e) { /* rien */ }
     try { TB.sync.set('link', false); } catch (e) { /* rien */ }
     try { if (typeof MIDI !== 'undefined' && MIDI.couperSuivi) MIDI.couperSuivi(); } catch (e) { /* rien */ }
-    try { if (typeof MIDI !== 'undefined' && MIDI.clockOutStop) MIDI.clockOutStop(true); } catch (e) { /* rien */ }
     try { await LINK.setEnabled(false); } catch (e) { /* le transport est déjà réputé arrêté */ }
   }
   async function appliquer(mode, g) {
@@ -38322,18 +39951,15 @@ const SYNCHRO = (() => {
     // Une autre demande est arrivée pendant l'arrêt : elle établira le mode final.
     if (g !== generation) return true;
     ST.syncMode = mode;
-    if (mode === 'midi-send') ST.syncRole = 'master';
-    else if (mode === 'midi-receive') ST.syncRole = 'slave';
+    // SYNCHRO MIDI : TAMBOUR suit l'horloge reçue ; on active la réception d'horloge pour que le mode
+    // fonctionne (l'émission reste indépendante et n'est pas modifiée).
+    if (mode === 'midi') ST.clockIn = 1;
     try { CTRL.saveUI(); } catch (e) { /* stockage indisponible */ }
     try {
       if (typeof MIDI !== 'undefined' && MIDI.rafraichirSuivi) MIDI.rafraichirSuivi();
       if (mode === 'link') {
         const ok = await LINK.setEnabled(true);
         if (!ok) { LETAT.error = LINK.err || 'LINK INDISPONIBLE'; }
-      } else if (mode === 'midi-send') {
-        if (typeof MIDI !== 'undefined' && MIDI.clockOutRefresh) MIDI.clockOutRefresh();
-      } else if (mode === 'midi-receive') {
-        /* le moteur suit déjà l'horloge MIDI autorisée par rafraichirSuivi() */
       }
       CTRL.emit('sync');
       return !LETAT.error;
@@ -38357,18 +39983,12 @@ const SYNCHRO = (() => {
     });
     return chaine;
   }
-  // [SYNCHRO · RÔLE] changer le rôle sans couper LINK ; pour MIDI, SEND/RECEIVE changent avec le rôle.
+  // [SYNCHRO · RÔLE] changer le rôle pour LINK sans couper la session ; sans effet hors LINK.
   function setRole(role) {
     if (role !== 'master' && role !== 'slave') return Promise.resolve(false);
     ST.syncRole = role;
     try { CTRL.saveUI(); } catch (e) { /* stockage indisponible */ }
-    const mode = ST.syncMode;
-    if (mode === 'midi-send' || mode === 'midi-receive') {
-      const voulu = role === 'master' ? 'midi-send' : 'midi-receive';
-      if (mode === voulu) { try { CTRL.emit('sync'); } catch (e) { /* rien */ } return Promise.resolve(true); }
-      return setMode(voulu);
-    }
-    if (mode === 'link') { try { LINK.tick(); } catch (e) { /* rien */ } }
+    if (ST.syncMode === 'link') { try { LINK.tick(); } catch (e) { /* rien */ } }
     try { CTRL.emit('sync'); } catch (e) { /* rien */ }
     return Promise.resolve(true);
   }
@@ -38398,9 +40018,9 @@ setTimeout(() => { if (typeof SYNCHRO !== 'undefined') SYNCHRO.init(); }, 1500);
 /* TAMBOUR·5 — BANC D'ESSAI AUDIO (RÉGLAGES › DÉVELOPPEUR)
  *
  * Affiche la fréquence, le tampon et les latences RÉELLEMENT accordés par iOS/WebKit.
- * Sur iPad, Web Audio ne permet ni de choisir la fréquence ni la taille du tampon :
- * le système décide. Le banc ne propose donc plus de valeurs manuelles ; il lit et
- * vérifie la cohérence entre le contexte Web Audio et la sortie native.
+ * Le graphe Web Audio est fixé à 48 000 Hz (identique sur tous les iPad) ; le tampon est
+ * demandé en échantillons dans RÉGLAGES › AUDIO et iOS/WebKit décide de la valeur accordée.
+ * Le banc lit et vérifie la cohérence entre le contexte Web Audio et la sortie native.
  *
  * Licence : GPL-3.0 (voir CREDITS.md).
  */
@@ -38430,9 +40050,9 @@ const AUDIOTEST = (() => {
       const i = UI.tamponInfo || {};
       const R = {
         format: 'tambour5-audio-test', version: 2, date: new Date().toISOString(),
-        // [FRÉQUENCE · TAMPON] seule la préférence de latence est demandée ; la fréquence et la taille
-        // réelles sont celles que iOS/WebKit accordent et se lisent dans « tampon » et « contexte ».
-        demande: { mode: TB.latency.get(), ms: i.demande != null ? i.demande : null },
+        // [FRÉQUENCE · TAMPON] graphe fixé à 48 000 Hz ; le tampon est demandé en échantillons et la valeur
+        // réellement accordée par iOS/WebKit se lit dans « tampon » et « contexte ».
+        demande: { frames: i.demandeFrames != null ? i.demandeFrames : null, ms: i.demande != null ? i.demande : null },
         tampon: UI.tamponInfo || null,
         contexte: c ? { frequence: c.sampleRate, etat: c.state, latenceBaseMs: c.baseLatency ? +(c.baseLatency * 1000).toFixed(1) : null, latenceSortieMs: c.outputLatency ? +(c.outputLatency * 1000).toFixed(1) : null } : null,
         qualite: TB.qualite ? TB.qualite.idx() : null,
@@ -38450,12 +40070,12 @@ const AUDIOTEST = (() => {
       const base = c && c.baseLatency ? ms(c.baseLatency * 1000) : '—';
       const sort = c && c.outputLatency ? ms(c.outputLatency * 1000) : '—';
       const ecart = ctxFreq && sortie && ctxFreq !== sortie ? ' · ÉCART : WEB AUDIO ' + ctxFreq + ' HZ ≠ SORTIE ' + sortie + ' HZ' : '';
-      const s = 'RÉEL · TAMPON ' + obtenu + ' · BASE ' + base + ' · SORTIE ' + sort + ecart;
+      const s = 'RÉEL · ' + (i && i.demandeFrames != null ? 'DEMANDÉ ' + i.demandeFrames + ' ÉCH. · ' : '') + 'TAMPON ' + obtenu + ' · BASE ' + base + ' · SORTIE ' + sort + ecart;
       if (detail.textContent !== s) detail.textContent = s;
     });
     return [
       K.line('RÉEL', detail),
-      h('p', { class: 'rnote' }, 'LA FRÉQUENCE ET LA TAILLE DU TAMPON SONT IMPOSÉES PAR iOS/WebKit : L’APP LIT LES VALEURS RÉELLES ET S’Y ADAPTE. SEUL LE MODE DE LATENCE (RÉGLAGES › AUDIO) EST TRANSMIS COMME PRÉFÉRENCE.'),
+      h('p', { class: 'rnote' }, 'LE GRAPHE WEB AUDIO EST FIXÉ À 48 000 Hz (RÉÉCHANTILLONNÉ PAR WEBKIT SI LA SORTIE DIFFÈRE). LE TAMPON EST DEMANDÉ EN ÉCHANTILLONS DANS RÉGLAGES › AUDIO : iOS/WebKit DÉCIDE ET L’APP LIT LA VALEUR RÉELLE (TAMPON OBTENU, SORTIE, LATENCES).'),
       K.line('MESURE', K.btn('TEST 10 S', mesure), K.btn('COPIER LE RAPPORT', rapport), K.btn('PAGE AUTONOME', () => { location.href = 'audiotester.html'; }), etat),
       h('p', { class: 'rnote' }, 'LE TEST MESURE LES NOTES EN RETARD ET LES TROUS. IL NE CHANGE AUCUN RÉGLAGE. UN ÉCART EST SIGNALÉ SI LE CONTEXTE WEB AUDIO ET LA SORTIE NATIVE N’ONT PAS LA MÊME FRÉQUENCE.')
     ];
@@ -39253,11 +40873,11 @@ const DEV = (() => {
           + ' · RTT ' + n(d.rttMs, ' ms') + ' · DÉCALAGE HORLOGE ' + n(d.clockMs, ' ms')
           + ' · ÉCART DE PHASE ' + n(d.phaseMs, ' ms') + ' · RECONNEXIONS ' + d.reconnections
           + ' · REJETÉS ' + d.rejected + ' (DOUBLONS ' + d.duplicates + ', ANCIENS ' + d.outOfOrder + ')';
-      } else if (mode === 'MIDI RECEIVE' && typeof MIDI !== 'undefined') {
-        t = 'MIDI RECEIVE · SOURCE ' + (MIDI.syncSource || 'EN ATTENTE')
-          + ' · ÂGE DERNIÈRE IMPULSION ' + n(MIDI.syncLockAge, ' ms');
-      } else if (mode === 'MIDI SEND') t = 'MIDI SEND · HORLOGE ÉMISE';
-      else t = mode + ' · AUCUNE SYNCHRO ACTIVE';
+      } else if (mode === 'MIDI' && typeof MIDI !== 'undefined') {
+        t = 'MIDI · SOURCE ' + (MIDI.syncSource || 'EN ATTENTE')
+          + ' · ÂGE DERNIÈRE IMPULSION ' + n(MIDI.syncLockAge, ' ms')
+          + ' · HORLOGE ENVOI ' + (ST.clockOut ? 'OUI' : 'NON') + ' · RÉCEPTION ' + (ST.clockIn ? 'OUI' : 'NON');
+      } else t = mode + ' · AUCUNE SYNCHRO ACTIVE · HORLOGE ENVOI ' + (ST.clockOut ? 'OUI' : 'NON');
       if (syncDiag.textContent !== t) syncDiag.textContent = t;
     });
     const jl = h('pre', { class: 'dev-res dev-journal' });

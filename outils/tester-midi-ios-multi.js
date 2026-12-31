@@ -58,10 +58,9 @@ vm.runInContext(src, ctx, { filename: 'midi-ios.js' });
   assert.strictEqual(envois.length, 1);
   assert.strictEqual(envois[0].deviceName, 'SMC-Mixer 2');
   assert.strictEqual(envois[0].deviceNumber, 2);
-  // Un numéro de source inconnu ne doit jamais faire tomber le message dans le vide :
-  // repli sur la dernière entrée ouverte avec écouteur, comme avant le fork.
+  // Un message d'une source inconnue ne doit pas être attribué arbitrairement à un autre appareil.
+  const avant = JSON.stringify(recus);
   ev(99, [0x90, 1, 1]);
-  assert.deepStrictEqual(recus[2].slice(-1), [[0x90, 1, 1]], 'repli sur la dernière entrée ouverte');
-  assert.deepStrictEqual(recus[0].slice(-1), [[0xF0, 0x7D, 0x54, 0x4D, 0x43, 0x31, 0x3D, 0x31, 0xF7]], 'le Pi reste intact');
+  assert.strictEqual(JSON.stringify(recus), avant);
   console.log('✓ pont MIDI iOS : Pi + deux SMC-Mixer ouverts ensemble, attribution par entrée et sortie par nom');
 })().catch((e) => { console.error(e); process.exit(1); });

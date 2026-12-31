@@ -37,6 +37,7 @@ const suites = [
   ['midi', ['outils/tester-midi.js']],
   ['pont MIDI iOS (paquets CoreMIDI, START/STOP avec l’horloge)', ['outils/tester-midi-ios.js']],
   ['pont MIDI iOS — deux SMC-Mixer de même nom', ['outils/tester-midi-ios-doublon.js']],
+  ['MIDI natif — réception CoreMIDI (refCon de la connexion)', ['outils/tester-midi-natif-reception.js']],
   ['Mackie étendu (codec SysEx, rejeu des commandes du nouveau pupitre)', ['outils/tester-mackie-ext.js']],
   ['Mackie étendu + SMC-Mixer (Pi et deux SMC reçus ensemble sur le pont natif)', ['outils/tester-mackie-reception.js']],
   ['timecode DJ par MIDI', ['outils/tester-dj-midi.js']],

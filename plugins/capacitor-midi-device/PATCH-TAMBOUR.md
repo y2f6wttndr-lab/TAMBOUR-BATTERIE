@@ -47,6 +47,12 @@ Le plugin iOS local étend aussi la gestion des entrées et des sorties :
   plus échanger le Pi et un SMC après un rebranchement ;
 - les horodatages CoreMIDI sont convertis en millisecondes pour le pont
   JavaScript.
+- [réception] le callback CoreMIDI lit le contexte dans `srcConnRefCon`
+  (troisième paramètre de `MIDIReadProc`, celui de `MIDIPortConnectSource`) et
+  non dans `readProcRefCon` (créé avec `nil`). Lire le mauvais pointeur
+  abandonnait chaque paquet entrant : TAMBOUR pilotait le SMC (pages, lecture,
+  voyants) mais ne recevait plus aucune commande du boîtier. Le test
+  `outils/tester-midi-natif-reception.js` verrouille ce point.
 
 Les parties Android et web, le pont JavaScript du paquet et la limite d'envoi
 de 256 octets restent inchangés.
@@ -58,3 +64,5 @@ de 256 octets restent inchangés.
   les horodatages CoreMIDI renvoyés par `readTimed`.
 - `scripts/build-ipa.sh` appelle ce test avant la compilation et vérifie le
   module réellement installé avec `outils/verifier-midi-natif.js`.
+- `outils/tester-midi-natif-reception.js` (lancé par `outils/tester.js`)
+  contrôle que le callback d'entrée utilise bien le refCon de la connexion.

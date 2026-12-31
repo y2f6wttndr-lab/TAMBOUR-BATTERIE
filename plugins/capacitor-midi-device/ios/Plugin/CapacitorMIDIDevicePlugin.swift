@@ -221,9 +221,13 @@ public class CapacitorMIDIDevicePlugin: CAPPlugin, CAPBridgedPlugin {
 
   private func createInputPortIfNeeded() -> Bool {
     if inputPort != 0 { return true }
-    let readProc: MIDIReadProc = { packetList, refCon, _ in
-      guard let refCon = refCon else { return }
-      let context = Unmanaged<MIDISourceContext>.fromOpaque(refCon).takeUnretainedValue()
+    // [ENTRÉES] MIDIReadProc reçoit deux références : readProcRefCon (celui du port, ici nil)
+    // et srcConnRefCon (celui donné à MIDIPortConnectSource, c'est-à-dire le contexte de la
+    // source). Lire le premier à la place du second faisait renvoyer chaque paquet entrant
+    // avant tout traitement : le SMC était piloté mais ne pilotait jamais TAMBOUR.
+    let readProc: MIDIReadProc = { packetList, _, sourceConnRefCon in
+      guard let sourceConnRefCon = sourceConnRefCon else { return }
+      let context = Unmanaged<MIDISourceContext>.fromOpaque(sourceConnRefCon).takeUnretainedValue()
       context.plugin?.handleMidiPacketList(packetList, sourceId: context.sourceId)
     }
     let status = MIDIInputPortCreate(

@@ -23672,7 +23672,9 @@ const MIDI = (() => {
   const roleCourant = () => typeof ST === 'undefined' ? 'master' : ST.syncRole === 'slave' ? 'slave' : 'master';
   const horlogeRecueActive = () => typeof ST !== 'undefined' && (ST.clockIn | 0) > 0;
   const horlogeEnvoyeeActive = () => typeof ST !== 'undefined' && !!ST.clockOut && !(syncCourant() === 'midi' && roleCourant() === 'slave');
-  const suitHorloge = () => syncCourant() === 'midi' && roleCourant() === 'slave' && horlogeRecueActive();
+  // Sans MIDI actif (interrupteur OFF ou accès non ouvert), il n'y a aucune horloge à suivre :
+  // le moteur ne doit pas se mettre en attente d'impulsions qui ne peuvent pas arriver.
+  const suitHorloge = () => syncCourant() === 'midi' && roleCourant() === 'slave' && horlogeRecueActive() && M.ok && !M.off;
   const sourceCle = (x) => (x && x.port && x.port.id) || (x && x.key) || (x && x.phys) || '';
   const nomSource = (x) => (x && (x.label || x.name || (x.port && x.port.name))) || sourceCle(x);
   function libererSource() { M.syncSource = ''; M.syncSourceName = ''; M.syncLastPulse = 0; }
@@ -33146,9 +33148,12 @@ const REG = (() => {
           }
           if (s && s.enabled && s.error) st.textContent += ' · ' + String(s.error).toUpperCase();
         } else if (mode === 'midi') {
-          const src = typeof MIDI !== 'undefined' ? (MIDI.syncSourceName || MIDI.syncSource) : '';
-          if (role === 'slave') st.textContent = etat + (!ST.clockIn ? ' · RÉCEPTION HORLOGE NON' : src ? ' · SOURCE VERROUILLÉE' + (src ? ' · ' + src : '') : ' · EN ATTENTE D’UNE IMPULSION');
-          else st.textContent = etat + (!ST.clockOut ? ' · HORLOGE NON ÉMISE' : ' · HORLOGE ÉMISE');
+          if (typeof MIDI !== 'undefined' && !MIDI.actif) st.textContent = etat + ' · MIDI ÉTEINT';
+          else {
+            const src = typeof MIDI !== 'undefined' ? (MIDI.syncSourceName || MIDI.syncSource) : '';
+            if (role === 'slave') st.textContent = etat + (!ST.clockIn ? ' · RÉCEPTION HORLOGE NON' : src ? ' · SOURCE VERROUILLÉE' + (src ? ' · ' + src : '') : ' · EN ATTENTE D’UNE IMPULSION');
+            else st.textContent = etat + (!ST.clockOut ? ' · HORLOGE NON ÉMISE' : ' · HORLOGE ÉMISE');
+          }
         } else st.textContent = etat + ' · AUCUNE SYNCHRO';
         ap.textContent = !LINK.available ? 'APP iPAD SEULEMENT' : !s ? '—' : n === 0 ? 'AUCUN APPAREIL' : n === 1 ? '1 APPAREIL' : n + ' APPAREILS';
         if (s && s.enabled && n) ap.textContent += ' · ' + (s.tempo ? s.tempo.toFixed(2) : '—') + ' BPM · TEMPS ' + (s.phase != null ? (s.phase + 1).toFixed(1) : '—') + ' / ' + LINK.quantum + (s.startStop ? ' · LECTURE PARTAGÉE' : '');
@@ -33162,13 +33167,15 @@ const REG = (() => {
         if (sf !== lastSuivie) { lastSuivie = sf; tSuivie = now; }
         if (rc !== lastRecue) { lastRecue = rc; tRecue = now; }
         const masterMidi = ST.syncMode === 'midi' && ST.syncRole !== 'slave';
+        const midiOn = !!MIDI.actif;
         let t;
-        if (masterMidi) t = now - tRecue < 1200 ? 'IMPULSIONS REÇUES · IGNORÉES (RÔLE MAÎTRE)' : 'IGNORÉE (RÔLE MAÎTRE)';
+        if (!midiOn) t = 'MIDI ÉTEINT';
+        else if (masterMidi) t = now - tRecue < 1200 ? 'IMPULSIONS REÇUES · IGNORÉES (RÔLE MAÎTRE)' : 'IGNORÉE (RÔLE MAÎTRE)';
         else if (!ST.clockIn) t = ST.syncMode === 'midi' ? 'RÉCEPTION NON · SYNCHRO MIDI EN ATTENTE' : 'RÉCEPTION HORLOGE NON';
         else if (ST.syncMode === 'midi') t = now - tSuivie < 1200 ? 'HORLOGE SUIVIE' + (MIDI.syncSourceName ? ' · SOURCE ' + MIDI.syncSourceName : MIDI.syncSource ? ' · SOURCE ' + MIDI.syncSource : '') : 'EN ATTENTE D’HORLOGE';
         else t = now - tRecue < 1200 ? 'HORLOGE REÇUE · IGNORÉE (SYNCHRO ' + (ST.syncMode === 'link' ? 'LINK' : 'OFF') + ')' : 'RÉCEPTION : EN ATTENTE';
         if (clk.textContent !== t) clk.textContent = t;
-        const e = ST.clockOut ? 'OUI · HORLOGE ÉMISE' : (masterMidi ? 'NON · HORLOGE NON ÉMISE' : 'NON');
+        const e = !midiOn ? 'MIDI ÉTEINT' : ST.clockOut ? 'OUI · HORLOGE ÉMISE' : (masterMidi ? 'NON · HORLOGE NON ÉMISE' : 'NON');
         if (envoi.textContent !== e) envoi.textContent = e;
       });
       live.push(() => {
@@ -33181,7 +33188,7 @@ const REG = (() => {
       });
       const rows = [
         line('SYNCHRO', modeSeg, st),
-        h('p', { class: 'rpara' }, 'LA SYNCHRO DÉCIDE QUI PILOTE LE TEMPO ET LE TRANSPORT. OFF : autonome. LINK : Ableton Link (LinkKit) partage tempo, grille et phase ; le rôle MAÎTRE envoie le tempo, le départ et l’arrêt à la session, l’ESCLAVE suit. MIDI : horloge MIDI — le rôle MAÎTRE envoie le départ, 24 impulsions par noire et l’arrêt ; le rôle ESCLAVE reçoit l’horloge d’une source verrouillée et suit son tempo et son transport. Un esclave verrouillé ne peut ni lancer/arrêter la lecture, ni imposer un tempo.'),
+        h('p', { class: 'rpara' }, 'LA SYNCHRO DÉCIDE QUI PILOTE LE TEMPO ET LE TRANSPORT. OFF : autonome. LINK : Ableton Link (LinkKit) partage tempo, grille et phase ; le rôle MAÎTRE envoie le tempo, le départ et l’arrêt à la session, l’ESCLAVE suit. MIDI : horloge MIDI — le rôle MAÎTRE envoie le départ, 24 impulsions par noire et l’arrêt ; le rôle ESCLAVE reçoit l’horloge d’une source verrouillée et suit son tempo et son transport. Un esclave verrouillé ne peut ni lancer/arrêter la lecture, ni imposer un tempo. LE CHOIX DE SYNCHRO MIDI ACTIVE MIDI AUTOMATIQUEMENT.'),
       ];
       if (ST.syncMode === 'link' || ST.syncMode === 'midi') {
         rows.push(line('RÔLE', roleSeg, h('span', { class: 'rnote' }, ST.syncMode === 'midi'
@@ -40296,6 +40303,7 @@ const LINK = (() => {
 const SYNCHRO = (() => {
   let generation = 0, chaine = Promise.resolve(), initialise = false;
   const LETAT = { error: '' };
+  const MIDI_INDISPONIBLE = 'MIDI INDISPONIBLE';
   const modes = typeof MODES_SYNCHRO !== 'undefined' ? MODES_SYNCHRO : ['off', 'link', 'midi'];
   const noms = typeof NOMS_SYNCHRO !== 'undefined' ? NOMS_SYNCHRO : { off: 'OFF', link: 'LINK', midi: 'MIDI' };
   const valide = (m) => typeof modeSynchroValide === 'function' ? modeSynchroValide(m) : modes.includes(m);
@@ -40309,6 +40317,22 @@ const SYNCHRO = (() => {
     try { TB.sync.set('link', false); } catch (e) { /* rien */ }
     try { if (typeof MIDI !== 'undefined' && MIDI.couperSuivi) MIDI.couperSuivi(); } catch (e) { /* rien */ }
     try { await LINK.setEnabled(false); } catch (e) { /* le transport est déjà réputé arrêté */ }
+  }
+  // [SYNCHRO MIDI] l'horloge ne peut fonctionner que si MIDI est actif. Le choix de cette
+  // synchro active donc MIDI automatiquement et le mémorise : un ancien « MIDI OFF » ne doit
+  // plus donner l'illusion d'une synchro réglée alors qu'aucune impulsion ne part ni n'arrive.
+  async function activerMidiSync() {
+    try {
+      if (typeof MIDI === 'undefined' || !MIDI.setEnabled) return false;
+      if (!MIDI.actif) {
+        const ok = await MIDI.setEnabled(true);
+        if (ok) {
+          try { if (typeof STORE !== 'undefined' && STORE.ecrireTexte) STORE.ecrireTexte('tambour5.midi', 'oui'); } catch (e) { /* stockage absent */ }
+        }
+        return !!ok;
+      }
+      return true;
+    } catch (e) { return false; }
   }
   async function appliquer(mode, g) {
     LETAT.error = '';
@@ -40325,6 +40349,9 @@ const SYNCHRO = (() => {
     }
     try { CTRL.saveUI(); } catch (e) { /* stockage indisponible */ }
     try {
+      if (mode === 'midi') {
+        if (!(await activerMidiSync())) LETAT.error = MIDI_INDISPONIBLE;
+      }
       if (typeof MIDI !== 'undefined' && MIDI.rafraichirSuivi) MIDI.rafraichirSuivi();
       if (mode === 'link') {
         const ok = await LINK.setEnabled(true);
@@ -40356,7 +40383,7 @@ const SYNCHRO = (() => {
   }
   // [SYNCHRO · RÔLE] changer le rôle pour LINK (sans couper la session) ou pour MIDI
   // (le rôle bascule alors la route d'horloge : MAÎTRE émet, ESCLAVE reçoit et suit).
-  function setRole(role) {
+  async function setRole(role) {
     if (role !== 'master' && role !== 'slave') return Promise.resolve(false);
     ST.syncRole = role;
     if (ST.syncMode === 'midi') {
@@ -40365,13 +40392,18 @@ const SYNCHRO = (() => {
       ST.clockOut = esclave ? 0 : 1;
     }
     try { CTRL.saveUI(); } catch (e) { /* stockage indisponible */ }
+    let roleOk = true;
+    if (ST.syncMode === 'midi') {
+      roleOk = await activerMidiSync();
+      LETAT.error = roleOk ? '' : MIDI_INDISPONIBLE;
+    }
     if (ST.syncMode === 'link') { try { LINK.tick(); } catch (e) { /* rien */ } }
     else if (ST.syncMode === 'midi') {
       try { if (typeof MIDI !== 'undefined' && MIDI.rafraichirSuivi) MIDI.rafraichirSuivi(); } catch (e) { /* rien */ }
       try { if (typeof MIDI !== 'undefined' && MIDI.clockOutRefresh) MIDI.clockOutRefresh(role === 'slave'); } catch (e) { /* rien */ }
     }
     try { CTRL.emit('sync'); } catch (e) { /* rien */ }
-    return Promise.resolve(true);
+    return roleOk;
   }
   // Au démarrage, seul le mode persisté est appliqué. Un ancien lien actif n'est pas relancé en OFF/SEND/RECEIVE.
   function init() {

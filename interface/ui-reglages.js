@@ -272,9 +272,12 @@ const REG = (() => {
           }
           if (s && s.enabled && s.error) st.textContent += ' · ' + String(s.error).toUpperCase();
         } else if (mode === 'midi') {
-          const src = typeof MIDI !== 'undefined' ? (MIDI.syncSourceName || MIDI.syncSource) : '';
-          if (role === 'slave') st.textContent = etat + (!ST.clockIn ? ' · RÉCEPTION HORLOGE NON' : src ? ' · SOURCE VERROUILLÉE' + (src ? ' · ' + src : '') : ' · EN ATTENTE D’UNE IMPULSION');
-          else st.textContent = etat + (!ST.clockOut ? ' · HORLOGE NON ÉMISE' : ' · HORLOGE ÉMISE');
+          if (typeof MIDI !== 'undefined' && !MIDI.actif) st.textContent = etat + ' · MIDI ÉTEINT';
+          else {
+            const src = typeof MIDI !== 'undefined' ? (MIDI.syncSourceName || MIDI.syncSource) : '';
+            if (role === 'slave') st.textContent = etat + (!ST.clockIn ? ' · RÉCEPTION HORLOGE NON' : src ? ' · SOURCE VERROUILLÉE' + (src ? ' · ' + src : '') : ' · EN ATTENTE D’UNE IMPULSION');
+            else st.textContent = etat + (!ST.clockOut ? ' · HORLOGE NON ÉMISE' : ' · HORLOGE ÉMISE');
+          }
         } else st.textContent = etat + ' · AUCUNE SYNCHRO';
         ap.textContent = !LINK.available ? 'APP iPAD SEULEMENT' : !s ? '—' : n === 0 ? 'AUCUN APPAREIL' : n === 1 ? '1 APPAREIL' : n + ' APPAREILS';
         if (s && s.enabled && n) ap.textContent += ' · ' + (s.tempo ? s.tempo.toFixed(2) : '—') + ' BPM · TEMPS ' + (s.phase != null ? (s.phase + 1).toFixed(1) : '—') + ' / ' + LINK.quantum + (s.startStop ? ' · LECTURE PARTAGÉE' : '');
@@ -288,13 +291,15 @@ const REG = (() => {
         if (sf !== lastSuivie) { lastSuivie = sf; tSuivie = now; }
         if (rc !== lastRecue) { lastRecue = rc; tRecue = now; }
         const masterMidi = ST.syncMode === 'midi' && ST.syncRole !== 'slave';
+        const midiOn = !!MIDI.actif;
         let t;
-        if (masterMidi) t = now - tRecue < 1200 ? 'IMPULSIONS REÇUES · IGNORÉES (RÔLE MAÎTRE)' : 'IGNORÉE (RÔLE MAÎTRE)';
+        if (!midiOn) t = 'MIDI ÉTEINT';
+        else if (masterMidi) t = now - tRecue < 1200 ? 'IMPULSIONS REÇUES · IGNORÉES (RÔLE MAÎTRE)' : 'IGNORÉE (RÔLE MAÎTRE)';
         else if (!ST.clockIn) t = ST.syncMode === 'midi' ? 'RÉCEPTION NON · SYNCHRO MIDI EN ATTENTE' : 'RÉCEPTION HORLOGE NON';
         else if (ST.syncMode === 'midi') t = now - tSuivie < 1200 ? 'HORLOGE SUIVIE' + (MIDI.syncSourceName ? ' · SOURCE ' + MIDI.syncSourceName : MIDI.syncSource ? ' · SOURCE ' + MIDI.syncSource : '') : 'EN ATTENTE D’HORLOGE';
         else t = now - tRecue < 1200 ? 'HORLOGE REÇUE · IGNORÉE (SYNCHRO ' + (ST.syncMode === 'link' ? 'LINK' : 'OFF') + ')' : 'RÉCEPTION : EN ATTENTE';
         if (clk.textContent !== t) clk.textContent = t;
-        const e = ST.clockOut ? 'OUI · HORLOGE ÉMISE' : (masterMidi ? 'NON · HORLOGE NON ÉMISE' : 'NON');
+        const e = !midiOn ? 'MIDI ÉTEINT' : ST.clockOut ? 'OUI · HORLOGE ÉMISE' : (masterMidi ? 'NON · HORLOGE NON ÉMISE' : 'NON');
         if (envoi.textContent !== e) envoi.textContent = e;
       });
       live.push(() => {
@@ -307,7 +312,7 @@ const REG = (() => {
       });
       const rows = [
         line('SYNCHRO', modeSeg, st),
-        h('p', { class: 'rpara' }, 'LA SYNCHRO DÉCIDE QUI PILOTE LE TEMPO ET LE TRANSPORT. OFF : autonome. LINK : Ableton Link (LinkKit) partage tempo, grille et phase ; le rôle MAÎTRE envoie le tempo, le départ et l’arrêt à la session, l’ESCLAVE suit. MIDI : horloge MIDI — le rôle MAÎTRE envoie le départ, 24 impulsions par noire et l’arrêt ; le rôle ESCLAVE reçoit l’horloge d’une source verrouillée et suit son tempo et son transport. Un esclave verrouillé ne peut ni lancer/arrêter la lecture, ni imposer un tempo.'),
+        h('p', { class: 'rpara' }, 'LA SYNCHRO DÉCIDE QUI PILOTE LE TEMPO ET LE TRANSPORT. OFF : autonome. LINK : Ableton Link (LinkKit) partage tempo, grille et phase ; le rôle MAÎTRE envoie le tempo, le départ et l’arrêt à la session, l’ESCLAVE suit. MIDI : horloge MIDI — le rôle MAÎTRE envoie le départ, 24 impulsions par noire et l’arrêt ; le rôle ESCLAVE reçoit l’horloge d’une source verrouillée et suit son tempo et son transport. Un esclave verrouillé ne peut ni lancer/arrêter la lecture, ni imposer un tempo. LE CHOIX DE SYNCHRO MIDI ACTIVE MIDI AUTOMATIQUEMENT.'),
       ];
       if (ST.syncMode === 'link' || ST.syncMode === 'midi') {
         rows.push(line('RÔLE', roleSeg, h('span', { class: 'rnote' }, ST.syncMode === 'midi'

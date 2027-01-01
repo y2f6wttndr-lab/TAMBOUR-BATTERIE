@@ -28,7 +28,9 @@ const MIDI = (() => {
   const roleCourant = () => typeof ST === 'undefined' ? 'master' : ST.syncRole === 'slave' ? 'slave' : 'master';
   const horlogeRecueActive = () => typeof ST !== 'undefined' && (ST.clockIn | 0) > 0;
   const horlogeEnvoyeeActive = () => typeof ST !== 'undefined' && !!ST.clockOut && !(syncCourant() === 'midi' && roleCourant() === 'slave');
-  const suitHorloge = () => syncCourant() === 'midi' && roleCourant() === 'slave' && horlogeRecueActive();
+  // Sans MIDI actif (interrupteur OFF ou accès non ouvert), il n'y a aucune horloge à suivre :
+  // le moteur ne doit pas se mettre en attente d'impulsions qui ne peuvent pas arriver.
+  const suitHorloge = () => syncCourant() === 'midi' && roleCourant() === 'slave' && horlogeRecueActive() && M.ok && !M.off;
   const sourceCle = (x) => (x && x.port && x.port.id) || (x && x.key) || (x && x.phys) || '';
   const nomSource = (x) => (x && (x.label || x.name || (x.port && x.port.name))) || sourceCle(x);
   function libererSource() { M.syncSource = ''; M.syncSourceName = ''; M.syncLastPulse = 0; }

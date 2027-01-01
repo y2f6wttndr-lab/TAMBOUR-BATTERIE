@@ -716,6 +716,7 @@ const LINK = (() => {
 const SYNCHRO = (() => {
   let generation = 0, chaine = Promise.resolve(), initialise = false;
   const LETAT = { error: '' };
+  const MIDI_INDISPONIBLE = 'MIDI INDISPONIBLE';
   const modes = typeof MODES_SYNCHRO !== 'undefined' ? MODES_SYNCHRO : ['off', 'link', 'midi'];
   const noms = typeof NOMS_SYNCHRO !== 'undefined' ? NOMS_SYNCHRO : { off: 'OFF', link: 'LINK', midi: 'MIDI' };
   const valide = (m) => typeof modeSynchroValide === 'function' ? modeSynchroValide(m) : modes.includes(m);
@@ -729,6 +730,22 @@ const SYNCHRO = (() => {
     try { TB.sync.set('link', false); } catch (e) { /* rien */ }
     try { if (typeof MIDI !== 'undefined' && MIDI.couperSuivi) MIDI.couperSuivi(); } catch (e) { /* rien */ }
     try { await LINK.setEnabled(false); } catch (e) { /* le transport est déjà réputé arrêté */ }
+  }
+  // [SYNCHRO MIDI] l'horloge ne peut fonctionner que si MIDI est actif. Le choix de cette
+  // synchro active donc MIDI automatiquement et le mémorise : un ancien « MIDI OFF » ne doit
+  // plus donner l'illusion d'une synchro réglée alors qu'aucune impulsion ne part ni n'arrive.
+  async function activerMidiSync() {
+    try {
+      if (typeof MIDI === 'undefined' || !MIDI.setEnabled) return false;
+      if (!MIDI.actif) {
+        const ok = await MIDI.setEnabled(true);
+        if (ok) {
+          try { if (typeof STORE !== 'undefined' && STORE.ecrireTexte) STORE.ecrireTexte('tambour5.midi', 'oui'); } catch (e) { /* stockage absent */ }
+        }
+        return !!ok;
+      }
+      return true;
+    } catch (e) { return false; }
   }
   async function appliquer(mode, g) {
     LETAT.error = '';
@@ -745,6 +762,9 @@ const SYNCHRO = (() => {
     }
     try { CTRL.saveUI(); } catch (e) { /* stockage indisponible */ }
     try {
+      if (mode === 'midi') {
+        if (!(await activerMidiSync())) LETAT.error = MIDI_INDISPONIBLE;
+      }
       if (typeof MIDI !== 'undefined' && MIDI.rafraichirSuivi) MIDI.rafraichirSuivi();
       if (mode === 'link') {
         const ok = await LINK.setEnabled(true);
@@ -776,7 +796,7 @@ const SYNCHRO = (() => {
   }
   // [SYNCHRO · RÔLE] changer le rôle pour LINK (sans couper la session) ou pour MIDI
   // (le rôle bascule alors la route d'horloge : MAÎTRE émet, ESCLAVE reçoit et suit).
-  function setRole(role) {
+  async function setRole(role) {
     if (role !== 'master' && role !== 'slave') return Promise.resolve(false);
     ST.syncRole = role;
     if (ST.syncMode === 'midi') {
@@ -785,13 +805,18 @@ const SYNCHRO = (() => {
       ST.clockOut = esclave ? 0 : 1;
     }
     try { CTRL.saveUI(); } catch (e) { /* stockage indisponible */ }
+    let roleOk = true;
+    if (ST.syncMode === 'midi') {
+      roleOk = await activerMidiSync();
+      LETAT.error = roleOk ? '' : MIDI_INDISPONIBLE;
+    }
     if (ST.syncMode === 'link') { try { LINK.tick(); } catch (e) { /* rien */ } }
     else if (ST.syncMode === 'midi') {
       try { if (typeof MIDI !== 'undefined' && MIDI.rafraichirSuivi) MIDI.rafraichirSuivi(); } catch (e) { /* rien */ }
       try { if (typeof MIDI !== 'undefined' && MIDI.clockOutRefresh) MIDI.clockOutRefresh(role === 'slave'); } catch (e) { /* rien */ }
     }
     try { CTRL.emit('sync'); } catch (e) { /* rien */ }
-    return Promise.resolve(true);
+    return roleOk;
   }
   // Au démarrage, seul le mode persisté est appliqué. Un ancien lien actif n'est pas relancé en OFF/SEND/RECEIVE.
   function init() {

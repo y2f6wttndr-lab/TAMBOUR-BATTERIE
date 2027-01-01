@@ -23,6 +23,7 @@ const suites = [
   ['LINK TAMBOUR — phase AUDIBLE (pas programmés à l’avance, latence, tempo)', ['outils/tester-link-audio.js']],
   ['LINK TAMBOUR — position audible du moteur (blocs, sortie, getOutputTimestamp)', ['outils/tester-link-horloge.js']],
   ['synchro (OFF · LINK · MIDI) et horloge MIDI indépendante (émission/réception)', ['outils/tester-synchro-esclave.js']],
+  ['SYNCHRO MIDI — le choix de la synchro active MIDI automatiquement', ['outils/tester-synchro-midi.js']],
   ['SEQ · DURÉE — incrément pas à pas de 1 à 64', ['outils/tester-seq-duree.js']],
   ['surveillance tactile', ['outils/tester-tactile.js']],
   ['voix et régulateur', ['outils/tester-voix.js']],

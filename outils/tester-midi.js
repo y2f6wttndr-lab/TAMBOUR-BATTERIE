@@ -75,47 +75,7 @@ const sans = contexteMidi(false, null);
 assert.strictEqual(sans.MIDI.disponible, false);
 assert.strictEqual(sans.MIDI.source, 'aucun');
 
-/* suivi d'horloge : les appels répétés au moteur ne repartent pas à chaque message */
-dispo.MIDI.test.onMsg([0xF8], {}, 0);
-dispo.MIDI.test.onMsg([0xF8], {}, 0);
-assert.strictEqual(dispo.appels.follow, 1, 'suivre l’horloge ne doit être annoncé qu’au changement');
-assert.strictEqual(dispo.appels.sync, 1, 'la synchro MIDI ne doit être écrite qu’au changement');
-dispo.ST.clockIn = 0;
-dispo.MIDI.test.onMsg([0xF8], {}, 0);
-assert.strictEqual(dispo.appels.follow, 2);
-assert.strictEqual(dispo.appels.sync, 2);
-
-/* transport : quand HORLOGE RECEIVE est actif, FA/FB/FC doivent piloter le moteur */
-dispo.ST.clockIn = 1;
-const sourceHorloge = { port: { id: 'source-horloge-essai' } };
-const startAvant = dispo.appels.start;
-// Le FA arrive sans aucune impulsion préalable (maître qui vient de démarrer, verrou vide) :
-// il doit à lui seul ouvrir le verrou et lancer la lecture — c'est le cas « ▶ ne fait rien ».
-dispo.MIDI.test.onMsg([0xFA], sourceHorloge, 0);
-assert.strictEqual(dispo.appels.start - startAvant, 1, 'FA reçu sans verrou : TB.ext.start()');
-dispo.MIDI.test.onMsg([0xF8], sourceHorloge, 0);
-assert.ok(dispo.appels.pulse >= 1, 'F8 reçu après le FA : TB.ext.pulse()');
-dispo.MIDI.test.onMsg([0xFB], sourceHorloge, 0);
-assert.strictEqual(dispo.appels.cont, 1, 'FB reçu : TB.ext.cont()');
-dispo.MIDI.test.onMsg([0xFC], sourceHorloge, 0);
-assert.strictEqual(dispo.appels.stop, 1, 'FC reçu : TB.ext.stop()');
-// Après une pause de plus d'une seconde (verrou expiré), le FA suivant du maître doit repartir.
-dispo.horloge.t = 5000;
-const startApresPause = dispo.appels.start;
-dispo.MIDI.test.onMsg([0xFA], sourceHorloge, 0);
-assert.strictEqual(dispo.appels.start - startApresPause, 1, 'FA après expiration du verrou : la lecture repart');
-// Un esclave qui entre en RECEIVE tout en recevant déjà l'horloge (sans FA) rejoint le maître.
-dispo.ST.clockIn = 1;
-dispo.horloge.t = 9000;
-const startAvantJoin = dispo.appels.start;
-dispo.MIDI.test.onMsg([0xF8], sourceHorloge, 0);
-assert.strictEqual(dispo.appels.start - startAvantJoin, 1, 'première impulsion d’un maître qui joue déjà : l’esclave démarre');
-// Hors RECEIVE, l'horloge et le transport MIDI sont ignorés (les notes restent traitées plus haut).
-dispo.ST.clockIn = 0;
-const startHors = dispo.appels.start;
-dispo.MIDI.test.onMsg([0xF8], sourceHorloge, 0);
-dispo.MIDI.test.onMsg([0xFA], sourceHorloge, 0);
-assert.strictEqual(dispo.appels.start, startHors, 'FA hors RECEIVE ne doit pas relancer le transport');
+/* Le suivi d'horloge est testé plus bas, après activation réelle de MIDI. */
 
 /* moniteur : rien n'est formaté ni empilé tant qu'il est fermé */
 assert.strictEqual(dispo.MIDI.monRev, 0);
@@ -154,6 +114,57 @@ for (const attendu of ['.midi-appareils', '.midi-appareil.actif', '.midi-led', '
 /* [ACTIVITÉ MIDI] chaque appareil compte les messages reçus ET envoyés, y compris une horloge F8
    ou une trame de télécommande qui ne passent pas par le routage des notes. */
 (async () => {
+  /* [SYNCHRO MIDI] le suivi n'existe que si l'accès MIDI est réellement ouvert. */
+  await dispo.MIDI.setEnabled(true);
+  assert.strictEqual(dispo.MIDI.actif, true, 'MIDI doit être actif pour suivre une horloge');
+  dispo.MIDI.test.onMsg([0xF8], {}, 0);
+  dispo.MIDI.test.onMsg([0xF8], {}, 0);
+  assert.strictEqual(dispo.appels.follow, 1, 'suivre l’horloge ne doit être annoncé qu’au changement');
+  assert.strictEqual(dispo.appels.sync, 1, 'la synchro MIDI ne doit être écrite qu’au changement');
+  dispo.ST.clockIn = 0;
+  dispo.MIDI.test.onMsg([0xF8], {}, 0);
+  assert.strictEqual(dispo.appels.follow, 2);
+  assert.strictEqual(dispo.appels.sync, 2);
+
+  /* transport : quand HORLOGE RECEIVE est actif, FA/FB/FC doivent piloter le moteur */
+  dispo.ST.clockIn = 1;
+  const sourceHorloge = { port: { id: 'source-horloge-essai' } };
+  const startAvant = dispo.appels.start;
+  // Le FA arrive sans aucune impulsion préalable (maître qui vient de démarrer, verrou vide) :
+  // il doit à lui seul ouvrir le verrou et lancer la lecture — c'est le cas « ▶ ne fait rien ».
+  dispo.MIDI.test.onMsg([0xFA], sourceHorloge, 0);
+  assert.strictEqual(dispo.appels.start - startAvant, 1, 'FA reçu sans verrou : TB.ext.start()');
+  dispo.MIDI.test.onMsg([0xF8], sourceHorloge, 0);
+  assert.ok(dispo.appels.pulse >= 1, 'F8 reçu après le FA : TB.ext.pulse()');
+  dispo.MIDI.test.onMsg([0xFB], sourceHorloge, 0);
+  assert.strictEqual(dispo.appels.cont, 1, 'FB reçu : TB.ext.cont()');
+  dispo.MIDI.test.onMsg([0xFC], sourceHorloge, 0);
+  assert.strictEqual(dispo.appels.stop, 1, 'FC reçu : TB.ext.stop()');
+  // Après une pause de plus d'une seconde (verrou expiré), le FA suivant du maître doit repartir.
+  dispo.horloge.t = 5000;
+  const startApresPause = dispo.appels.start;
+  dispo.MIDI.test.onMsg([0xFA], sourceHorloge, 0);
+  assert.strictEqual(dispo.appels.start - startApresPause, 1, 'FA après expiration du verrou : la lecture repart');
+  // Un esclave qui entre en RECEIVE tout en recevant déjà l'horloge (sans FA) rejoint le maître.
+  dispo.ST.clockIn = 1;
+  dispo.horloge.t = 9000;
+  const startAvantJoin = dispo.appels.start;
+  dispo.MIDI.test.onMsg([0xF8], sourceHorloge, 0);
+  assert.strictEqual(dispo.appels.start - startAvantJoin, 1, 'première impulsion d’un maître qui joue déjà : l’esclave démarre');
+  // Hors RECEIVE, l'horloge et le transport MIDI sont ignorés (les notes restent traitées plus haut).
+  dispo.ST.clockIn = 0;
+  const startHors = dispo.appels.start;
+  dispo.MIDI.test.onMsg([0xF8], sourceHorloge, 0);
+  dispo.MIDI.test.onMsg([0xFA], sourceHorloge, 0);
+  assert.strictEqual(dispo.appels.start, startHors, 'FA hors RECEIVE ne doit pas relancer le transport');
+  // MIDI éteint : plus de suivi ni de verrou, même si SYNCHRO MIDI + ESCLAVE sont réglés.
+  await dispo.MIDI.setEnabled(false);
+  dispo.ST.syncMode = 'midi'; dispo.ST.syncRole = 'slave'; dispo.ST.clockIn = 1;
+  const pulsationsMidiOff = dispo.appels.pulse;
+  dispo.MIDI.test.onMsg([0xF8], sourceHorloge, 0);
+  assert.strictEqual(dispo.appels.pulse, pulsationsMidiOff, 'MIDI éteint : aucune impulsion suivie');
+  assert.strictEqual(dispo.MIDI.verrouActif(), false, 'MIDI éteint : aucun verrou d’horloge');
+
   const recus = [];
   const recusTs = [];
   const entree = { id: 'in-essai', name: 'Clavier essai', state: 'connected' };

@@ -40,7 +40,6 @@ const SR = 44100;
 function mk(chans) { return SMP.mkBuf(chans.map((x) => (x instanceof Float32Array ? x : Float32Array.from(x))), SR); }
 function source(buf) { return { zones: [{ n: 'TEST', smp: 0, s0: 0, e0: buf.length, a: 0, b: 1 }], samples: [{ n: 'TEST', buf }] }; }
 function cuts(buf, opts, max = 64) { return Array.from(SMP.autoCuts(source(buf), 0, max, opts)); }
-function sourceFor(buf) { return source(buf); }
 let destN = 0;
 async function destination() { return SMP.padsNew('AUTO-SLICE TEST ' + (++destN)); }
 function peak(buf) { let p = 0; for (let c = 0; c < buf.numberOfChannels; c++) for (const v of buf.getChannelData(c)) { const a = Math.abs(v); if (a > p) p = a; } return p; }

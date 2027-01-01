@@ -31,7 +31,7 @@ const LAUNCH_N=['LIBRE','1 TEMPS','1 MESURE','2 MESURES','4 MESURES','FIN DU PAT
 function launchAt(){const m=S.launch==null?2:S.launch|0,cyc=16*Math.ceil(Math.max(...S.pat.t.map(x=>x.len))/16),q=[1,4,16,32,64,cyc][m]||16,
  rel=m===5?master.c0:0,r=((master.tick-rel)%q+q)%q;return master.next+(r?q-r:0)*base16();}
 function onCycle(t){master.cyc++;const kv=S.kit.v[4];if(kv.p.lang>0&&kv.p.loop>0&&master.cyc%kv.p.loop==0)post(4,{y:'syl',i:0,t});}
-function sched(hz){hz=hz==null?ctx.currentTime+lookAhead():hz;if(!O)postPfxCfg();
+function sched(hz){extRampeDecalage();hz=hz==null?ctx.currentTime+lookAhead():hz;if(!O)postPfxCfg();
  if(pend>=0){const tb=launchAt();if(tb<hz){schedTo(tb);const k=pend;pend=-1;swapPat(k);if((S.launch==null?2:S.launch|0)>=2){trk.forEach(r=>{r.tick=0;r.next=tb;r.lk=null;r.cp=0;r.cs=0;r.cyc=0;r.con=0});master.c0=master.tick;master.cyc=0;}emit({type:'slot',k,t:tb});if(typeof djTam2Go==='function')djTam2Go(tb);}}
  schedTo(hz);}
 function schedTo(hz){
@@ -57,9 +57,10 @@ function setBpm(b){if(BPM_VERROU)return;S.bpm=clamp(b,20,420);applyParamsSoon();
 // Les impulsions arrivent HORODATÉES par le pilote (e.timeStamp, même base que performance.now()) : le tempo se mesure sur cet
 // horodatage (sans la gigue des minuteurs), la phase se ramène sur l'horloge audio. À chaque double croche (6 impulsions) on mesure
 // l'écart de phase et on le rattrape par de petites corrections bornées (jamais de saut) ; au-delà d'un quart de temps on ré-ancre.
-const EXT={on:0,wait:0,cont:0,n:0,p0:0,lastAt:0,per:[],pos:0,posSet:0,err:[],bpmSet:0,bpmE:0,bpmB:0,offB:[],offI:0,off:0,tsMode:-1,anc:0,trans:0,transN:0};
+const EXT={on:0,wait:0,cont:0,n:0,p0:0,lastAt:0,per:[],horsPer:0,pos:0,posSet:0,err:[],bpmSet:0,bpmE:0,bpmB:0,offB:[],offI:0,off:0,tsMode:-1,anc:0,trans:0,transN:0,decalageMs:0,decalageCible:0,rampeT:0};
+try{ if(typeof STORE!=='undefined'&&STORE.lireTexte){const v=+STORE.lireTexte('tambour5.midiOffset');if(Number.isFinite(v)){EXT.decalageMs=Math.max(-200,Math.min(200,Math.round(v)));EXT.decalageCible=EXT.decalageMs;}} }catch(e){/* rien */}
 const extMed=(a)=>{const s=a.slice().sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2;};
-function extVide(){EXT.wait=0;EXT.per=[];EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.bpmB=0;EXT.offB=[];EXT.offI=0;EXT.off=0;EXT.tsMode=-1;EXT.anc=0;EXT.trans=0;EXT.transN=0;}
+function extVide(){EXT.wait=0;EXT.per=[];EXT.horsPer=0;EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.bpmB=0;EXT.offB=[];EXT.offI=0;EXT.off=0;EXT.tsMode=-1;EXT.anc=0;EXT.trans=0;EXT.transN=0;EXT.rampeT=0;}
 // [SYNCHRO · TEMPO DU MAÎTRE] 0 = tempo libre. Quand il est posé (LINK ESCLAVE ou SYNCHRO MIDI),
 // le tempo appartient au maître : un song/pattern chargé avec un autre BPM ne l'emporte jamais,
 // pas même un instant, et un réglage local ne peut pas faire sauter la grille.
@@ -68,8 +69,8 @@ function verrouBpm(b){b=b>0?clamp(+b,20,420):0;if(b===BPM_VERROU)return;BPM_VERR
  if(b&&Math.abs(S.bpm-b)>.0001){S.bpm=b;applyParamsSoon();postClk();}}
 function extFollow(on){on=on?1:0;if(EXT.on===on)return;EXT.on=on;extVide();if(!on)verrouBpm(0);}
 function extSpp(v){EXT.pos=Math.max(0,v|0);EXT.posSet=1;}
-function extStart(){if(!EXT.on)return;init();if(playing)stop();EXT.cont=0;EXT.n=0;extVide();EXT.wait=1;}
-function extCont(){if(!EXT.on||playing)return;init();EXT.cont=1;EXT.n=0;extVide();EXT.wait=1;}
+function extStart(){if(!EXT.on)return;init();if(playing)stop();EXT.cont=0;EXT.n=0;extVide();EXT.decalageMs=EXT.decalageCible;EXT.wait=1;}
+function extCont(){if(!EXT.on||playing)return;init();EXT.cont=1;EXT.n=0;extVide();EXT.decalageMs=EXT.decalageCible;EXT.wait=1;}
 function extStop(){if(!EXT.on)return;EXT.wait=0;if(playing)stop();}
 // la lecture part (ou repart) sur cette impulsion ; une position reçue par F2 avant le départ est prise en compte
 function extRun(tp){
@@ -77,7 +78,34 @@ function extRun(tp){
  if(EXT.posSet){master.tick=EXT.pos|0;EXT.posSet=0;}
  playing=1;master.next=tp;EXT.p0=master.tick;
  S.pat.t.forEach((T,i)=>resyncTrack(i));arpResync();
+ // [DÉCALAGE MIDI] positif = avance cet iPad, négatif = le retarde.
+ if(EXT.decalageMs) djShiftTransport(-EXT.decalageMs/1000);
  horlogeDesarmer();horlogeArmer();sched();postClk();
+}
+// [DÉCALAGE MIDI] réglage local du suiveur MIDI (même logique de signe que LINK :
+// positif = avance cet iPad). En lecture, la valeur courante rejoint la cible par
+// petits pas dans extRampeDecalage() (appelé par sched), pour rester fluide.
+function extDecalage(ms){
+ if(ms==null) return EXT.decalageCible;
+ const v=Math.max(-200,Math.min(200,Math.round(+ms||0)));
+ EXT.decalageCible=v;
+ if(!EXT.on||!playing){EXT.decalageMs=v;EXT.rampeT=0;}
+ return v;
+}
+// Rampe de phase : 0,10 s de décalage par seconde, par pas de quelques ms.
+// Le décalage reste ainsi réglable en direct, sans saut sec de la grille.
+function extRampeDecalage(){
+ if(!EXT.on||!playing||!ctx){EXT.decalageMs=EXT.decalageCible;return;}
+ if(EXT.decalageMs===EXT.decalageCible){EXT.rampeT=ctx.currentTime;return;}
+ const t=ctx.currentTime,dt=EXT.rampeT?Math.max(0,Math.min(.1,t-EXT.rampeT)):.02;
+ EXT.rampeT=t;
+ let delta=(EXT.decalageCible-EXT.decalageMs)/1000;
+ const maxPas=Math.min(.003,Math.max(.0002,.10*dt));
+ if(delta>maxPas)delta=maxPas;else if(delta<-maxPas)delta=-maxPas;
+ let v=EXT.decalageMs+delta*1000;
+ if(Math.abs(v-EXT.decalageCible)<.01)v=EXT.decalageCible;
+ EXT.decalageMs=v;
+ if(delta)djShiftTransport(-delta);
 }
 // t = DOMHighResTimeStamp du pilote MIDI (performance.now) ; sans t : heure d'arrivée (ctx.currentTime), comportement d'avant.
 function extPulse(t){
@@ -101,9 +129,9 @@ function extPulse(t){
  const pret=!hasT||!!EXT.off;
  // instant de référence du tempo : horodatage du pilote (monotone) quand il existe, sinon heure d'arrivée audio
  const at=hasT?t/1000:when;
- if(EXT.tsMode!==hasT){EXT.tsMode=hasT;EXT.per=[];EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.anc=0;EXT.trans=0;EXT.transN=0;EXT.bpmB=0;}
+  if(EXT.tsMode!==hasT){EXT.tsMode=hasT;EXT.per=[];EXT.horsPer=0;EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.anc=0;EXT.trans=0;EXT.transN=0;EXT.bpmB=0;}
  // plus d'une seconde sans impulsion (station arrêtée sans FC, câble) : on repart de l'historique, sans arrêter la lecture
- if(EXT.lastAt&&at-EXT.lastAt>1){EXT.per=[];EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.anc=0;EXT.trans=0;EXT.transN=0;EXT.bpmB=0;}
+  if(EXT.lastAt&&at-EXT.lastAt>1){EXT.per=[];EXT.horsPer=0;EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.anc=0;EXT.trans=0;EXT.transN=0;EXT.bpmB=0;}
  let pas=1;                                              // impulsions attendues depuis la précédente (2+ si une a été manquée)
  if(pret){
   // intervalle : doublons/rafales (<2 ms) et valeurs à plus de 30 % de la médiane écartés. Un intervalle de 2×, 3× ou 4× la
@@ -112,7 +140,11 @@ function extPulse(t){
   if(EXT.lastAt){const d=at-EXT.lastAt,med=EXT.per.length>=3?extMed(EXT.per):0;
    if(d>=.002&&d<.5){
     if(med&&d>med*1.5){const m=Math.round(d/med);if(m>=2&&m<=4&&Math.abs(d-med*m)<=med*.3)pas=m;}
-    if(!med||Math.abs(d-med)<=med*.3){EXT.per.push(d);if(EXT.per.length>24)EXT.per.shift();}}}
+    if(!med||Math.abs(d-med)<=med*.3){EXT.per.push(d);if(EXT.per.length>24)EXT.per.shift();EXT.horsPer=0;}
+    // [SYNCHRO · CHANGEMENT DE TEMPO] 8 intervalles cohérents mais hors de l'ancienne
+    // médiane : ce n'est pas une impulsion perdue, c'est un nouveau tempo → on repart
+    // de l'historique. Sans cela, un saut de plus de 30 % restait bloqué sur l'ancien BPM.
+    else if(++EXT.horsPer>=4){EXT.per=[];EXT.anc=0;EXT.trans=0;EXT.transN=0;EXT.horsPer=0;if(EXT.bpmSet){EXT.bpmE=EXT.bpmB=S.bpm;}}}}
   EXT.lastAt=at;
   // tempo : moyenne des 24 derniers intervalles filtrés, arrondie à 0,05 BPM. Le bruit de gigue du pilote (±3 ms) ne doit pas
   // devenir un changement de tempo : on lisse (0,04 par impulsion). Un écart franc (>1,6 BPM) ouvre un suivi rapide (0,65 par
@@ -130,11 +162,14 @@ function extPulse(t){
  const n=EXT.n;EXT.n+=pas;
  if(n%6)return;
  if(!pret){EXT.anc=0;return;}
- const kk=master.tick+(when-master.next)/base16(),tgt=EXT.p0+n/6,d=kk-tgt;
+ // La phase est comptée en doubles croches (base16), pas en temps : un décalage
+ // en millisecondes se convertit donc par la durée d'une double croche.
+ const decB=EXT.decalageMs/1000/base16();
+ const kk=master.tick+(when-master.next)/base16(),tgt=EXT.p0+n/6+decB,d=kk-tgt;
  // première mesure fiable : on prend la phase telle quelle (la correspondance des horloges vient d'être acquise)
- if(!EXT.anc){EXT.anc=1;EXT.p0=Math.round(kk)-n/6;EXT.err=[];return;}
+ if(!EXT.anc){EXT.anc=1;EXT.p0=Math.round(kk-decB)-n/6;EXT.err=[];return;}
  // plus d'un quart de temps d'écart (d est en doubles croches) : impulsion manquée ou transport décalé → on ré-ancre, on ne saute pas
- if(Math.abs(d)>1){EXT.p0=Math.round(kk)-n/6;EXT.err=[];return;}
+ if(Math.abs(d)>1){EXT.p0=Math.round(kk-decB)-n/6;EXT.err=[];return;}
  // erreur en secondes, moyenne des 3 dernières mesures, zone morte 1,5 ms, correction bornée à ±1,5 ms par correction
  EXT.err.push(d*base16());if(EXT.err.length>3)EXT.err.shift();
  const e=EXT.err.reduce((a,b)=>a+b,0)/EXT.err.length;

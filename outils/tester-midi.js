@@ -155,10 +155,11 @@ for (const attendu of ['.midi-appareils', '.midi-appareil.actif', '.midi-led', '
    ou une trame de télécommande qui ne passent pas par le routage des notes. */
 (async () => {
   const recus = [];
+  const recusTs = [];
   const entree = { id: 'in-essai', name: 'Clavier essai', state: 'connected' };
   const sortie = {
     id: 'out-essai', name: 'Clavier essai', state: 'connected',
-    send(m) { recus.push(Array.from(m)); }
+    send(m, ts) { recus.push(Array.from(m)); recusTs.push(ts); }
   };
   const t = contexteMidi(true, 'natif', { inputs: new Map([['in-essai', entree]]), outputs: new Map([['out-essai', sortie]]) });
   await t.MIDI.setEnabled(true);
@@ -202,6 +203,20 @@ for (const attendu of ['.midi-appareils', '.midi-appareil.actif', '.midi-led', '
   // Émission coupée : plus aucune horloge, quel que soit le mode de synchro.
   t.ST.clockOut = 0; t.MIDI.clockOutStop(true); recus.length = 0; t.MIDI.clockOutRefresh();
   assert.strictEqual(recus.length, 0, 'émission hors : aucune horloge MIDI sortante');
+  // [LINK] En session Link partagée, les ticks sont DÉRIVÉS de l'état LinkKit : beat lu à
+  // l'heure de rendu (recuMs), une impulsion tous les 1/24 de temps, datée en performance.now.
+  t.ST.syncMode = 'link'; t.ST.clockOut = 1; t.ST.clockIn = 1;
+  t.TB.playing = true; t.TB.ctx.currentTime = 0;
+  t.horloge.t = 1000;
+  t.ctx.LINK = { state: { enabled: true, peers: 2, local: false, beat: 2.49, tempo: 120, recuMs: 1000 } };
+  recus.length = 0; recusTs.length = 0;
+  t.MIDI.test.clockOut();
+  const iF8 = recus.findIndex((m) => m[0] === 0xF8);
+  assert.ok(iF8 >= 0, 'LINK partagé : une impulsion F8 est émise');
+  assert.ok(Math.abs(recusTs[iF8] - 1005) < 0.01,
+    'l’impulsion est datée à partir du beat Link (prochain 1/24 de temps) : ' + recusTs[iF8]);
+  delete t.ctx.LINK;
+  t.TB.playing = false;
   // Réception active avec SYNCHRO = LINK : l'horloge reçue est comptée mais ignorée ; FA ne pilote rien.
   t.horloge.t = 100; t.ST.syncMode = 'link'; t.ST.clockIn = 1;
   const p0 = t.appels.pulse, s0 = t.appels.start;

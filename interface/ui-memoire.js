@@ -391,7 +391,8 @@ const MEM = (() => {
         };
         body.append(h('div', { class: 'pop-s' }, 'ENREGISTRER LE SON DE T' + (i + 1) + ' ' + TB.NAMES[i] + ' (' + TYPES[kv.type] + ')'),
           h('div', { class: 'pop-row' }, inp, pbtn('ENREGISTRER', doSave)));
-        setTimeout(() => { try { inp.focus({ preventScroll: true }); } catch (e) { if (globalThis.journal && globalThis.journal.avertir) globalThis.journal.avertir('ui-memoire', e); } }, 120);
+        // [NAVIGATION] ne pas ouvrir le clavier iOS à l'arrivée dans MÉMOIRE : le champ prend le focus au toucher,
+        // sans interrompre le jeu ni faire passer la fenêtre en blur.
         body.append(h('div', { class: 'pop-s' }, 'MES SONS ' + TYPES[kv.type] + ' (' + list.length + ')' + (list.length ? (delMode ? ' · TOUCHEZ UN SON POUR LE SUPPRIMER' : ' · TOUCHEZ POUR CHARGER SUR T' + (i + 1)) : '')));
         if (!list.length) body.append(h('div', { class: 'pop-v' }, 'Aucun son enregistré pour ce type de piste. Les sons enregistrés se rechargent sur toutes les pistes du même type (BATTERIE : T1 à T4).'));
         else {

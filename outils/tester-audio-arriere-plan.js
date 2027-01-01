@@ -6,8 +6,8 @@
  * Trois pièces doivent rester réunies pour que le motif continue quand on revient à l'écran
  * d'accueil : la session et le mode audio (déjà vérifiés par tester-session-audio.js), une
  * horloge de séquenceur qui ne soit pas un minuteur de page, et un média réel qui retienne
- * le processus WKWebView. On vérifie aussi que le filet allOff ne relâche plus les notes
- * pendant une production en cours.
+ * le processus WKWebView. On vérifie aussi qu'aucun filet allOff de l'interface ne coupe
+ * le son au blur ou au passage en arrière-plan.
  *
  * Usage : node outils/tester-audio-arriere-plan.js
  */
@@ -84,15 +84,11 @@ assert.ok(/if \(!remote\) \{ try \{ if \(TB\.veilleAudio\) TB\.veilleAudio\(\); 
 assert.ok(/setplist UIBackgroundModes -json '\["audio"\]'/.test(build),
   'UIBackgroundModes audio doit rester déclaré par la compilation IPA');
 
-// 3. Le filet allOff ne doit pas couper une lecture, un arpège tenu ou une platine en cours.
-assert.ok(ui.includes('function productionAudioEnCours()'), 'le test de production en cours doit exister');
-assert.ok(ui.includes('if (TB.playing) return true;'), 'le séquenceur en lecture doit être protégé');
-assert.ok(ui.includes('if (TB.arp && typeof TB.arp.running === \'function\')'), 'l’arpège tenu doit être protégé');
-const lignesBlur = ui.split(/\r?\n/).filter((l) => l.includes("addEventListener('blur'") && l.includes('allOffBlur'));
-const lignesCache = ui.split(/\r?\n/).filter((l) => l.includes("addEventListener('visibilitychange'") && l.includes('allOffCache'));
-assert.ok(lignesBlur.length === 1 && lignesBlur[0].includes('if (productionAudioEnCours()) return;'),
-  'le blur ne doit plus relâcher toutes les notes pendant une production');
-assert.ok(lignesCache.length === 1 && lignesCache[0].includes('if (productionAudioEnCours()) return;'),
-  'le passage en arrière-plan ne doit plus relâcher toutes les notes pendant une production');
+// 3. Passer sur une autre appli ne coupe plus le son : plus de TB.allOff sur blur ni sur visibilitychange.
+const lignesBlur = ui.split(/\r?\n/).filter((l) => l.includes("addEventListener('blur'") && l.includes('TB.allOff'));
+const lignesCache = ui.split(/\r?\n/).filter((l) => l.includes("addEventListener('visibilitychange'") && l.includes('TB.allOff'));
+assert.strictEqual(lignesBlur.length, 0, 'le blur ne doit plus appeler TB.allOff');
+assert.strictEqual(lignesCache.length, 0, 'le passage en arrière-plan ne doit plus appeler TB.allOff');
+assert.ok(ui.includes("le moteur AudioWorklet et la veille média continuent"), 'la continuité audio en arrière-plan doit rester explicite');
 
 console.log('✓ audio arrière-plan : horloge AudioWorklet, veille média WAV et allOff protégé pendant la lecture');

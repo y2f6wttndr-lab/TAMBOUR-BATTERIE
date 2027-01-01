@@ -59,7 +59,7 @@ const MODES = (() => {
 
   // encodeurs de la grille 8×8 : la page « PISTE · PAS » change avec le mode de la matrice (voir encSet plus bas) ;
   // la page « NOTES DE LA RANGÉE » garde la hauteur des 8 pas de la rangée active.
-  const GTS = [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64], PRL = ['100 %', '90 %', '50 %', '25 %', '10 %'], MODEL = ['AVANT', 'ARRIÈRE', 'PING-PONG', 'HASARD'];
+  const PRL = ['100 %', '90 %', '50 %', '25 %', '10 %'], MODEL = ['AVANT', 'ARRIÈRE', 'PING-PONG', 'HASARD'];
   const lastStep = () => { const T = stepT(), k = ST.stepLast; return k >= 0 && k < 64 ? T.s[k] : null; };
   const rowIdx = (n) => (ST.stepRow | 0) * 8 + n;
   function noteText(i, nt) { return TB.KIND[i] === 'drum' ? (nt > 0 ? '+' : '') + nt : PARAMS.note(TB.tonal.stepNote(i, nt)); }
@@ -114,9 +114,11 @@ const MODES = (() => {
     { l: () => 'HAUTEUR', v: () => { const st = lastStep(); return st ? noteText(ST.sel, st.nt || 0) : '—'; },
       x: () => { const st = lastStep(); return st ? ((st.nt || 0) + 24) / 48 : 0.5; },
       d: (s) => { const st = lastStep(); if (!st) return; st.nt = clamp((st.nt || 0) + s, -24, 24); delete st.sm; if (!TB.playing) auditionStep(ST.sel, ST.stepLast); }, slow: 2 },
-    { l: () => 'DURÉE', v: () => { const st = lastStep(); return st ? String(st.gt || 1).replace('.', ',') + ' PAS' : '—'; },
-      x: () => { const st = lastStep(); return st ? Math.max(0, GTS.indexOf(st.gt || 1)) / (GTS.length - 1) : 0; },
-      d: (s) => { const st = lastStep(); if (!st) return; const k = Math.max(0, GTS.indexOf(st.gt || 1)); st.gt = GTS[clamp(k + s, 0, GTS.length - 1)]; }, slow: 3 },
+    // [DURÉE] incrément pas à pas : 1, 2, 3 … 64 pas (un cran = +1/-1), au lieu des
+    // anciens paliers 0,25 · 0,5 · 1 · 2 · 4 · 8 · 16 · 32 · 64.
+    { l: () => 'DURÉE', v: () => { const st = lastStep(); return st ? Math.max(1, Math.min(64, Math.round(st.gt || 1))) + ' PAS' : '—'; },
+      x: () => { const st = lastStep(); return st ? (Math.max(1, Math.min(64, Math.round(st.gt || 1))) - 1) / 63 : 0; },
+      d: (s) => { const st = lastStep(); if (!st) return; st.gt = clamp(Math.round(st.gt || 1) + s, 1, 64); }, slow: 3 },
     { l: () => 'ACCENT', v: () => { const st = lastStep(); return st ? (st.acc ? 'OUI' : 'NON') : '—'; }, x: () => { const st = lastStep(); return st && st.acc ? 1 : 0; }, d: (s) => { const st = lastStep(); if (st) st.acc = s > 0 ? 1 : 0; }, slow: 2 },
     { l: () => 'POSITION', v: () => { const k = ST.stepLast | 0; return k >= 0 && k < 64 ? 'PAS ' + (k + 1) + '/64' : '—'; },
       x: () => { const k = ST.stepLast | 0; return k >= 0 && k < 64 ? k / 63 : 0; },

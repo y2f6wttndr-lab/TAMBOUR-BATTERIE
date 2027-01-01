@@ -1,18 +1,19 @@
-/* TAMBOUR·5 — interface : LINK TAMBOUR (v9, liaison directe entre iPad TAMBOUR).
+/* TAMBOUR·5 — interface : SYNCHRO LINK (Ableton Link via LinkKit) et repli LINK TAMBOUR.
  *
- * Pourquoi pas Ableton Link ici : LinkKit ne parle qu'en IP multicast (224.76.78.75:20808),
- * qui exige depuis iPadOS 14 l'entitlement Apple com.apple.developer.networking.multicast.
- * Une IPA re-signée avec un Apple ID ordinaire ne l'obtient pas : LinkKit reste muet.
- * TAMBOUR utilise donc son propre transport de session : Bonjour + UDP unicast
- * (TambourLinkLocal.swift), qui ne demande que l'autorisation « Réseau local ».
+ * Chemin préféré : Ableton Link (LinkKit), déjà compilé dans le module natif TambourNatif.
+ * Link n'a ni maître ni ticks : les applications partagent un tempo, une grille et une
+ * phase. L'état natif est lu à l'heure de rendu audio (outputHostTime = maintenant +
+ * latence de sortie + tampon) ; la phase et le tempo sont suivis, jamais imposés.
+ * LinkKit exige l'entitlement com.apple.developer.networking.multicast et l'autorisation
+ * « Réseau local » : le transport de repli LINK TAMBOUR (Bonjour + UDP unicast, sans
+ * multicast) reste utilisé quand le pont natif n'expose pas LinkKit.
  *
- * La page montre la SYNCHRO : OFF · LINK · MIDI, et le rôle MAÎTRE/ESCLAVE en LINK comme en MIDI.
- * En LINK, le rôle MAÎTRE/ESCLAVE et les appareils connectés ; LINK partage le tempo, une grille à 16 temps
- * et le départ/arrêt. En MIDI, le MAÎTRE émet l'horloge MIDI (départ, 24 impulsions par noire, arrêt) et ne
- * suit aucune horloge entrante ; l'ESCLAVE suit l'horloge MIDI reçue et n'émet pas.
- * [RÔLE MAÎTRE / ESCLAVE] En LINK, le rôle explicite décide de tout : le MAÎTRE donne le tempo et
- * commande TOUJOURS le départ et l'arrêt ; l'ESCLAVE reçoit ces trois informations et ne décide pas.
- * SYNC START/STOP n'est plus qu'un verrou de l'ancien mode automatique (bancs d'essai sans ST.syncRole).
+ * La page montre la SYNCHRO : OFF · LINK · MIDI. En LINK (Ableton Link), il n'y a ni maître ni
+ * esclave : tempo, grille et phase sont partagés et le départ/arrêt est synchronisé (SYNC
+ * START/STOP de LinkKit). En MIDI seulement, le rôle MAÎTRE émet l'horloge MIDI (départ,
+ * 24 impulsions par noire, arrêt) et ne suit aucune horloge entrante ; l'ESCLAVE suit l'horloge
+ * MIDI reçue et n'émet pas. Le repli LINK TAMBOUR (transport local Bonjour/UDP) garde, lui,
+ * son rôle MAÎTRE/ESCLAVE et sa grille à 16 temps pour les bancs et les anciens iPad.
  * [HORLOGE MIDI] En OFF et LINK, l'émission et la réception d'horloge MIDI restent des routes
  * indépendantes de la SYNCHRO (la réception y est comptée, sans piloter TAMBOUR).
  *
@@ -156,7 +157,113 @@ const LINK = (() => {
       && (p.mr === undefined || p.mr === 0 || p.mr === 1);
   }
 
+  // ---- Ableton Link (LinkKit) : chemin préféré quand le pont natif le propose. ----
+  // Le LINK TAMBOUR local (Bonjour/UDP) ci-dessus reste le repli : pont sans LinkKit ou
+  // anciens bancs d'essai. Link n'a ni maître ni ticks : on lit tempo, grille et phase
+  // partagés dans l'état natif, calculé par ABLLinkBeatAtTime à l'heure de rendu audio.
+  const K = { on: false, st: null, err: '', busy: false, sent: 0, wasPlaying: false, linkPlaying: false, boucle: 0 };
+  const kitDispo = () => {
+    const p = P();
+    return !!(p && p.linkEnable && p.linkState && p.linkSetTempo && p.linkSetEnabled);
+  };
+  const kitMode = () => modeActif() === 'link';
+  async function kitTick() {
+    if (K.busy || !kitDispo()) return;
+    K.busy = true;
+    try {
+      const p = P();
+      let s; try { s = await p.linkState({ quantum: L.quantum }); } catch (e) { K.err = errText(e); return; }
+      // `recuMs` : instant JS de la lecture Link. L'horloge MIDI dérivée de Link
+      // extrapole le beat depuis cet instant (la lecture native a jusqu'à 33 ms).
+      K.st = s ? Object.assign({}, s, { recuMs: performance.now() }) : s;
+      K.on = !!(s && s.enabled && s.active);
+      const peers = s ? (s.peers | 0) : 0;
+      TB.sync.set('link', kitMode() && K.on && peers > 0);
+      if (!s || !s.active || !s.enabled || !kitMode()) return;
+      // TEMPO : un changement fait ici part vers la session ; celui des autres est suivi
+      // sans être renvoyé tel quel (on ne réimpose pas notre tempo en permanence).
+      const bpm = TB.S.bpm;
+      if (Math.abs(bpm - K.sent) > 0.004) {
+        K.sent = bpm;
+        try { await p.linkSetTempo({ bpm }); } catch (e) { /* rien */ }
+      } else if (peers > 0 && s.tempo && Math.abs(s.tempo - bpm) > 0.004) {
+        try { TB.setBpm(s.tempo); } catch (e) { /* rien */ }
+        K.sent = s.tempo;
+      }
+      // LECTURE / ARRÊT partagés (SYNC START/STOP de LinkKit).
+      if (s.startStop) {
+        if (s.playing !== K.linkPlaying) {
+          K.linkPlaying = s.playing;
+          if (s.playing && !TB.playing) { try { CTRL.fire('play'); } catch (e) { /* rien */ } }
+          else if (!s.playing && TB.playing) { try { CTRL.fire('stop'); } catch (e) { /* rien */ } }
+        } else if (TB.playing !== K.wasPlaying) {
+          try { p.linkSetPlaying({ playing: !!TB.playing }); } catch (e) { /* rien */ }
+        }
+      }
+      K.wasPlaying = !!TB.playing;
+      if (!s.startStop) K.linkPlaying = !!s.playing;
+      // PHASE : la position Link est lue À L'HEURE DE RENDU par le natif (outputHostTime =
+      // maintenant + latence de sortie + tampon). On la compare à la position que le
+      // haut-parleur joue réellement, puis on ne corrige que par petits pas.
+      const b = beatAudible(performance.now());
+      if (b == null || !TB.playing || !peers) { K.err = ''; return; }
+      const q = L.quantum || 4, beatSec = 60 / Math.max(20, +TB.S.bpm || (s.tempo || 120));
+      const lp = s.phase + L.offset / 1000 / beatSec;
+      const diff = wrap(lp - (b % q), q);
+      if (Math.abs(diff) >= 0.002) {
+        const shift = Math.max(-0.0035, Math.min(0.0035, -diff * beatSec * 0.5));
+        TB.transport.shift(shift);
+      }
+      K.err = '';
+    } catch (e) { K.err = errText(e); } finally { K.busy = false; }
+  }
+  function kitDemarrer() {
+    if (K.boucle) return;
+    const pas = async () => { await kitTick(); K.boucle = setTimeout(pas, (K.on && kitMode()) ? 33 : 700); };
+    K.boucle = setTimeout(pas, 0);
+  }
+  async function kitSetEnabled(on) {
+    const p = P();
+    if (!p || !kitDispo()) return false;
+    try {
+      if (on) {
+        await p.linkEnable({ on: true, quantum: L.quantum });
+        if (p.linkSetEnabled) {
+          const r = await p.linkSetEnabled({ on: true });
+          K.on = !!(r && r.enabled);
+        }
+        // Lecture/arrêt partagés actifs par défaut : c'est le comportement attendu de LINK.
+        if (p.linkSetStartStop) { try { await p.linkSetStartStop({ on: true }); } catch (e) { /* rien */ } }
+      } else {
+        try { if (p.linkSetEnabled) await p.linkSetEnabled({ on: false }); } catch (e) { /* rien */ }
+        try { await p.linkEnable({ on: false }); } catch (e) { /* rien */ }
+        K.on = false;
+        K.st = K.st ? Object.assign({}, K.st, { enabled: false, peers: 0 }) : { active: false, enabled: false, peers: 0 };
+        K.sent = 0; K.linkPlaying = false;
+        TB.sync.set('link', false);
+      }
+      kitDemarrer();
+      await kitTick();
+      return true;
+    } catch (e) { K.err = errText(e); return false; }
+  }
+  async function kitSetStartStop(on) {
+    const p = P(); if (!p || !p.linkSetStartStop) return false;
+    try {
+      await p.linkSetStartStop({ on: !!on });
+      if (K.st) K.st = Object.assign({}, K.st, { startStop: !!on });
+      K.err = '';
+      return true;
+    } catch (e) { K.err = errText(e); return false; }
+  }
+  async function kitActivate() {
+    if (modeActif() !== 'link') return true;
+    if (K.on) { kitDemarrer(); return true; }
+    return kitSetEnabled(true);
+  }
+
   async function tick() {
+    if (kitDispo()) return kitTick();
     if (L.busy) return;
     const p = P();
     if (!p || !p.localLinkPoll || !p.localLinkSend) { TB.sync.set('link', false); return; }
@@ -460,6 +567,7 @@ const LINK = (() => {
   }
 
   async function activate() {
+    if (kitDispo()) return kitActivate();
     const p = P(); if (!p || !p.localLinkStart) { if (!L.st) L.st = null; return false; }
     if (modeActif() !== 'link') {
       if (L.on || R.running) return setEnabled(false);
@@ -471,6 +579,7 @@ const LINK = (() => {
 
   // [LINK] ON/OFF : démarre ou arrête le transport Bonjour/UDP local.
   async function setEnabled(on) {
+    if (kitDispo()) return kitSetEnabled(on);
     on = !!on;
     if (on && modeActif() !== 'link') return false;
     const p = P(); if (!p || !p.localLinkStart || !p.localLinkStop) { L.err = 'LINK TAMBOUR N’EXISTE QUE DANS L’APP iPAD'; return false; }
@@ -501,6 +610,7 @@ const LINK = (() => {
 
   // [LINK] SYNC START/STOP : lecture et arrêt partagés avec les autres iPad qui l'ont aussi activé.
   async function setStartStop(on) {
+    if (kitDispo()) return kitSetStartStop(on);
     on = !!on;
     if (R.startStop === on) return true;
     startStopVoulu = on; R.startStop = on; R.appliedTo = null;
@@ -523,16 +633,16 @@ const LINK = (() => {
   async function netDisconnect(s) { const p = P(); if (!p || !p.midiNetworkDisconnect) return null; try { return await p.midiNetworkDisconnect({ name: s.name, host: s.host, port: s.port }); } catch (e) { return null; } }
   return {
     activate, setEnabled, setStartStop, setQuantum, setOffset, midiNet, netList, netConnect, netDisconnect, tick,
-    get available() { const p = P(); return !!(p && p.localLinkStart && p.localLinkPoll); },
-    get on() { return L.on; }, get state() { return L.st; },
-    get startStop() { return R.startStop; },
-    get quantum() { return L.quantum; }, get offset() { return L.offset; }, get err() { return L.err; },
+    get available() { const p = P(); return !!(p && ((p.linkEnable && p.linkState) || (p.localLinkStart && p.localLinkPoll))); },
+    get on() { return kitDispo() ? K.on : L.on; }, get state() { return kitDispo() ? K.st : L.st; },
+    get startStop() { return kitDispo() ? !!(K.st && K.st.startStop) : R.startStop; },
+    get quantum() { return L.quantum; }, get offset() { return L.offset; }, get err() { return kitDispo() ? (K.err || (K.st && K.st.error) || '') : L.err; },
     // Appelé après la migration des réglages : retire l'ancien champ `on` devenu redondant.
     oublierAncienMode: keep,
     // diagnostic développeur : le natif fournit l'âge, les reconnexions et les rejets ; le JS fournit
     // le RTT, le décalage d'horloge et l'écart de phase mesuré sur la référence courante.
     get diag() {
-      const s = L.st || {}, d = (s.diag && typeof s.diag === 'object') ? s.diag : {};
+      const s = (kitDispo() ? K.st : L.st) || {}, d = (s.diag && typeof s.diag === 'object') ? s.diag : {};
       return {
         pairs: s.enabled ? (s.peers | 0) : 0, ageMs: Number.isFinite(d.lastMessageAgeMs) && d.lastMessageAgeMs >= 0 ? d.lastMessageAgeMs : null,
         rttMs: Number.isFinite(s.rttMs) ? s.rttMs : null, clockMs: Number.isFinite(s.clockMs) ? s.clockMs : null,
@@ -543,7 +653,7 @@ const LINK = (() => {
     },
     // texte court pour le voyant de l'afficheur BPM : le mode actif est toujours visible.
     get badge() {
-      if (modeActif() === 'link') { const s = L.st; return 'LINK ' + (L.on && s && s.enabled ? (s.peers | 0) : 0); }
+      if (modeActif() === 'link') { const s = kitDispo() ? K.st : L.st; const on = kitDispo() ? K.on : L.on; return 'LINK ' + (on && s && s.enabled ? (s.peers | 0) : 0); }
       return modeActif() === 'midi' ? 'MIDI' : 'OFF';
     }
   };

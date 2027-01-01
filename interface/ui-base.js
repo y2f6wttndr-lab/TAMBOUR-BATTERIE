@@ -206,8 +206,8 @@ const UI = (() => {
   // plus de fenêtre flottante : la bulle occupe tout l'écran, son contenu défile, une croix ferme.
   function pop(anchor, build, o = {}) {
     closePop();
-    // [SÉCURITÉ] ouvrir une bulle coupe les notes en cours (plus de son qui reste) ; [DVS · BRANCHEMENT] la proposition d’activer une platine branchée peut surgir en pleine écoute : elle ne coupe pas le son.
-    if (!o.sansSilence) { try { if (typeof TB !== 'undefined' && TB.allOff) TB.allOff(); } catch (e) { /* rien */ } }
+    // [NAVIGATION] ouvrir un menu ne coupe plus le son en cours. Un écran qui change vraiment de son
+    // (essai d'un sample, import…) appelle TB.allOff explicitement dans l'action concernée.
     const p = h('div', { class: 'pop ' + (o.cls || ''), role: 'dialog' });
     const body = h('div', { class: 'pop-body' });
     build(body);
@@ -450,7 +450,7 @@ const UI = (() => {
     if (!U.screens[tab]) return; if (typeof ROLE !== 'undefined' && ROLE.ecransOK && !ROLE.ecransOK(tab)) return;   // [BUNDLE] écran hors rôle refusé
     const prev = ST.tab; if (prev !== tab && U.screens[prev] && U.screens[prev].exit) U.screens[prev].exit();
     ST.tab = tab; for (const k in U.screens) U.screens[k].el.classList.toggle('hidden', k !== tab);
-    if (prev !== tab && tab !== 'pistes' && U.screens.clavier && U.screens.clavier.stopAll) U.screens.clavier.stopAll();   // [CLAVIER] pas de note tenue quand on quitte la dalle
+    // [NAVIGATION] changer d'écran ne relâche plus les notes du clavier : le son reste fluide pendant les menus.
     closePop(); if (U.screens[tab] && U.screens[tab].enter) U.screens[tab].enter();
     // [ROTATION] garderPage : la page en cours est montrée par l'écran 4 PISTES, on ne la remplace pas par la première
     if (typeof PAGES !== 'undefined' && !(opt && opt.garderPage)) PAGES.fromScreen(tab);   // la page (et le SMC) suit l'écran
@@ -630,18 +630,6 @@ const UI = (() => {
     if (c && quoi) { try { DEV.note('suspect', quoi + ' : ignoré (' + id + ')'); } catch (e) { /* rien */ } }
     return c;
   }
-  // [ARRIÈRE-PLAN] Une production en cours (séquenceur, arpège tenu ou platine) doit continuer quand
-  // l'app passe en arrière-plan. Le relâchement de sécurité ne concerne que les notes live restées
-  // tenues alors que rien ne joue : sinon le blur/hidden couperait net les synthés au moment de quitter.
-  function productionAudioEnCours() {
-    try {
-      if (typeof TB === 'undefined' || !TB) return false;
-      if (TB.playing) return true;
-      if (TB.arp && typeof TB.arp.running === 'function') for (let i = 0; i < 8; i++) if (TB.arp.running(i)) return true;
-      if (TB.dj && TB.dj.on && typeof TB.dj.deck === 'function') for (let k = 0; k < 2; k++) { const D = TB.dj.deck(k); if (D && D.play) return true; }
-    } catch (e) { /* rien */ }
-    return false;
-  }
   // [TAMPON] préférence commune en échantillons matériels : ST.bufferFrames (0 = laisser iOS, 128 / 256 / 512).
   // Le module natif DEMANDE cette durée à iOS (frames / sampleRate) ; iOS/WebKit décide et peut l'ignorer.
   // La valeur réellement accordée (ioBufferDuration × sampleRate) est relue et affichée telle quelle.
@@ -747,8 +735,9 @@ const UI = (() => {
     // relâcher au moment de quitter couperait le son, même avec une horloge audio et une session correctes.
     // La panique (MIDI.panic) reste le seul arrêt dur.
     try {
-      window.addEventListener('blur', () => { if (coupe('allOffBlur', 'relâchement des notes au blur')) return; if (productionAudioEnCours()) return; try { if (typeof TB !== 'undefined' && TB.allOff) TB.allOff(); } catch (e) { /* rien */ } });
-      document.addEventListener('visibilitychange', () => { if (document.hidden) { if (coupe('allOffCache', 'relâchement des notes en arrière-plan')) return; if (productionAudioEnCours()) return; try { if (typeof TB !== 'undefined' && TB.allOff) TB.allOff(); } catch (e) { /* rien */ } } });
+      // [ARRIÈRE-PLAN] passer sur une autre appli, verrouiller l'iPad ou ouvrir un menu ne coupe plus le son :
+      // le moteur AudioWorklet et la veille média continuent. Les notes live se relâchent par leur propre
+      // relâchement (doigt, clavier, MIDI) ou, pour les touches physiques restées tenues, au retour dans l'app.
     } catch (e) { /* rien */ }
     ETAT.abonner((what) => { U.dirty = true; if (what === 'all') U.kitRev++; prechaufferBientot(); });
     // tout geste relance l'audio si le navigateur l'a mis en pause ; un tap hors d'une bulle la ferme
@@ -772,7 +761,7 @@ const UI = (() => {
       else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); CTRL.fire(e.shiftKey ? 'redo' : 'undo'); }
       else if (!e.metaKey && !e.ctrlKey && !e.altKey && /^Digit[1-6]$/.test(e.code)) PAGES.go(PAGES.LIST[+e.code.slice(5) - 1]);   // touches 1–6 = pages
     });
-    window.addEventListener('blur', () => { if (ST.recHold) CTRL.fire('recv', false); if (ST.shift) CTRL.fire('shift', false); });
+    window.addEventListener('blur', () => { if (!document.hidden) return; if (ST.recHold) CTRL.fire('recv', false); if (ST.shift) CTRL.fire('shift', false); });
     document.addEventListener('gesturestart', (e) => e.preventDefault());
     // [SAUVEGARDE] fermeture ou mise en arrière-plan : on fige et on écrit tout de suite le projet et l'interface,
     // sans attendre le minuteur de sauvegarde différée. Le stockage local est écrit de façon synchrone, ce qui garde

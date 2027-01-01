@@ -97,6 +97,7 @@
         listMIDIPorts: call('listMIDIPorts'),
         openDevice: call('openDevice'),
         sendMIDIMessage: call('sendMIDIMessage'),
+        midiTiming: call('midiTiming'),
         initConnectionListener: call('initConnectionListener'),
         addListener: function (eventName, fn) {
           var id = Cap.nativeCallback(name, 'addListener', { eventName: eventName }, fn);
@@ -115,6 +116,17 @@
 
   var pluginName = findPluginName();
   var plugin = pluginName ? makePlugin(pluginName) : null;
+  // [HORODATAGE] Le pont natif récent sait programmer un envoi CoreMIDI à une date
+  // (delayMs). On le sonde une fois : l'ancien binaire ne répond pas et garde le repli
+  // setTimeout, qui au moins ne désynchronise pas l'horloge.
+  var timestampsNatif = false;
+  try {
+    if (plugin && typeof plugin.midiTiming === 'function') {
+      Promise.resolve(plugin.midiTiming()).then(function (r) {
+        timestampsNatif = !!(r && r.timestamped);
+      }).catch(function () { /* ancien pont */ });
+    }
+  } catch (e) { /* ancien pont */ }
   T.pluginName = pluginName;
   if (!plugin) {
     T.mode = 'erreur';
@@ -189,14 +201,20 @@
     port._nativeId = meta.id;
     port.send = function (data, timestamp) {
       var bytes = Array.prototype.slice.call(data, 0);
-      var doSend = function () {
+      var delay = timestamp ? timestamp - performance.now() : 0;
+      var doSend = function (retard) {
         if (port.state !== 'connected') return;
         // Le nouveau plugin privilégie destinationId ; l'ancien retombe sur deviceNumber.
-        plugin.sendMIDIMessage({ data: bytes, destinationId: port._nativeId, deviceNumber: port.index })
+        var opts = { data: bytes, destinationId: port._nativeId, deviceNumber: port.index };
+        // Pont récent : CoreMIDI horodate lui-même l'émission (aucun timer JS dans le chemin).
+        if (retard > 0) opts.delayMs = retard;
+        plugin.sendMIDIMessage(opts)
           .catch(function (e) { note('Erreur envoi ' + port.name + ' : ' + (e && e.message)); });
       };
-      var delay = timestamp ? timestamp - performance.now() : 0;
-      if (delay > 1) setTimeout(doSend, delay); else doSend();
+      if (delay > 1) {
+        if (timestampsNatif) doSend(delay);
+        else setTimeout(function () { doSend(0); }, delay);
+      } else doSend(0);
     };
     port.clear = function () {};
     port.open = function () { return Promise.resolve(port); };

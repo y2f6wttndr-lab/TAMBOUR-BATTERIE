@@ -639,7 +639,17 @@ const KEYS = (() => {
       e.preventDefault(); start('k' + e.code, baseOf(ST.sel) + k, 0.8);
     });
     document.addEventListener('keyup', (e) => { if (KB.act.has('k' + e.code)) stop('k' + e.code); });
-    window.addEventListener('blur', () => { for (const pid of [...KB.act.keys()]) stop(pid); curKey.clear(); });
+    // [NAVIGATION] un blur interne (clavier iOS, MÉMOIRE) ne relâche pas les touches tenues. Seul le vrai
+    // passage en arrière-plan (visibilitychange) coupe les notes pour éviter une touche coincée.
+    let enArriere = false;
+    document.addEventListener('visibilitychange', () => {
+      // [ARRIÈRE-PLAN] ne pas couper la note pendant le passage sur une autre appli : elle se relâche
+      // naturellement (doigt/clavier) ou au retour si une touche physique est restée tenue.
+      if (document.hidden) { enArriere = true; return; }
+      if (!enArriere) return; enArriere = false;
+      for (const pid of [...KB.act.keys()]) stop(pid);
+      curKey.clear();
+    });
 
     const zoneK = key(84, 44, 'k_sel', 'k_sel_on', 'SÉQ. 1–16', { aria: 'Zone séquences en bas du clavier (appui long : page suivante)' });
     zoneK.classList.add('kb-actbtn');

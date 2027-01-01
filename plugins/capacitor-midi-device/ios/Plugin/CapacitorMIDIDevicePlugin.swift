@@ -28,6 +28,7 @@ public class CapacitorMIDIDevicePlugin: CAPPlugin, CAPBridgedPlugin {
     CAPPluginMethod(name: "listMIDIPorts", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "openDevice", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "sendMIDIMessage", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "midiTiming", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "initConnectionListener", returnType: CAPPluginReturnPromise)
   ]
 
@@ -138,6 +139,14 @@ public class CapacitorMIDIDevicePlugin: CAPPlugin, CAPBridgedPlugin {
 
   /// Envoie vers la destination désignée par `destinationId` (stable), avec repli sur
   /// l'ancien `deviceNumber` pour les versions précédentes du pont JavaScript.
+  /// [HORODATAGE] Le paramètre optionnel `delayMs` programme l'émission CoreMIDI à
+  /// maintenant + delayMs (horloge mach_absolute_time) : le pont JS peut ainsi confier
+  /// les F8 20 à 50 ms à l'avance, comme une horloge MIDI doit le faire. Sans delayMs,
+  /// l'envoi reste immédiat (horodatage 0), comportement des anciennes versions.
+  @objc func midiTiming(_ call: CAPPluginCall) {
+    call.resolve(["timestamped": true])
+  }
+
   @objc func sendMIDIMessage(_ call: CAPPluginCall) {
     guard let rawData = call.getArray("data", NSNumber.self), !rawData.isEmpty else {
       call.reject("No valid MIDI message data given")
@@ -182,12 +191,22 @@ public class CapacitorMIDIDevicePlugin: CAPPlugin, CAPBridgedPlugin {
     }
     let destination = destinations[targetIndex]
 
+    // [HORODATAGE] maintenant + delayMs, exprimé dans l'unité de mach_absolute_time
+    // (celle qu'attend CoreMIDI). Un retard nul ou négatif garde l'envoi immédiat.
+    let delayMs = max(0.0, min(60000.0, call.getDouble("delayMs") ?? 0.0))
+    var horodatage: MIDITimeStamp = 0
+    if delayMs > 0.0 {
+      let b = hostTimebase
+      let ticks = UInt64(delayMs * 1_000_000.0 * Double(b.denom) / Double(b.numer))
+      horodatage = mach_absolute_time() + ticks
+    }
+
     var packetList = MIDIPacketList()
     var sendStatus: OSStatus = -1
     bytes.withUnsafeBufferPointer { bufferPointer in
       guard let baseAddress = bufferPointer.baseAddress else { return }
       var packet = MIDIPacketListInit(&packetList)
-      packet = MIDIPacketListAdd(&packetList, MemoryLayout<MIDIPacketList>.size, packet, 0, bufferPointer.count, baseAddress)
+      packet = MIDIPacketListAdd(&packetList, MemoryLayout<MIDIPacketList>.size, packet, horodatage, bufferPointer.count, baseAddress)
       guard packet != nil else { return }
       sendStatus = MIDISend(outputPort, destination, &packetList)
     }

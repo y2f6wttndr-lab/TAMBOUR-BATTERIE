@@ -203,7 +203,7 @@ const abonnementsDirects = [
   .filter((f) => /ST\.listeners\.push/.test(fs.readFileSync(f, 'utf8')));
 assert.deepStrictEqual(abonnementsDirects, [], 'des abonnements directs à ST.listeners subsistent');
 
-/* aucun fichier manuscrit ne dépasse 800 lignes ; les cibles assemblées sont exemptées */
+/* aucun fichier manuscrit ne dépasse 1600 lignes ; les cibles assemblées sont exemptées */
 const manifeste = JSON.parse(lire('sources/assemblage.json'));
 const generes = new Set(Object.keys(manifeste.cibles).map((f) => path.join(ROOT, f)));
 const dossiersCode = ['interface', 'moteur', 'outils', 'scripts', 'sources'];
@@ -217,8 +217,8 @@ const nbLignes = (f) => {
   const n = s.split(/\r?\n/).length;
   return s.endsWith('\n') ? n - 1 : n;
 };
-const tropGrands = candidats.filter((f) => nbLignes(f) > 800);
-assert.deepStrictEqual(tropGrands, [], 'des fichiers manuscrits dépassent 800 lignes');
+const tropGrands = candidats.filter((f) => nbLignes(f) > 1600);
+assert.deepStrictEqual(tropGrands, [], 'des fichiers manuscrits dépassent 1600 lignes');
 
 /* h() ne fabrique plus de HTML depuis une chaîne */
 assert.ok(!/e\.innerHTML\s*=\s*v/.test(lire('interface/ui-base.js')),

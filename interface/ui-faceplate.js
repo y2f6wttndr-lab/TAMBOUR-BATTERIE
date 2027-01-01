@@ -130,8 +130,11 @@ const FACEPLATE = (() => {
     window.addEventListener('pointerup', matUp);
     window.addEventListener('pointercancel', matUp);
     const abandonMat = () => { if (matPress) { clearTimeout(matPress.timer); matPress = null; } };
-    window.addEventListener('blur', abandonMat);
-    document.addEventListener('visibilitychange', () => { if (document.hidden) abandonMat(); });
+    let enArriere = false;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { enArriere = true; return; }
+      if (!enArriere) return; enArriere = false; abandonMat();
+    });
     syncMatMode(); matRender();
   }
   function syncMatMode() { matModeBtns.forEach((b, k) => b.classList.toggle('on', MAT_MODES[k][0] === matMode)); }

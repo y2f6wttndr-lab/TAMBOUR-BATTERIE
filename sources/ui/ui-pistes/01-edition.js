@@ -578,7 +578,7 @@
         if (n.startsWith('ENVOIS')) return { v: 'sends', t: n };
         return { v: n.startsWith('DELAY') ? 'delay' : n.startsWith('BUS') ? 'bus' : 'rev', t: n.startsWith('DELAY') ? 'DELAY' : n.startsWith('BUS') ? 'COMPRESSEUR BUS' : 'RÉVERB · COMP' };
       }
-      const pg = PARAMS.pages(i)[ST.page] || { k: [] }, ks = pg.k, has = (k) => ks.includes(k), al = ((TB.modules && TB.modules[kv.type]) || {}).alias || {}, cutK = al.cut || 'cut', resK = al.res || 'res', filt = has('ftype') || has(cutK) || has(resK);
+      const pg = PARAMS.pages(i)[ST.page] || { k: [] }, ks = pg.k, p = kv.p || {}, has = (k) => ks.includes(k), al = ((TB.modules && TB.modules[kv.type]) || {}).alias || {}, cutK = al.cut || 'cut', resK = al.res || 'res', filt = has('ftype') || has(cutK) || has(resK);
       if (kv.type === 'drum') return ks.includes('cutoff') ? { v: 'dfilt', t: 'FILTRE' } : { v: 'drum', t: 'DECAY' };
       const op = ks.map((k) => /^op(\d)\./.exec(k || '')).find((m) => m);
       if (kv.type === 'fm' && op) { const n = ks[0] && /^op\d\./.test(ks[0]) ? +op[1] : 0; return { v: 'ops', n, t: n ? 'OPÉRATEUR ' + n : 'OPÉRATEURS', keys: n ? ['a', 'd', 's', 'r'].map((x) => 'op' + n + '.' + x) : null }; }

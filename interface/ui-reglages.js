@@ -229,11 +229,33 @@ const REG = (() => {
       const dec = h('input', { type: 'range', min: -200, max: 200, step: 1, value: LINK.offset, class: 'pd-rg', 'aria-label': 'Décalage Link' });
       const decV = h('span', { class: 'rtxt' }, LINK.offset + ' ms');
       dec.addEventListener('input', () => { LINK.setOffset(+dec.value); decV.textContent = LINK.offset + ' ms'; });
+      // [DÉCALAGE MIDI] réglage propre à cet iPad, séparé du DÉCALAGE LINK.
+      let decMidiVal = 0;
+      try {
+        if (typeof TB !== 'undefined' && TB.ext && TB.ext.decalage) decMidiVal = +TB.ext.decalage() || 0;
+        else if (typeof STORE !== 'undefined' && STORE.lireTexte) decMidiVal = +STORE.lireTexte('tambour5.midiOffset') || 0;
+      } catch (e) { decMidiVal = 0; }
+      decMidiVal = Math.max(-200, Math.min(200, Math.round(decMidiVal)));
+      const decMidi = h('input', { type: 'range', min: -200, max: 200, step: 1, value: decMidiVal, class: 'pd-rg', 'aria-label': 'Décalage MIDI', style: 'flex:1 1 160px;min-width:110px;width:auto;' });
+      const decMidiV = h('span', { class: 'rtxt' }, decMidiVal + ' ms');
+      const setMidiDecalage = (valeur) => {
+        let v = Math.max(-200, Math.min(200, Math.round(+valeur || 0)));
+        try { if (typeof TB !== 'undefined' && TB.ext && TB.ext.decalage) v = TB.ext.decalage(v); } catch (e) { /* moteur pas prêt */ }
+        try { if (typeof STORE !== 'undefined' && STORE.ecrireTexte) STORE.ecrireTexte('tambour5.midiOffset', String(v)); } catch (e) { /* stockage absent */ }
+        decMidi.value = String(v);
+        decMidiV.textContent = v + ' ms';
+        return v;
+      };
+      decMidi.addEventListener('input', () => setMidiDecalage(+decMidi.value));
+      const decMidiMoins = btn('−', () => setMidiDecalage((+decMidi.value || 0) - 1), 'x');
+      const decMidiPlus = btn('+', () => setMidiDecalage((+decMidi.value || 0) + 1), 'x');
+      const decMidiBox = h('span', { style: 'display:flex;align-items:center;gap:8px;flex:1 1 320px;min-width:240px' });
+      decMidiBox.append(decMidi, decMidiMoins, decMidiV, decMidiPlus);
       live.push(() => {
         const s = LINK.state, n = s ? (s.peers | 0) : 0;
         const mode = ST.syncMode, role = roleDe();
         const etat = mode === 'off' ? 'OFF'
-          : mode === 'link' ? 'LINK ' + (role === 'slave' ? 'ESCLAVE' : 'MAÎTRE')
+          : mode === 'link' ? 'LINK'
           : 'MIDI ' + (role === 'slave' ? 'ESCLAVE' : 'MAÎTRE');
         if (mode === 'link') {
           if (!LINK.available) st.textContent = etat + ' · INDISPONIBLE ICI (APP iPAD SEULEMENT)';
@@ -241,8 +263,7 @@ const REG = (() => {
           else if (!s.enabled) st.textContent = etat + ' · ARRÊTÉ';
           else {
             st.textContent = etat + ' · ACTIF';
-            if (role === 'slave') st.textContent += s.masterId ? ' · SUIT LE MAÎTRE' : ' · EN ATTENTE DU MAÎTRE';
-            else if (s.conflit) st.textContent += ' · AUTRE MAÎTRE DÉTECTÉ';
+            if (n === 0) st.textContent += ' · EN ATTENTE D’UN APPAREIL';
           }
           if (s && s.enabled && s.error) st.textContent += ' · ' + String(s.error).toUpperCase();
         } else if (mode === 'midi') {
@@ -281,17 +302,18 @@ const REG = (() => {
       });
       const rows = [
         line('SYNCHRO', modeSeg, st),
-        h('p', { class: 'rpara' }, 'LA SYNCHRO DÉCIDE QUI PILOTE LE TEMPO ET LE TRANSPORT. OFF : autonome. LINK : entre applications TAMBOUR. MIDI : horloge MIDI — le rôle MAÎTRE envoie le départ, 24 impulsions par noire et l’arrêt ; le rôle ESCLAVE reçoit l’horloge d’une source verrouillée et suit son tempo et son transport. Un esclave verrouillé ne peut ni lancer/arrêter la lecture, ni imposer un tempo.'),
+        h('p', { class: 'rpara' }, 'LA SYNCHRO DÉCIDE QUI PILOTE LE TEMPO ET LE TRANSPORT. OFF : autonome. LINK : Ableton Link (LinkKit) partage tempo, grille et phase ; il n’y a ni maître ni esclave, le départ/arrêt est partagé. MIDI : horloge MIDI — le rôle MAÎTRE envoie le départ, 24 impulsions par noire et l’arrêt ; le rôle ESCLAVE reçoit l’horloge d’une source verrouillée et suit son tempo et son transport. Un esclave verrouillé ne peut ni lancer/arrêter la lecture, ni imposer un tempo.'),
       ];
-      if (ST.syncMode === 'link' || ST.syncMode === 'midi') {
+      if (ST.syncMode === 'midi') {
         rows.push(line('RÔLE', roleSeg, h('span', { class: 'rnote' }, ST.syncMode === 'midi'
           ? 'MAÎTRE : TAMBOUR émet l’horloge MIDI et ne suit aucune horloge entrante. ESCLAVE : TAMBOUR suit l’horloge MIDI reçue et n’émet pas.'
-          : 'MAÎTRE : envoie le tempo, le départ et l’arrêt ; les esclaves lui obéissent. ESCLAVE : reçoit tempo, départ et arrêt du maître et ne décide pas.')));
+          : '')));
       }
       if (ST.syncMode === 'midi') {
         rows.push(
           line('MIDI CLOCK ENVOI', envoi, h('span', { class: 'rnote' }, 'COMMANDÉ PAR LE RÔLE : émission en MAÎTRE (24 impulsions par noire, départ, reprise, arrêt, jamais vers le SMC-Mixer), arrêtée en ESCLAVE')),
-          line('MIDI CLOCK RÉCEPTION', clk, h('span', { class: 'rnote' }, 'COMMANDÉE PAR LE RÔLE : suivie en ESCLAVE (une seule source verrouillée), ignorée en MAÎTRE'))
+          line('MIDI CLOCK RÉCEPTION', clk, h('span', { class: 'rnote' }, 'COMMANDÉE PAR LE RÔLE : suivie en ESCLAVE (une seule source verrouillée), ignorée en MAÎTRE')),
+          line('DÉCALAGE MIDI', decMidiBox, h('span', { class: 'rnote' }, 'pour cet iPad seulement : positif = avance sa lecture, négatif = la retarde ; curseur et boutons −/+ par pas de 1 ms'))
         );
       } else {
         rows.push(

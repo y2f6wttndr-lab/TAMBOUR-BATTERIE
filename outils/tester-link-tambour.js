@@ -22,10 +22,14 @@ const plugin = lire('plugins/tambour-natif/ios/Sources/TambourNatifPlugin/Tambou
 const build = lire('scripts/build-ipa.sh');
 const reglages = lire('interface/ui-reglages.js');
 
-// ---- garde-fous de transport : Bonjour/UDP local, pas le multicast LinkKit ----
+// ---- garde-fous : Ableton Link (LinkKit) d'abord, LINK TAMBOUR local en repli ----
+assert.ok(sourceLink.includes('linkEnable') && sourceLink.includes('linkState')
+  && sourceLink.includes('linkSetTempo') && sourceLink.includes('linkSetPlaying')
+  && sourceLink.includes('linkSetEnabled'),
+  'le chemin natif Ableton Link (LinkKit) doit être utilisé');
 assert.ok(sourceLink.includes('localLinkPoll') && sourceLink.includes('localLinkSend')
-  && !sourceLink.includes('linkSetEnabled') && !sourceLink.includes('linkEnable('),
-  'LINK TAMBOUR doit utiliser le transport local et ne plus appeler le multicatte LinkKit');
+  && sourceLink.includes('localLinkStart'),
+  'le transport local LINK TAMBOUR doit rester le repli quand LinkKit manque');
 assert.ok(swift.includes('static let serviceType = "_tambour-link._udp"')
   && swift.includes('NWListener.Service') && swift.includes('NWBrowser(for: .bonjour'),
   'le module natif doit publier et découvrir le service Bonjour local');
@@ -34,8 +38,10 @@ assert.ok(plugin.includes('localLinkStart') && plugin.includes('localLinkStop')
   'les quatres méthodes du transport local doivent être exposées à Capacitor');
 assert.ok(build.includes('"_tambour-link._udp"') && build.includes('NSBonjourServices'),
   'Info.plist doit déclarer le type Bonjour _tambour-link._udp');
-assert.ok(reglages.includes('LINK TAMBOUR') && !reglages.includes("line('ABLETON LINK'"),
-  'la page SYNCHRO doit annoncer LINK TAMBOUR (pas Ableton Link)');
+assert.ok(reglages.includes('Ableton Link') && reglages.includes('LINK :'),
+  'la page SYNCHRO doit annoncer Ableton Link (LinkKit)');
+assert.ok(build.includes('com.apple.developer.networking.multicast'),
+  'le build doit inscrire l’entitlement multicast dans l’app');
 
 // ---- trois iPad simulés ----
 const clock = { now: 1000 };

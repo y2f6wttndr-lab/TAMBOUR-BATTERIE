@@ -610,10 +610,36 @@ const MIDI = (() => {
       try { if (ts != null) o.port.send(msg, ts); else o.port.send(msg); noterTrafic(o.phys, 'tx'); }
       catch (e) { try { o.port.send(msg); noterTrafic(o.phys, 'tx'); } catch (e2) { /* sortie fermée */ } }
     });
-    const b = TB.transport.beat(), play = !!TB.playing && b != null;
-    const now = ctx.currentTime, bpm = Math.max(20, Math.min(420, +TB.S.bpm || 120)), spb = 60 / bpm;
-    let base = performance.now() - now * 1000;   // base Web MIDI = performance.now() ; getOutputTimestamp = correspondance exacte
-    try { const ot = ctx.getOutputTimestamp && ctx.getOutputTimestamp(); if (ot && ot.performanceTime > 0 && ot.contextTime > 0) { const o = ot.performanceTime - ot.contextTime * 1000; if (Math.abs(o - base) < 250) base = o; } } catch (e) { /* repli */ }
+    // [LINK] En session Ableton Link (LinkKit) partagée, les ticks sont DÉRIVÉS de la
+    // référence Link : beat et tempo relus dans l'état natif (calculé à l'heure de rendu
+    // audio), une impulsion tous les 1/24 de temps, datée dans la base performance.now puis
+    // confiée à Web MIDI ou au pont natif (CoreMIDI horodaté). On ne fait pas avancer une
+    // seconde horloge : la position part de Link à chaque passage.
+    let refL = null;
+    try {
+      if (typeof ST !== 'undefined' && ST.syncMode === 'link' && typeof LINK !== 'undefined') {
+        const sl = LINK.state;
+        if (sl && sl.enabled && sl.beat != null && !sl.local) refL = sl;
+      }
+    } catch (e) { /* rien */ }
+    const now = refL ? performance.now() / 1000 : ctx.currentTime;
+    let base = refL ? 0 : performance.now() - now * 1000;   // base Web MIDI = performance.now()
+    let b = TB.transport.beat(), play = !!TB.playing && b != null;
+    let bpm = Math.max(20, Math.min(420, +TB.S.bpm || 120));
+    if (refL) {
+      bpm = Math.max(20, Math.min(420, +refL.tempo || bpm));
+      // Le beat Link est daté de la lecture native : on l'extrapole au présent (tempo
+      // constant sur quelques dizaines de ms), puis on en déduit les ticks suivants.
+      let age = 0;
+      try { if (refL.recuMs) age = Math.max(0, Math.min(250, performance.now() - refL.recuMs)) / 1000; } catch (e) { age = 0; }
+      b = +refL.beat + age * bpm / 60;
+      play = !!TB.playing && Number.isFinite(b);
+    }
+    const spb = 60 / bpm;
+    if (!refL) {
+      // base Web MIDI = performance.now() ; getOutputTimestamp = correspondance exacte
+      try { const ot = ctx.getOutputTimestamp && ctx.getOutputTimestamp(); if (ot && ot.performanceTime > 0 && ot.contextTime > 0) { const o = ot.performanceTime - ot.contextTime * 1000; if (Math.abs(o - base) < 250) base = o; } } catch (e) { /* repli */ }
+    }
     if (play && !CK.on) {   // départ : FA, ou position (double-croches) + reprise FB si la lecture est déjà en cours
       CK.on = true; CK.n = b > 0 ? Math.floor(b * 24) : -1;
       if (b > 0.25) { const pos = Math.max(0, Math.min(16383, Math.floor(b * 4))); all([0xF2, pos & 0x7F, (pos >> 7) & 0x7F]); all([0xFB]); } else all([0xFA]);

@@ -55,8 +55,6 @@ const DEV = (() => {
   // écoute. Une seule neutralisation à la fois : si les craquements disparaissent, le coupable est trouvé.
   // « coupe(id) » est lu par ui-base.js au moment de l'événement ; le choix est gardé d'un lancement à l'autre et noté au rapport.
   const SUSPECTS = [
-    { id: 'allOffBlur', nom: 'NOTES RELÂCHÉES AU BLUR (HORS LECTURE)', aide: 'SEULES LES NOTES LIVE SANS PRODUCTION EN COURS SONT RELÂCHÉES AU BLUR (FONDU COURT DE 15 ms). UNE LECTURE, UN ARPÈGE TENU OU UNE PLATINE NE SONT PLUS COUPÉS. COUPÉ = MÊME CES NOTES LIVE RESTENT TENUES.' },
-    { id: 'allOffCache', nom: 'NOTES RELÂCHÉES EN ARRIÈRE-PLAN (HORS LECTURE)', aide: 'MÊME RELÂCHEMENT COURT, QUAND LA PAGE EST VRAIMENT CACHÉE, MAIS UNIQUEMENT SANS PRODUCTION EN COURS. À TESTER AVEC LE PRÉCÉDENT.' },
     { id: 'sauveCache', nom: 'SAUVEGARDE EN ARRIÈRE-PLAN', aide: 'LE PROJET EST SÉRIALISÉ ET ÉCRIT D’UN BLOC SUR LE FIL PRINCIPAL AU PASSAGE EN ARRIÈRE-PLAN (RIEN N’EST ÉCRIT S’IL N’A PAS CHANGÉ). SA DURÉE EST NOTÉE AU JOURNAL (TYPE APP). COUPÉ = RIEN N’EST SAUVÉ À CE MOMENT-LÀ.' },
     { id: 'sessionToucher', nom: 'SESSION AUDIO AU TOUCHER', aide: 'QUAND LE MOTEUR EST SUSPENDU, LE TOUCHER REDEMANDE À iOS DE RÉAFFIRMER LA SESSION AUDIO (PONT NATIF). COUPÉ = LE TOUCHER NE REDEMANDE PLUS LA SESSION.' },
     { id: 'retourVisible', nom: 'RÉGLAGES AUDIO AU RETOUR', aide: 'AU RETOUR AU PREMIER PLAN : SESSION, TAMPON (SI LE MOTEUR NE TOURNE PAS) ET FILET DJ SONT REDEMANDÉS APRÈS 0,6 s.' },

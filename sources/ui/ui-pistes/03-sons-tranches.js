@@ -102,7 +102,7 @@
   function sounds(anchor, i) {
     if (!sonsBox) return;
     if (sonsBox.classList.contains('on') && sonsI === i) { closeSons(); return; }
-    renderSons(i, true);
+    renderSons(i, false);   // [NAVIGATION] ouvrir le choix des sons ne coupe pas les notes en cours
   }
   // [SONS ⇄ TRANCHES] le choix du son reste ouvert pendant qu'on change de piste (toucher une tranche, une touche EDIT,
   // le SMC…) : il se rouvre aussitôt sur la piste choisie, et « ENREGISTRER SON + MOTIF » enregistre cette piste-là.
@@ -356,7 +356,8 @@
         if (mode !== ST.smc) rebuild();
         edit.classList.toggle('grille-grande', ST.grille === 'grande'); edit.classList.toggle('sans-onde', ST.onde === 'non');
         const pg = PAGES.cur(); el.classList.toggle('pg-edit', pg === 'edit');
-        if (edit._pg !== pg) { edit._pg = pg; if (edit._kb && edit._kb.stopAll) edit._kb.stopAll(); if (typeof UI !== 'undefined' && UI.screens && UI.screens.clavier && UI.screens.clavier.stopAll) UI.screens.clavier.stopAll(); } el.classList.toggle('pg-morph', pg === 'morph'); el.classList.toggle('pg-mix', pg === 'mix');
+        if (edit._pg !== pg) edit._pg = pg;   // [NAVIGATION] le changement de page ne relâche pas les notes tenues
+        el.classList.toggle('pg-morph', pg === 'morph'); el.classList.toggle('pg-mix', pg === 'mix');
         el.classList.toggle('pg-clav', pg === 'clav');
         el.classList.toggle('pg-shift', !!ST.p4shift);
         // [PORTRAIT] page RÉGLAGES : l'écran réglages est monté DANS l'écran de la matrice

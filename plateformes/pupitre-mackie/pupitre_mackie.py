@@ -16,6 +16,7 @@ les fichiers de l'ancien pupitre si les nouveaux n'existent pas encore.
 """
 import hashlib
 import importlib.util
+import json
 import os
 import queue
 import shutil
@@ -43,11 +44,19 @@ def _charger_original():
 
 
 BASE = _charger_original()
+_BASE_PUPITRE = BASE.Pupitre
 
 # Les touches noires du clavier portent les mêmes numéros que les pads (par ex. 37, 39,
 # 44, 46...) : le filtre par note de l'ancien pupitre les coupait aussi. On le neutralise
 # ici et on réserve ces numéros uniquement sur le canal des pads (voir jouer_note_mpk).
 BASE.MPK_PADS_RESERVES = ()
+
+# Le knob K5–K8 n'est plus un passe-bande : c'est le filtre bipolaire du mixeur.
+BASE.MIX_KNOBS[1] = ("FILTRE", BASE.MIX_KNOBS[1][1], BASE.MIX_KNOBS[1][2], BASE.MIX_KNOBS[1][3])
+
+# K1–K4 ne règlent plus le BASS/AIGU : ils envoient les 8 pistes de l'iPad vers
+# l'ENVOI FX (BBD + réverb). Aucun changement du moteur TAMBOUR n'est nécessaire.
+BASE.MIX_KNOBS[0] = ("ENVOI BBD", BASE.MIX_KNOBS[0][1], BASE.MIX_KNOBS[0][2], False)
 
 # Chemins d'état propres au nouveau pupitre (l'ancien reste sur ses fichiers).
 _anciens = (BASE.ETAT_PATH, BASE.MIX_PATH, BASE.LAYOUT_PATH)
@@ -55,12 +64,93 @@ _dossier = os.environ.get("TAMBOUR_MACKIE_STATE", "/home/azerty")
 BASE.ETAT_PATH = os.path.join(_dossier, ".tambour_mackie_pupitre.json")
 BASE.MIX_PATH = os.path.join(_dossier, ".tambour_mackie_mixeur.json")
 BASE.LAYOUT_PATH = os.path.join(_dossier, ".tambour_mackie_disposition.json")
+CLK_ETAT_PATH = os.environ.get("TAMBOUR_CLK_STATE") or os.path.join(_dossier, ".tambour_mackie_horloge.json")
+HORLOGE_RTP_SCRIPT = os.path.join(ICI, "horloge_rtp.py")
+MAITRE_PATH = os.environ.get("TAMBOUR_MAITRE_PATH") or os.path.join(_dossier, ".tambour_mackie_maitre.json")
+
+
+def charger_maitre():
+    """Réglage persistant CLOCK ENVOI : le Pi est-il maître de l'horloge ?"""
+    try:
+        with open(MAITRE_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return bool(d.get("maitre", False))
+    except Exception:
+        return False
+
+
+def sauver_maitre(valeur):
+    try:
+        tmp = MAITRE_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"maitre": bool(valeur)}, f)
+        os.replace(tmp, MAITRE_PATH)
+    except Exception as e:
+        print("Sauvegarde réglage CLOCK ENVOI impossible :", e, flush=True)
 try:
     for src, dst in zip(_anciens, (BASE.ETAT_PATH, BASE.MIX_PATH, BASE.LAYOUT_PATH)):
         if not os.path.exists(dst) and os.path.exists(src):
             shutil.copyfile(src, dst)
 except Exception as e:
     print("Amorçage des états Mackie :", e, flush=True)
+
+# --- Écran CALIBRATION : réglages du tactile du pupitre ---
+BASE.MODULES_DISPO = tuple(BASE.MODULES_DISPO) + ("calibration",)
+TACTILE_PATH = os.environ.get("TAMBOUR_TACTILE_PATH") or os.path.join(_dossier, ".tambour_mackie_tactile.json")
+TACTILE_DEFAUT = {
+    "delai_appui": 0, "anti_rebond": 0, "seuil_mouvement": 0, "lissage": 0,
+    "x_min": 0, "x_max": 16383, "y_min": 0, "y_max": 9599,
+}
+# (clé, libellé, min, max, pas, suffixe)
+TACTILE_CHAMPS = (
+    ("delai_appui", "DÉLAI APPUI", 0, 400, 20, "ms"),
+    ("anti_rebond", "ANTI-REBOND", 0, 400, 20, "ms"),
+    ("seuil_mouvement", "SEUIL MOUVEMENT", 0, 64, 4, "px"),
+    ("lissage", "LISSAGE", 0, 90, 10, "%"),
+    ("x_min", "X MIN (RAW)", 0, 16000, 32, ""),
+    ("x_max", "X MAX (RAW)", 500, 16383, 32, ""),
+    ("y_min", "Y MIN (RAW)", 0, 9200, 16, ""),
+    ("y_max", "Y MAX (RAW)", 300, 9599, 16, ""),
+)
+
+
+def borner_tactile(c):
+    """Ramène les réglages dans leurs bornes et garantit x_min < x_max, y_min < y_max."""
+    for cle, _lib, mn, mx, _pas, _suf in TACTILE_CHAMPS:
+        try:
+            v = int(round(float(c.get(cle, TACTILE_DEFAUT[cle]))))
+        except Exception:
+            v = TACTILE_DEFAUT[cle]
+        c[cle] = max(mn, min(mx, v))
+    c["x_min"] = min(c["x_min"], c["x_max"] - 200)
+    c["x_max"] = max(c["x_max"], c["x_min"] + 200)
+    c["y_min"] = min(c["y_min"], c["y_max"] - 200)
+    c["y_max"] = max(c["y_max"], c["y_min"] + 200)
+    return c
+
+
+def charger_tactile():
+    c = dict(TACTILE_DEFAUT)
+    try:
+        with open(TACTILE_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            for cle in TACTILE_DEFAUT:
+                if cle in d and isinstance(d[cle], (int, float)):
+                    c[cle] = d[cle]
+    except Exception:
+        pass
+    return borner_tactile(c)
+
+
+def sauver_tactile(c):
+    try:
+        tmp = TACTILE_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(c, f, indent=1)
+        os.replace(tmp, TACTILE_PATH)
+    except Exception as e:
+        print("Sauvegarde calibration tactile impossible :", e, flush=True)
 
 
 class SortieMackie(BASE.SortieMIDI):
@@ -136,16 +226,548 @@ class PupitreMackie(BASE.Pupitre):
         self._mpk_verif = 0.0
         self._fil_mpk = threading.Thread(target=self._boucle_mpk_notes, name="mpk-notes", daemon=True)
         self._fil_mpk.start()
+        self._tactile_reglages = charger_tactile()
+        self._tactile_attente = {}
+        self._tactile_ignores = set()
+        self._tactile_blocage = 0.0
+        # MIDI CLOCK SEND : horloge maître RTP-MIDI émise depuis le module TRANSPORT.
+        self._clk_running = False
+        self._clk_proc = None
+        self._clk_arret_voulu = False
+        self._clk_cibles = []
+        self._clk_erreur = ""
+        self._clk_nb_ipads = 0
+        self._clk_maitre = charger_maitre()
 
     def _callback_mpk(self, msg):
-        # Notes et joystick (pitch bend / molette) : fil dédié, hors de la boucle
-        # d'affichage. Les potentiomètres K1..K8 restent dans la file habituelle.
-        if (msg.type in ("note_on", "note_off")
-                or msg.type == "pitchwheel"
-                or (msg.type == "control_change" and msg.control == 1)):
+        # Joystick coupé : le pitch bend est ignoré. Le CC1 du joystick est le même
+        # que K1 ; il repart vers le mixeur, donc K1 peut piloter l'envoi de la tranche A.
+        if msg.type in ("note_on", "note_off"):
             self.file_mpk_notes.put(msg)
+        elif msg.type == "pitchwheel":
+            return
         else:
             self.file_mpk.put(msg)
+
+    def envoyer_init_ipads(self, slots=None):
+        """Réinitialise l'ancien EQ et la modulation du joystick à chaque initialisation."""
+        self._eq_reset = [False] * BASE.MIX_N
+        r = super().envoyer_init_ipads(slots)
+        for i in range(BASE.MIX_N):
+            if self.ipad_du_slot(i) is not None:
+                self.nrpn_piste(i, "mpkax:mw", 0.0)
+                self.nrpn_piste(i, "mpkax:pb", 0.5)
+        return r
+
+    def envoyer_tone(self, i, valeur):
+        """K1–K4 : niveau d'envoi global (0..1) des 8 pistes de l'iPad vers l'ENVOI FX.
+
+        L'ENVOI FX est le bus existant de TAMBOUR qui alimente le BBD et la réverb.
+        Au premier envoi de chaque iPad, l'ancien EQ (fx.lo / fx.hi) est remis à plat.
+        """
+        if self.ipad_du_slot(i) is None:
+            return
+        v = max(0.0, min(1.0, float(valeur)))
+        if not hasattr(self, "_eq_reset"):
+            self._eq_reset = [False] * BASE.MIX_N
+        if not self._eq_reset[i]:
+            for t in range(8):
+                self.nrpn_piste(i, "p:%d:fx.lo" % t, 0.5)   # ancien EQ neutre
+                self.nrpn_piste(i, "p:%d:fx.hi" % t, 0.5)
+            self._eq_reset[i] = True
+        for t in range(8):
+            self.nrpn_piste(i, "send:%d" % t, v)
+
+    @staticmethod
+    def _format_mix(cle, v):
+        if cle == "tone":
+            return "%d %%" % int(round(float(v) * 100))
+        return _BASE_PUPITRE._format_mix(cle, v)
+
+    def envoyer_bp(self, i, valeur):
+        """Filtre bipolaire de console DJ : gauche = passe-bas, droite = passe-haut,
+        centre = neutre (zone morte ±0,02). Le knob BP FILTER (K5–K8) pilote le
+        filtre d'insert bipolaire des 8 pistes de l'iPad : fx.flt, SVF TPT 12 dB/oct,
+        négatif = passe-bas, positif = passe-haut. La résonance reste fx.res,
+        réglable sur l'iPad ou par le PAD XY du pupitre.
+
+        L'ancien forçage ftype/filt en PASSE-BANDE n'est plus envoyé : au premier
+        envoi de la session, les filtres internes des pistes sont remis en
+        passe-bas ouvert (LP + coupure 1.0) pour effacer l'état laissé par l'ancien
+        réglage.
+        """
+        if self.ipad_du_slot(i) is None:
+            return
+        v = max(0.0, min(1.0, float(valeur)))
+        if self.bp_mode[i] != "bip":
+            for t in range(8):
+                self.nrpn_piste(i, "p:%d:ftype" % t, 0.0)   # synthés : retour LP
+                self.nrpn_piste(i, "p:%d:filt" % t, 0.0)    # batterie : retour passe-bas
+            self.envoyer_cut(i, 1.0)                        # coupure ouverte
+            self.bp_mode[i] = "bip"
+        d = v - 0.5
+        if abs(d) <= 0.02:
+            pos = 0.5                                      # neutre
+        else:
+            pos = 0.5 + (0.5 if d > 0 else -0.5) * (abs(d) - 0.02) / 0.48
+        for t in range(8):
+            self.nrpn_piste(i, "p:%d:fx.flt" % t, pos)
+
+    # --- écran CALIBRATION et filtres du tactile -----------------------------
+    def _tactile_preparer(self):
+        if not hasattr(self, "_tactile_reglages"):
+            self._tactile_reglages = charger_tactile()
+        if not hasattr(self, "_tactile_attente"):
+            self._tactile_attente = {}
+        if not hasattr(self, "_tactile_ignores"):
+            self._tactile_ignores = set()
+        if not hasattr(self, "_tactile_blocage"):
+            self._tactile_blocage = 0.0
+
+    def _tactile_xy(self, d):
+        """Convertit les coordonnées brutes du contrôleur en pixels écran, avec calibration."""
+        c = self._tactile_reglages
+        xmin = float(c["x_min"]); xmax = float(c["x_max"])
+        ymin = float(c["y_min"]); ymax = float(c["y_max"])
+        if xmax <= xmin:
+            xmax = xmin + 1.0
+        if ymax <= ymin:
+            ymax = ymin + 1.0
+        x = int(round((float(d.get("x", 0)) - xmin) * BASE.W / (xmax - xmin + 1.0)))
+        y = int(round((float(d.get("y", 0)) - ymin) * BASE.H / (ymax - ymin + 1.0)))
+        return max(0, min(BASE.W - 1, x)), max(0, min(BASE.H - 1, y))
+
+    def _tactile_attente_traiter(self):
+        """Active les contacts qui ont tenu assez longtemps (délai d'appui)."""
+        if not getattr(self, "_tactile_attente", None):
+            return False
+        c = self._tactile_reglages
+        maintenant = time.monotonic()
+        changed = False
+        for s, att in list(self._tactile_attente.items()):
+            d = self.slots_bruts.get(s)
+            if not d or d.get("id", -1) != att.get("id") or "x" not in d or "y" not in d:
+                self._tactile_attente.pop(s, None)
+                continue
+            x, y = self._tactile_xy(d)
+            att["x"] = x
+            att["y"] = y
+            if abs(x - att["x0"]) > 40 or abs(y - att["y0"]) > 40:
+                self._tactile_attente.pop(s, None)
+                self._tactile_ignores.add(s)
+                continue
+            if maintenant - att["t0"] >= c["delai_appui"] / 1000.0:
+                self._tactile_attente.pop(s, None)
+                self.pressed[s] = {"id": d.get("id"), "x": x, "y": y,
+                                   "rawx": d.get("x"), "rawy": d.get("y")}
+                print("TAP %d,%d (slot %s, brut %s,%s)" %
+                      (x, y, s, d.get("x"), d.get("y")), flush=True)
+                if self.appui(x, y, s):
+                    changed = True
+        return changed
+
+    def appliquer_slots(self):
+        """Gestion des contacts avec délai d'appui, anti-rebond, seuil, lissage et calibration."""
+        self._tactile_preparer()
+        c = self._tactile_reglages
+        maintenant = time.monotonic()
+        changed = False
+        actifs = {s: d for s, d in self.slots_bruts.items()
+                  if d.get("id", -1) >= 0 and "x" in d and "y" in d}
+        for s, d in actifs.items():
+            if s in self._tactile_ignores:
+                continue
+            x, y = self._tactile_xy(d)
+            idn = d.get("id")
+            att = self._tactile_attente.get(s)
+            if att is not None:
+                if att.get("id") != idn:
+                    self._tactile_attente.pop(s, None)
+                    att = None
+                else:
+                    att["x"] = x; att["y"] = y
+                    att["rawx"] = d.get("x"); att["rawy"] = d.get("y")
+                    if abs(x - att["x0"]) > 40 or abs(y - att["y0"]) > 40:
+                        self._tactile_attente.pop(s, None)
+                        self._tactile_ignores.add(s)
+                    continue
+            ancien = self.pressed.get(s)
+            if ancien is None or ancien.get("id") != idn:
+                if maintenant < self._tactile_blocage:
+                    self._tactile_ignores.add(s)
+                    continue
+                if c["delai_appui"] > 0:
+                    self._tactile_attente[s] = {
+                        "id": idn, "t0": maintenant, "x0": x, "y0": y, "x": x, "y": y,
+                        "rawx": d.get("x"), "rawy": d.get("y"),
+                    }
+                    continue
+                self.pressed[s] = {"id": idn, "x": x, "y": y,
+                                   "rawx": d.get("x"), "rawy": d.get("y")}
+                print("TAP %d,%d (slot %s, brut %s,%s)" %
+                      (x, y, s, d.get("x"), d.get("y")), flush=True)
+                if self.appui(x, y, s):
+                    changed = True
+            else:
+                if x == ancien.get("x") and y == ancien.get("y"):
+                    continue
+                dx = x - ancien.get("x", x)
+                dy = y - ancien.get("y", y)
+                if max(abs(dx), abs(dy)) < c["seuil_mouvement"]:
+                    continue
+                if c["lissage"] > 0:
+                    a = 1.0 - max(0.0, min(0.9, c["lissage"] / 100.0))
+                    nx = ancien["x"] + dx * a
+                    ny = ancien["y"] + dy * a
+                else:
+                    nx, ny = x, y
+                ancien["x"] = nx; ancien["y"] = ny
+                ancien["rawx"] = d.get("x"); ancien["rawy"] = d.get("y")
+                if self.glisser(s, nx, ny):
+                    changed = True
+        # contacts actifs relachés
+        for s in list(self.pressed.keys()):
+            if s not in actifs:
+                del self.pressed[s]
+                self.drags.pop(s, None)
+                if s in getattr(self, "padxy_slots", ()):
+                    self.padxy_slots.discard(s)
+                    if not self.padxy_slots:
+                        self.fin_pad_xy()
+                self._tactile_blocage = maintenant + c["anti_rebond"] / 1000.0
+        # contacts en attente relachés avant activation
+        for s in list(self._tactile_attente.keys()):
+            if s not in actifs:
+                del self._tactile_attente[s]
+                self._tactile_blocage = maintenant + c["anti_rebond"] / 1000.0
+        for s in list(self._tactile_ignores):
+            if s not in actifs:
+                self._tactile_ignores.discard(s)
+        return changed
+
+    def lire_tactile(self):
+        """Lit le tactile puis fait expirer les délais d'appui en attente."""
+        self._tactile_preparer()
+        changed = super().lire_tactile()
+        if self._tactile_attente:
+            changed = self._tactile_attente_traiter() or changed
+        return changed
+
+    def regler_tactile(self, cle, delta):
+        c = self._tactile_reglages
+        for k, _lib, mn, mx, _pas, _suf in TACTILE_CHAMPS:
+            if k == cle:
+                c[k] = max(mn, min(mx, int(round(float(c.get(k, 0)) + delta))))
+                break
+        borner_tactile(c)
+        sauver_tactile(c)
+        self.marquer_module("calibration")
+
+    def reinitialiser_tactile(self):
+        self._tactile_reglages = dict(TACTILE_DEFAUT)
+        borner_tactile(self._tactile_reglages)
+        self._tactile_attente = {}
+        self._tactile_ignores = set()
+        sauver_tactile(self._tactile_reglages)
+        print("Calibration tactile réinitialisée", flush=True)
+        self.marquer_module("calibration")
+
+    def dessiner_calibration(self, surface, z):
+        x0 = BASE.XS[z]
+        c = self._tactile_reglages
+        self.panneau(surface, x0, BASE.CYAN, "CALIBRATION")
+        self.bouton_module(surface, z)
+        y0 = BASE.TOP + 64
+        for i, (cle, lib, _mn, _mx, pas, suf) in enumerate(TACTILE_CHAMPS):
+            y = y0 + i * 52
+            BASE.texte(surface, lib, 16, BASE.TXT, (x0 + 30, y + 10), "topleft", True)
+            rm = BASE.pygame.Rect(x0 + BASE.PANEL_W - 206, y, 54, 42)
+            rp = BASE.pygame.Rect(x0 + BASE.PANEL_W - 84, y, 54, 42)
+            self.bouton(surface, rm, "−", 25, BASE.BTN, BASE.TXT, BASE.BTN_BORDER,
+                        lambda k=cle, p=-pas: self.regler_tactile(k, p), radius=12)
+            self.bouton(surface, rp, "+", 25, BASE.BTN, BASE.TXT, BASE.BTN_BORDER,
+                        lambda k=cle, p=pas: self.regler_tactile(k, p), radius=12)
+            v = c.get(cle, 0)
+            BASE.texte(surface, ("%d %s" % (v, suf)).strip(), 16, BASE.TXT,
+                       (x0 + BASE.PANEL_W - 118, y + 21), "center", False)
+        note_y = y0 + len(TACTILE_CHAMPS) * 52 + 4
+        BASE.texte(surface, "PRESSION NON DISPONIBLE · X 0..16383 · Y 0..9599",
+                   13, BASE.MUTED, (x0 + BASE.PANEL_W // 2, note_y), "midtop", False)
+        BASE.texte(surface, "VALEURS NEUTRES = COMPORTEMENT D'ORIGINE",
+                   12, BASE.MUTED, (x0 + BASE.PANEL_W // 2, note_y + 22), "midtop", False)
+        rr = BASE.pygame.Rect(x0 + BASE.PANEL_W // 2 - 130, BASE.TOP + BASE.PANEL_H - 82, 260, 46)
+        self.bouton(surface, rr, "RÉINITIALISER", 18, BASE.BTN, BASE.TXT, BASE.BTN_BORDER,
+                    self.reinitialiser_tactile, radius=14)
+
+    # --- MIDI CLOCK SEND : horloge maître RTP-MIDI dans le module TRANSPORT ---
+    @staticmethod
+    def _clk_port_valide(nom):
+        """Ports des iPad présents en RTP-MIDI (un port par iPad)."""
+        n = str(nom).lower()
+        return (str(nom).startswith("rtpmidid:")
+                and "network export" not in n
+                and "announcement" not in n)
+
+    def _clk_preparer(self):
+        if not hasattr(self, "_clk_running"):
+            self._clk_running = False
+        if not hasattr(self, "_clk_proc"):
+            self._clk_proc = None
+        if not hasattr(self, "_clk_arret_voulu"):
+            self._clk_arret_voulu = False
+        if not hasattr(self, "_clk_cibles"):
+            self._clk_cibles = []
+        if not hasattr(self, "_clk_erreur"):
+            self._clk_erreur = ""
+        if not hasattr(self, "_clk_nb_ipads"):
+            self._clk_nb_ipads = 0
+        if not hasattr(self, "_clk_maitre"):
+            self._clk_maitre = False
+
+    def _clk_lire_erreur(self):
+        """Erreur écrite par le processus d'horloge (fichier d'état)."""
+        try:
+            with open(CLK_ETAT_PATH, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            return str(d.get("erreur") or "")
+        except Exception:
+            return ""
+
+    def _clk_surveiller(self, proc):
+        """Surveille le processus d'horloge et met l'écran à jour s'il s'arrête."""
+        try:
+            code = proc.wait()
+        except Exception:
+            code = None
+        if self._clk_proc is not proc:
+            return
+        voulu = self._clk_arret_voulu
+        self._clk_proc = None
+        self._clk_running = False
+        self._clk_nb_ipads = 0
+        if not voulu:
+            erreur = self._clk_lire_erreur()
+            self._clk_erreur = erreur or "HORLOGE INTERROMPUE"
+            print("MIDI clock send : arrêt inattendu (code %s) : %s" % (code, self._clk_erreur), flush=True)
+        try:
+            self.marquer_module("transport")
+        except Exception:
+            pass
+
+    def _clk_start(self):
+        """Lance le processus dédié qui émet START/F8/STOP vers tous les iPad RTP-MIDI."""
+        self._clk_preparer()
+        if self._clk_running:
+            return
+        self._clk_cibles = []
+        self._clk_erreur = ""
+        self._clk_nb_ipads = 0
+        try:
+            import mido
+            tous = list(mido.get_output_names())
+        except Exception as e:
+            self._clk_erreur = "MIDI INDISPONIBLE"
+            print("MIDI clock :", e, flush=True)
+            self.marquer_module("transport")
+            return
+        ipads = [n for n in tous if self._clk_port_valide(n)]
+        if not ipads:
+            self._clk_erreur = "AUCUN iPAD RTP-MIDI"
+            print("MIDI clock : aucun iPad RTP-MIDI disponible", flush=True)
+            self.marquer_module("transport")
+            return
+        try:
+            os.unlink(CLK_ETAT_PATH)
+        except OSError:
+            pass
+        commande = [sys.executable, HORLOGE_RTP_SCRIPT, BASE.ETAT_PATH, CLK_ETAT_PATH] + ipads
+        try:
+            proc = BASE.subprocess.Popen(commande, stdin=BASE.subprocess.DEVNULL,
+                                         stdout=None, stderr=None, close_fds=True)
+        except Exception as e:
+            self._clk_erreur = "HORLOGE INDISPONIBLE"
+            print("MIDI clock : lancement impossible : %s" % e, flush=True)
+            self.marquer_module("transport")
+            return
+        self._clk_proc = proc
+        self._clk_arret_voulu = False
+        self._clk_running = True
+        self._clk_cibles = list(ipads)
+        self._clk_nb_ipads = len(ipads)
+        threading.Thread(target=self._clk_surveiller, args=(proc,),
+                         name="midi-clock-watch", daemon=True).start()
+        print("MIDI clock send : START -> %d iPad(s) : %s (pid %s)" % (
+            len(ipads), ", ".join(ipads), getattr(proc, "pid", "?")), flush=True)
+        self.marquer_module("transport")
+
+    def _clk_stop(self):
+        """Demande au processus d'horloge d'envoyer STOP (FC) et de fermer les sorties."""
+        self._clk_preparer()
+        proc = self._clk_proc
+        self._clk_arret_voulu = True
+        self._clk_running = False
+        self._clk_nb_ipads = 0
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=0.5)
+                except Exception:
+                    pass
+        self._clk_proc = None
+        self._clk_cibles = []
+        self._clk_erreur = ""
+        print("MIDI clock send : STOP", flush=True)
+        self.marquer_module("transport")
+
+    def controle_miroir_recu(self, source, nom, v):
+        """Quand le Pi est maître de l'horloge, les iPad (esclaves) ne réécrivent
+        ni son tempo ni sa LECTURE par le miroir NRPN. Sans cela, le BPM renvoyé
+        par les esclaves faisait osciller l'horloge (177/178/179/180/181) et la
+        LECTURE du Pi repartait seule à chaque START reçu des iPad."""
+        self._clk_preparer()
+        if self._clk_maitre and nom in ("etat:lecture", "bpm"):
+            return
+        return super().controle_miroir_recu(source, nom, v)
+
+    def basculer_lecture(self):
+        """LECTURE possible seulement si CLOCK ENVOI est rouge (Pi maître).
+        STOP reste toujours possible. LECTURE démarre aussi l'envoi d'horloge."""
+        self._clk_preparer()
+        if not self._clk_maitre and not self.etat.get("playing"):
+            print("LECTURE désactivée : Pi non maître (CLOCK ENVOI vert)", flush=True)
+            return
+        super().basculer_lecture()
+        if self.etat.get("playing"):
+            self._clk_start()
+        else:
+            self._clk_stop()
+
+    def _clk_toggle_maitre(self):
+        """CLOCK ENVOI est le réglage maître : vert = non maître (LECTURE
+        verrouillée), rouge = maître (LECTURE et horloge autorisées).
+        Repasser non maître arrête la lecture et l'horloge en cours."""
+        self._clk_preparer()
+        self._clk_maitre = not self._clk_maitre
+        sauver_maitre(self._clk_maitre)
+        if self._clk_maitre:
+            if self.etat.get("playing") and not self._clk_running:
+                self._clk_start()
+        else:
+            if self.etat.get("playing"):
+                super().basculer_lecture()
+            if self._clk_running or self._clk_erreur:
+                self._clk_stop()
+        print("MIDI clock : Pi maître = %s" % ("OUI" if self._clk_maitre else "NON"), flush=True)
+        self.marquer_module("transport")
+
+    def dessiner_transport(self, surface, z):
+        """Écran TRANSPORT d'origine, avec TAP TEMPO et MIDI CLOCK SEND côte à côte."""
+        super().dessiner_transport(surface, z)
+        self._clk_preparer()
+        x0 = BASE.XS[z]
+        xc = x0 + BASE.PANEL_W // 2
+        # Retire le bouton TAP TEMPO d'origine (centré, 192 px) de la rangée.
+        ancien = BASE.pygame.Rect(xc - 96, BASE.TOP + 272, 192, 48)
+        self.hit = [h for h in self.hit if h[0] != ancien]
+        # Efface l'ancien bouton et redessine la rangée en deux boutons.
+        BASE.pygame.draw.rect(surface, BASE.PANEL,
+                              (x0 + 22, BASE.TOP + 268, BASE.PANEL_W - 44, 56))
+        bw = (BASE.PANEL_W - 56 - 14) // 2
+        y = BASE.TOP + 272
+        rt = BASE.pygame.Rect(x0 + 28, y, bw, 48)
+        rc = BASE.pygame.Rect(x0 + 28 + bw + 14, y, bw, 48)
+        self.bouton(surface, rt, "TAP TEMPO", 20, (26, 40, 58), (185, 207, 232),
+                    (49, 70, 94), self.tap_tempo, radius=14)
+        if self._clk_maitre:
+            self.bouton(surface, rc, "CLOCK ENVOI", 20, BASE.RED, (43, 8, 15),
+                        None, self._clk_toggle_maitre, radius=14)
+        else:
+            self.bouton(surface, rc, "CLOCK ENVOI", 20, BASE.GREEN, (9, 21, 18),
+                        None, self._clk_toggle_maitre, radius=14)
+        # CLOCK ENVOI vert = Pi non maître : le grand bouton LECTURE est verrouillé.
+        if not self._clk_maitre:
+            pr = BASE.pygame.Rect(x0 + 28, BASE.TOP + 354, BASE.PANEL_W - 56, 132)
+            self.hit = [h for h in self.hit if h[0] != pr]
+            BASE.pastille(surface, pr, BASE.BTN, BASE.BTN_BORDER, 24)
+            BASE.texte(surface, "LECTURE", 46, BASE.MUTED,
+                       (pr.centerx, pr.centery - 12), "center", True)
+            BASE.texte(surface, "ACTIVER CLOCK ENVOI", 16, BASE.MUTED,
+                       (pr.centerx, pr.centery + 36), "center", False)
+        # Pied de panneau : état de l'horloge à la place de l'ancienne mention NRPN.
+        BASE.pygame.draw.rect(surface, BASE.PANEL,
+                              (x0 + 30, BASE.TOP + BASE.PANEL_H - 42, BASE.PANEL_W - 60, 34))
+        if self._clk_running:
+            etat = "PI = MAÎTRE · ENVOI F8 · %d iPAD(S) · %d BPM" % (
+                self._clk_nb_ipads, int(self.etat.get("bpm", 120)))
+            couleur = BASE.RED
+        elif self._clk_erreur:
+            etat = "MIDI CLOCK · " + self._clk_erreur
+            couleur = BASE.RED
+        elif self._clk_maitre:
+            etat = "PI = MAÎTRE · LECTURE POUR ENVOYER"
+            couleur = BASE.RED
+        else:
+            etat = "PI NON MAÎTRE · LECTURE DÉSACTIVÉE"
+            couleur = BASE.MUTED
+        BASE.texte(surface, etat, 15, couleur,
+                   (xc, BASE.TOP + BASE.PANEL_H - 26), "center", True)
+
+    def rendre_zone(self, z):
+        if 0 <= z < BASE.NB_SLOTS and self.modules[z] == "calibration" and self.choix_slot != z:
+            self.hit = []
+            self.curseurs = []
+            self.dessiner_calibration(self.ecran, z)
+            self.hits[z] = self.hit
+            self.curseurs_par_zone[z] = self.curseurs
+            self.publier_rect(BASE.pygame.Rect(BASE.XS[z], BASE.TOP, BASE.PANEL_W, BASE.PANEL_H))
+            self.sale.discard(z)
+            return
+        return super().rendre_zone(z)
+
+    def dessiner_choix_module(self, surface, z):
+        x0 = BASE.XS[z]
+        r = BASE.pygame.Rect(x0, BASE.TOP, BASE.PANEL_W, BASE.PANEL_H)
+        BASE.pastille(surface, r, BASE.PANEL, BASE.BORDER, 26)
+        BASE.pygame.draw.rect(surface, BASE.AMBER, (x0 + 25, BASE.TOP + 19, 5, 29), border_radius=2)
+        BASE.texte(surface, "CHOISIR UN MODULE", 25, BASE.TXT, (x0 + 40, BASE.TOP + 16), "topleft")
+        entrees = [
+            ("padxy", "PAD XY", "Pad tactile · filtre × réso de la piste", BASE.CYAN),
+            ("transport", "TRANSPORT", "Tempo, lecture, métro, rec", BASE.AMBER),
+            ("matrice", "MATRICE", "Grille 8 × 8 des 64 pas", (255, 64, 64)),
+            ("pistes", "PISTES", "T1 à T8 · mute / solo", BASE.VIOLET),
+            ("mixeur", "MIXEUR", "4 iPad · volume, ENVOI BBD, FILTRE, A/B", BASE.GREEN),
+            ("calibration", "CALIBRATION", "Tactile · délai, anti-rebond, seuil, lissage, bords", BASE.CYAN),
+        ]
+        compact = len(entrees) > 5
+        y = BASE.TOP + (62 if compact else 76)
+        h_item = 66 if compact else 82
+        pas_y = 74 if compact else 92
+        for ident, libelle, description, accent in entrees:
+            rr = BASE.pygame.Rect(x0 + 24, y, BASE.PANEL_W - 48, h_item)
+            actif = (self.modules[z] == ident)
+            if actif:
+                BASE.pastille(surface, rr, BASE.melange(BASE.PANEL, accent, 0.22), accent, 17)
+            else:
+                BASE.pastille(surface, rr, BASE.BTN, BASE.BTN_BORDER, 17)
+            BASE.pygame.draw.rect(surface, accent, (rr.x + 16, rr.y + 13, 5, h_item - 26), border_radius=2)
+            BASE.texte(surface, libelle, 25 if compact else 28, BASE.TXT,
+                       (rr.x + 34, rr.y + (6 if compact else 9)), "topleft")
+            BASE.texte(surface, description, 14 if compact else 15, BASE.MUTED,
+                       (rr.x + 34, rr.y + (35 if compact else 47)), "topleft", False)
+            if actif:
+                BASE.texte(surface, "ACTUEL", 12, accent, (rr.right - 16, rr.centery), "midright", False)
+            self.hit.append((rr.copy(), lambda m=ident, z=z: self.choisir_module(z, m)))
+            y += pas_y
+        annuler = BASE.pygame.Rect(x0 + 150, y + 4, BASE.PANEL_W - 300, 50 if compact else 56)
+        self.bouton(surface, annuler, "ANNULER", 21, BASE.BTN, BASE.TXT, BASE.BTN_BORDER,
+                    self.fermer_choix, radius=16)
 
     def _boucle_mpk_notes(self):
         while True:

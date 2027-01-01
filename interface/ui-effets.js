@@ -207,8 +207,11 @@ const EFFETS = (() => {
     const el = h('section', { class: 'scr fx' }, head, sendRow, row, engine);
     let last = '', lastSend = '', lastMeas = '';
     const pageKeys = (k) => PARAMS.FXPAGES[(k | 0) % PARAMS.FXPAGES.length].k;
-    window.addEventListener('blur', dropAll);
-    document.addEventListener('visibilitychange', () => { if (document.hidden) dropAll(); });
+    let enArriere = false;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { enArriere = true; return; }
+      if (!enArriere) return; enArriere = false; dropAll();
+    });
     return {
       el,
       frame() {

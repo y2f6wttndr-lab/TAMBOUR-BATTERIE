@@ -32,9 +32,13 @@ assert.ok(net.includes("CTRL.ext('mpkax',"), 'cible mpkax du joystick attendue')
 assert.ok(net.includes("arg === 'pb'") && net.includes("arg === 'mw'"), 'le joystick doit être reconnu comme pitch bend / molette');
 assert.ok(net.includes("TB.ctl(i, 'pb',") && net.includes("TB.ctl(i, 'mw',"), 'le joystick doit agir par TB.ctl sur la piste choisie');
 assert.ok(net.includes("'MPK · PITCH BEND'") && net.includes("'MPK · MOLETTE'"), 'libellés du pitch bend et de la molette attendus');
-// Le MPK est un clavier de jeu : jamais d'enregistrement, même si REC ou une piste est armée.
+// Le clavier MPK s'enregistre comme une entrée MIDI : note écrite, durée tenue à la note-off.
 const blocMpk = net.slice(net.indexOf("CTRL.ext('mpk',"), net.indexOf('// [MIXEUR CONSOLE]'));
-assert.ok(blocMpk.length > 0 && !blocMpk.includes('CTRL.record'), 'mpk:<note> ne doit ni enregistrer ni lancer la lecture');
+assert.ok(blocMpk.length > 0 && blocMpk.includes('CTRL.record(i, num, v)'),
+  'mpk:<note> doit appeler CTRL.record comme les autres entrées MIDI (piste armée / REC / recv)');
+assert.ok(blocMpk.includes('CTRL.recordEnd(o.rec)') && blocMpk.includes('CTRL.recordEnd(precedent.rec)'),
+  'la note-off MPK doit clore la durée tenue de la note enregistrée');
+assert.ok(blocMpk.includes('rec: CTRL.record(i, num, v)'), 'la prise MPK doit être suivie pour le note-off');
 
 // Vérifie l’encodage/décodage avec les mêmes arrondis que messagesX/le pupitre (16383 pas).
 const plain = new Set([0, 1, 5, 9, 12, 31, 47, 63]);

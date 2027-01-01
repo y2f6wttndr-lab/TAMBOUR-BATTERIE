@@ -127,6 +127,25 @@ if [ -f "$PLIST" ]; then
   plutil -lint "$PLIST"
 fi
 
+# [ABLETON LINK · MULTICAST] LinkKit parle en IP multicast (224.76.78.75:20808). Depuis
+# iPadOS 14 il faut l'entitlement com.apple.developer.networking.multicast, accordé par
+# Apple à l'App ID (compte développeur payant). On l'inscrit dans l'app et on signe le
+# binaire ad hoc avec cet entitlement : la re-signature (Sideloadly, Xcode…) doit utiliser
+# un profil de provisionnement qui le contient, sinon iOS ne l'accorde pas et LinkKit
+# reste muet. Sans ce profil, le repli LINK TAMBOUR (Bonjour/UDP) reste utilisé par l'app.
+ENT_PLIST="$ROOT/ios/App/App/App.entitlements"
+cat > "$ENT_PLIST" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.developer.networking.multicast</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+plutil -lint "$ENT_PLIST"
+
 if [ -n "$ROLE_ICON" ]; then
   echo "── icône du rôle : $ROLE_ICON"
   ICON_DIR="ios/App/App/Assets.xcassets/AppIcon.appiconset"
@@ -184,6 +203,18 @@ cd "$ROOT"
 APP="build/Build/Products/Release-iphoneos/App.app"
 [ -d "$APP" ] || die "App.app introuvable dans build/Build/Products/Release-iphoneos/."
 
+echo "── signature ad hoc avec entitlement multicast"
+# Les frameworks embarqués d'abord, puis l'app avec l'entitlement.
+if [ -d "$APP/Frameworks" ]; then
+  find "$APP/Frameworks" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0 | \
+    while IFS= read -r -d '' f; do
+      codesign --force --sign - --timestamp=none "$f" || die "signature ad hoc impossible : $f"
+    done
+fi
+codesign --force --sign - --timestamp=none --entitlements "$ENT_PLIST" "$APP" \
+  || die "signature ad hoc de l'app impossible"
+codesign -d --entitlements :- "$APP" >/dev/null 2>&1 || die "entitlements absents après signature"
+
 echo "── fabrication de l'IPA"
 rm -rf out/Payload
 mkdir -p out/Payload
@@ -202,7 +233,7 @@ shasum -a 256 "out/${APP_NAME}.ipa" | tee "out/SHA256SUMS" "out/SHA256SUMS-${ROL
   echo "midi_natif=$(node outils/verifier-midi-natif.js --court)"
   echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "xcode=$(xcodebuild -version | head -1)"
-  echo "signature=aucune"
+  echo "signature=ad-hoc (entitlement multicast) — re-signer avec un profil qui inclut multicast"
 } > "out/version.txt"
 cp "out/version.txt" "out/version-${ROLE}.txt"
 

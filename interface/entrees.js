@@ -62,7 +62,15 @@ const ENTREES = (() => {
   try { const P = NP(); if (P && P.addListener) { P.addListener('clavierNatif', clavierNatif); clavierNatifPret = true; } } catch (e) { /* app sans module natif */ }
   window.addEventListener('keydown', touche);
   window.addEventListener('keyup', touche);
-  window.addEventListener('blur', () => { for (const n of tenues) MIDI.inject([0x80, n, 0], CLAVIER); tenues.clear(); for (const n of tenuesN) MIDI.inject([0x80, n, 0], KEYPAD_NATIF); tenuesN.clear(); });
+  // [ARRIÈRE-PLAN] ne pas envoyer de note-off en passant sur une autre appli : les touches se relâchent
+  // par leur keyup/MIDI, et seules celles restées tenues sont libérées au retour dans TAMBOUR.
+  let enArriere = false;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { enArriere = true; return; }
+    if (!enArriere) return; enArriere = false;
+    for (const n of tenues) MIDI.inject([0x80, n, 0], CLAVIER); tenues.clear();
+    for (const n of tenuesN) MIDI.inject([0x80, n, 0], KEYPAD_NATIF); tenuesN.clear();
+  });
 
   // ---------- manettes vues par la page (API Gamepad) ----------
   const P = {};   // index de manette → { app, b: [appuyés], a: [CC envoyés] }

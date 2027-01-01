@@ -406,7 +406,9 @@ const PAGES = (() => {
     n: 'CLAVIER', sc: 'pistes',
     // [SÉQUENCEUR 32 PAS] les rangées changent selon le mode (clavier ou pas de la piste)
     get rows() { return ST.clavSeq ? seqBuild() : clavBuild(); },
-    exit() { stopClavKeys(); if (typeof UI !== 'undefined' && UI.screens && UI.screens.clavier && UI.screens.clavier.stopAll) UI.screens.clavier.stopAll(); },
+    // [NAVIGATION] quitter CLAVIER pour un menu ne coupe pas les notes tenues : elles se relâchent au doigt/clavier,
+    // ou au vrai passage en arrière-plan. Seules les touches tenues du SMC sont libérées pour éviter une note coincée.
+    exit() { stopClavKeys(); },
     vpot: { t: () => (ST.clavSeq ? seqTitre() : (() => { const p = PARAMS.pages(ST.sel)[Math.min(ST.page, PARAMS.pages(ST.sel).length - 1)]; return 'SON DE LA PISTE · ' + (p ? p.n : ''); })()), l: (n) => { const m = CTRL.meta('slot:' + n); return m ? m.lbl : '—'; }, id: (n) => 'slot:' + n },
     fader: { t: 'NIVEAU', id: faderLvl },
     nav: {

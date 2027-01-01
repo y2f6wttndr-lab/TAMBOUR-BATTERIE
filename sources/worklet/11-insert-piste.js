@@ -5,6 +5,7 @@ const LFDIV=[1,2,4,8,16,32,64];
 class TBIns extends AudioWorkletProcessor{
  constructor(o){super();const op=o.processorOptions||{};this.p=Object.assign({lo:0,mid:0,mf:.5,hi:0,flt:0,res:.25,lfr:.5,lfd:0,bits:0,sr:0,drv:0,cmp:0,crel:.35,out:.5},op.p||{});
   this.bpm=op.bpm||120;this.t0=op.t0||0;this.eq=null;this.sig='';this.z=new Float64Array(12);this.f=[new SVF(),new SVF()];this.hp=0;this.hv=[0,0];this.e=0;this.og=1;
+  this.flv=0;this.resv=this.p.res;this.flA=1-Math.exp(-1/(.018*SR));
   this.eqd=true;this.port.onmessage=(e)=>{const m=e.data;if(m.y=='p'){this.p[m.k]=m.v;this.eqd=true;}else if(m.y=='P'){Object.assign(this.p,m.p);this.eqd=true;}else if(m.y=='clk'){this.bpm=m.bpm;if(m.t0!=null)this.t0=m.t0;}else if(m.y=='sleep'){this.sleep=!!m.v;}};}
  process(ins,outs){if(this.sleep){const O=outs[0];if(O){O[0].fill(0);if(O[1])O[1].fill(0);}return true;}const I=ins[0],O=outs[0],oL=O[0],oR=O[1]||O[0],n=oL.length,p=this.p;
   const iL=I&&I[0]?I[0]:null,iR=I&&I[1]?I[1]:iL;
@@ -14,13 +15,26 @@ class TBIns extends AudioWorkletProcessor{
   if(this.eqd){this.eqd=false;this.eqOn=Math.abs(p.lo)>.004||Math.abs(p.mid)>.004||Math.abs(p.hi)>.004;this.eq=[bqc(0,150,.7,p.lo*18),bqc(1,200*Math.pow(25,p.mf),.9,p.mid*18),bqc(2,5000,.7,p.hi*18)];}
   if(this.eqOn){const z=this.z;for(let b=0;b<3;b++){const c=this.eq[b],b0=c[0],b1=c[1],b2=c[2],a1=c[3],a2=c[4];
    for(let ch=0;ch<2;ch++){const X=ch?oR:oL,o=b*4+ch*2;let z1=z[o],z2=z[o+1];for(let i=0;i<n;i++){const x=X[i],y=b0*x+z1;z1=b1*x-a1*y+z2;z2=b2*x-a2*y;X[i]=y;}z[o]=z1;z[o+1]=z2;}}}
-  // filtre (négatif = passe-bas, positif = passe-haut) + LFO calé sur le tempo
-  if(Math.abs(p.flt)>.01){const d=p.flt,base=d<0?20000*Math.pow(60/20000,-d):20*Math.pow(8000/20,d),hp=d>0,q=.7+p.res*11;
+  // filtre d'insert bipolaire (négatif = passe-bas, positif = passe-haut) + LFO calé sur le tempo.
+  // La position et la résonance sont lissées (18 ms) ; le filtre est fondu en sec/filtré autour du
+  // neutre et ses états sont remis à zéro quand il est contourné. Sans cela, le passage gauche↔droite
+  // basculait net de LP à HP avec les états de l'ancien côté : clic audible au centre.
+  if(Math.abs(p.flt)>.01||Math.abs(this.flv)>.01){
+   const tgt=p.flt,trg=p.res,hv=this.flA;
    const per=LFDIV[Math.max(0,Math.min(6,Math.round(p.lfr*6)))]*15/this.bpm;
-   for(let i0=0;i0<n;i0+=16){let f=base;
+   for(let i0=0;i0<n;i0+=16){
+    const e=Math.min(n,i0+16),kk=1-Math.pow(1-hv,e-i0);
+    this.flv+=(tgt-this.flv)*kk;this.resv+=(trg-this.resv)*kk;
+    const d=this.flv,a=Math.abs(d);
+    if(a<=.01){const F0=this.f[0],F1=this.f[1];F0.a=0;F0.b=0;F1.a=0;F1.b=0;continue;}
+    const wp=Math.min(1,(a-.01)/.04);
+    const hp=d>0,base=d<0?20000*Math.pow(60/20000,-d):20*Math.pow(8000/20,d),q=.7+this.resv*11;
+    let f=base;
     if(Math.abs(p.lfd)>.01){const t=currentTime+i0/SR-this.t0,ph=t/per;f*=Math.pow(2,p.lfd*3*Math.sin(2*Math.PI*(ph-Math.floor(ph))));}
-    this.f[0].set(f,q);this.f[1].set(f,q);const e=Math.min(n,i0+16);
-    for(let ch=0;ch<2;ch++){const X=ch?oR:oL,F=this.f[ch];for(let i=i0;i<e;i++){F.run(X[i]);X[i]=hp?F.hp:F.lp;}}}}
+    this.f[0].set(f,q);this.f[1].set(f,q);
+    for(let ch=0;ch<2;ch++){const X=ch?oR:oL,F=this.f[ch];for(let i=i0;i<e;i++){const x=X[i];F.run(x);const y=hp?F.hp:F.lp;X[i]=x+(y-x)*wp;}}
+   }
+  }
   // grain : échantillonnage (sr) puis bits
   if(p.sr>.01||p.bits>.01){const R=p.sr>.01?SR*Math.pow(800/SR,p.sr):SR,st=R/SR,q=p.bits>.01?Math.pow(2,23-21*p.bits):0;
    for(let i=0;i<n;i++){this.hp+=st;if(this.hp>=1){this.hp-=Math.floor(this.hp);this.hv[0]=oL[i];this.hv[1]=oR[i];}

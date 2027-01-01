@@ -7,7 +7,8 @@
 # Version complète : la compilation fige le rôle unique FULL BUNDLE (tout TAMBOUR BATTERIE : tous
 # les sons, tous les écrans, toutes les fonctions). Workflow distinct des deux workflows du bundle
 # RYTHME et SYNTHÉ.
-# L'IPA n'est pas signée : la resigner (Sideloadly, AltStore, TrollStore) avant de l'installer.
+# L'IPA est signée ad hoc avec l'entitlement multicast (Ableton Link / LinkKit) : la resigner
+# (Sideloadly, AltStore, TrollStore) avec un profil de provisionnement qui inclut multicast.
 name: IPA — TAMBOUR BATTERIE COMPLÈTE · FULL BUNDLE
 
 on:
@@ -111,7 +112,7 @@ jobs:
             echo "| Rôle | \`FULL BUNDLE\` |"
             echo "| Identifiant | \`com.symphonikla.tambourbatterie\` |"
             echo ""
-            echo "IPA **non signée** : la resigner avec Sideloadly, AltStore ou TrollStore avant installation."
+            echo "IPA **signée ad hoc** avec l'entitlement multicast : la resigner avec un profil qui inclut \`com.apple.developer.networking.multicast\` (compte développeur Apple payant, entitlement accordé à l'App ID)."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Garder l'IPA
@@ -141,5 +142,5 @@ jobs:
             gh release create "$TAG" "out/TAMBOUR-BATTERIE.ipa" out/SHA256SUMS out/version.txt \
               out/SHA256SUMS-fullbundle out/version-fullbundle.txt \
               --title "TAMBOUR $TAG" \
-              --notes "IPA **non signée**. La resigner avec Sideloadly, AltStore ou TrollStore avant de l'installer."
+              --notes "IPA **signée ad hoc** avec l'entitlement multicast. La resigner avec Sideloadly, AltStore ou TrollStore avec un profil qui inclut \`com.apple.developer.networking.multicast\`."
           fi

@@ -204,10 +204,11 @@ const NET = (() => {
 // Le Pi envoie `mpk:<note MIDI>` en NRPN à l'iPad choisi par le sélecteur A–D : valeur > 0 = note-on
 // (vélocité), 0 = note-off. On appelle directement la piste choisie (ST.sel) de cet iPad : ça joue
 // sur tous les écrans, sans dépendre de l'écran CLAVIER ni de ZONE SÉQUENCES du MIDI.
-// Le MPK est un clavier de JEU : ces notes ne passent jamais par l'enregistrement
-// (même si REC ou une piste est armée) et ne lancent donc jamais la lecture.
+// Ces notes s'enregistrent comme une entrée MIDI : une piste armée (ou REC / recv tenu)
+// écrit le pas de la note jouée, et le note-off fixe la durée tenue (GATE). Si REC est
+// armé sans lecture, la première note lance la lecture, comme au clavier de l'app.
 if (typeof CTRL !== 'undefined') {
-  const notesMpk = new Map();   // clé "mpk:<note>" -> { i, n }
+  const notesMpk = new Map();   // clé "mpk:<note>" -> { i, n, rec }
   CTRL.ext('mpk', {
     fire(r, on, vel) {
       const num = Math.max(0, Math.min(127, +r.arg | 0));
@@ -216,6 +217,7 @@ if (typeof CTRL !== 'undefined') {
         const o = notesMpk.get(cle); if (!o) return;
         notesMpk.delete(cle);
         TB.noteOff(o.i, o.n);
+        if (o.rec) CTRL.recordEnd(o.rec);
         return;
       }
       const i = (typeof ST !== 'undefined' && ST && ST.sel != null) ? ST.sel | 0 : 0;
@@ -223,15 +225,17 @@ if (typeof CTRL !== 'undefined') {
       if (precedent) {
         notesMpk.delete(cle);
         TB.noteOff(precedent.i, precedent.n);
+        if (precedent.rec) CTRL.recordEnd(precedent.rec);
       }
       const v = Math.max(0.01, Math.min(1, Number(vel) || 0.8));
       if (!TB.ctx) return;
       if (TB.KIND && TB.KIND[i] === 'drum') {
         TB.hit(i, v, num - 60);
+        CTRL.record(i, num, v);
         return;
       }
       TB.noteOn(i, num, v);
-      notesMpk.set(cle, { i, n: num });
+      notesMpk.set(cle, { i, n: num, rec: CTRL.record(i, num, v) });
     },
     label: (r) => 'CLAVIER MPK · NOTE ' + (+r.arg | 0)
   });

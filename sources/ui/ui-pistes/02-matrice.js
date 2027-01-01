@@ -195,8 +195,11 @@
       window.addEventListener('pointerup', end);
       window.addEventListener('pointercancel', end);
       const abandon = () => { if (matXY) matXYUp(); if (g) { clearTimeout(g.t); g = null; } touchK = -1; patSig = ''; releaseSmartKeys(); };
-      window.addEventListener('blur', abandon);
-      document.addEventListener('visibilitychange', () => { if (document.hidden) abandon(); });
+      let enArriere = false;
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) { enArriere = true; return; }
+        if (!enArriere) return; enArriere = false; abandon();
+      });
       pat.addEventListener('contextmenu', (e) => e.preventDefault());
     }
     // ---- modes de la matrice ----

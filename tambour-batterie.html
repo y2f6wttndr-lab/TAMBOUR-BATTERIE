@@ -501,6 +501,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = ETAT;
         listMIDIPorts: call('listMIDIPorts'),
         openDevice: call('openDevice'),
         sendMIDIMessage: call('sendMIDIMessage'),
+        midiTiming: call('midiTiming'),
         initConnectionListener: call('initConnectionListener'),
         addListener: function (eventName, fn) {
           var id = Cap.nativeCallback(name, 'addListener', { eventName: eventName }, fn);
@@ -519,6 +520,17 @@ if (typeof module !== 'undefined' && module.exports) module.exports = ETAT;
 
   var pluginName = findPluginName();
   var plugin = pluginName ? makePlugin(pluginName) : null;
+  // [HORODATAGE] Le pont natif récent sait programmer un envoi CoreMIDI à une date
+  // (delayMs). On le sonde une fois : l'ancien binaire ne répond pas et garde le repli
+  // setTimeout, qui au moins ne désynchronise pas l'horloge.
+  var timestampsNatif = false;
+  try {
+    if (plugin && typeof plugin.midiTiming === 'function') {
+      Promise.resolve(plugin.midiTiming()).then(function (r) {
+        timestampsNatif = !!(r && r.timestamped);
+      }).catch(function () { /* ancien pont */ });
+    }
+  } catch (e) { /* ancien pont */ }
   T.pluginName = pluginName;
   if (!plugin) {
     T.mode = 'erreur';
@@ -593,14 +605,20 @@ if (typeof module !== 'undefined' && module.exports) module.exports = ETAT;
     port._nativeId = meta.id;
     port.send = function (data, timestamp) {
       var bytes = Array.prototype.slice.call(data, 0);
-      var doSend = function () {
+      var delay = timestamp ? timestamp - performance.now() : 0;
+      var doSend = function (retard) {
         if (port.state !== 'connected') return;
         // Le nouveau plugin privilégie destinationId ; l'ancien retombe sur deviceNumber.
-        plugin.sendMIDIMessage({ data: bytes, destinationId: port._nativeId, deviceNumber: port.index })
+        var opts = { data: bytes, destinationId: port._nativeId, deviceNumber: port.index };
+        // Pont récent : CoreMIDI horodate lui-même l'émission (aucun timer JS dans le chemin).
+        if (retard > 0) opts.delayMs = retard;
+        plugin.sendMIDIMessage(opts)
           .catch(function (e) { note('Erreur envoi ' + port.name + ' : ' + (e && e.message)); });
       };
-      var delay = timestamp ? timestamp - performance.now() : 0;
-      if (delay > 1) setTimeout(doSend, delay); else doSend();
+      if (delay > 1) {
+        if (timestampsNatif) doSend(delay);
+        else setTimeout(function () { doSend(0); }, delay);
+      } else doSend(0);
     };
     port.clear = function () {};
     port.open = function () { return Promise.resolve(port); };
@@ -17176,7 +17194,7 @@ const LAUNCH_N=['LIBRE','1 TEMPS','1 MESURE','2 MESURES','4 MESURES','FIN DU PAT
 function launchAt(){const m=S.launch==null?2:S.launch|0,cyc=16*Math.ceil(Math.max(...S.pat.t.map(x=>x.len))/16),q=[1,4,16,32,64,cyc][m]||16,
  rel=m===5?master.c0:0,r=((master.tick-rel)%q+q)%q;return master.next+(r?q-r:0)*base16();}
 function onCycle(t){master.cyc++;const kv=S.kit.v[4];if(kv.p.lang>0&&kv.p.loop>0&&master.cyc%kv.p.loop==0)post(4,{y:'syl',i:0,t});}
-function sched(hz){hz=hz==null?ctx.currentTime+lookAhead():hz;if(!O)postPfxCfg();
+function sched(hz){extRampeDecalage();hz=hz==null?ctx.currentTime+lookAhead():hz;if(!O)postPfxCfg();
  if(pend>=0){const tb=launchAt();if(tb<hz){schedTo(tb);const k=pend;pend=-1;swapPat(k);if((S.launch==null?2:S.launch|0)>=2){trk.forEach(r=>{r.tick=0;r.next=tb;r.lk=null;r.cp=0;r.cs=0;r.cyc=0;r.con=0});master.c0=master.tick;master.cyc=0;}emit({type:'slot',k,t:tb});if(typeof djTam2Go==='function')djTam2Go(tb);}}
  schedTo(hz);}
 function schedTo(hz){
@@ -17202,9 +17220,10 @@ function setBpm(b){if(BPM_VERROU)return;S.bpm=clamp(b,20,420);applyParamsSoon();
 // Les impulsions arrivent HORODATÉES par le pilote (e.timeStamp, même base que performance.now()) : le tempo se mesure sur cet
 // horodatage (sans la gigue des minuteurs), la phase se ramène sur l'horloge audio. À chaque double croche (6 impulsions) on mesure
 // l'écart de phase et on le rattrape par de petites corrections bornées (jamais de saut) ; au-delà d'un quart de temps on ré-ancre.
-const EXT={on:0,wait:0,cont:0,n:0,p0:0,lastAt:0,per:[],pos:0,posSet:0,err:[],bpmSet:0,bpmE:0,bpmB:0,offB:[],offI:0,off:0,tsMode:-1,anc:0,trans:0,transN:0};
+const EXT={on:0,wait:0,cont:0,n:0,p0:0,lastAt:0,per:[],horsPer:0,pos:0,posSet:0,err:[],bpmSet:0,bpmE:0,bpmB:0,offB:[],offI:0,off:0,tsMode:-1,anc:0,trans:0,transN:0,decalageMs:0,decalageCible:0,rampeT:0};
+try{ if(typeof STORE!=='undefined'&&STORE.lireTexte){const v=+STORE.lireTexte('tambour5.midiOffset');if(Number.isFinite(v)){EXT.decalageMs=Math.max(-200,Math.min(200,Math.round(v)));EXT.decalageCible=EXT.decalageMs;}} }catch(e){/* rien */}
 const extMed=(a)=>{const s=a.slice().sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2;};
-function extVide(){EXT.wait=0;EXT.per=[];EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.bpmB=0;EXT.offB=[];EXT.offI=0;EXT.off=0;EXT.tsMode=-1;EXT.anc=0;EXT.trans=0;EXT.transN=0;}
+function extVide(){EXT.wait=0;EXT.per=[];EXT.horsPer=0;EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.bpmB=0;EXT.offB=[];EXT.offI=0;EXT.off=0;EXT.tsMode=-1;EXT.anc=0;EXT.trans=0;EXT.transN=0;EXT.rampeT=0;}
 // [SYNCHRO · TEMPO DU MAÎTRE] 0 = tempo libre. Quand il est posé (LINK ESCLAVE ou SYNCHRO MIDI),
 // le tempo appartient au maître : un song/pattern chargé avec un autre BPM ne l'emporte jamais,
 // pas même un instant, et un réglage local ne peut pas faire sauter la grille.
@@ -17213,8 +17232,8 @@ function verrouBpm(b){b=b>0?clamp(+b,20,420):0;if(b===BPM_VERROU)return;BPM_VERR
  if(b&&Math.abs(S.bpm-b)>.0001){S.bpm=b;applyParamsSoon();postClk();}}
 function extFollow(on){on=on?1:0;if(EXT.on===on)return;EXT.on=on;extVide();if(!on)verrouBpm(0);}
 function extSpp(v){EXT.pos=Math.max(0,v|0);EXT.posSet=1;}
-function extStart(){if(!EXT.on)return;init();if(playing)stop();EXT.cont=0;EXT.n=0;extVide();EXT.wait=1;}
-function extCont(){if(!EXT.on||playing)return;init();EXT.cont=1;EXT.n=0;extVide();EXT.wait=1;}
+function extStart(){if(!EXT.on)return;init();if(playing)stop();EXT.cont=0;EXT.n=0;extVide();EXT.decalageMs=EXT.decalageCible;EXT.wait=1;}
+function extCont(){if(!EXT.on||playing)return;init();EXT.cont=1;EXT.n=0;extVide();EXT.decalageMs=EXT.decalageCible;EXT.wait=1;}
 function extStop(){if(!EXT.on)return;EXT.wait=0;if(playing)stop();}
 // la lecture part (ou repart) sur cette impulsion ; une position reçue par F2 avant le départ est prise en compte
 function extRun(tp){
@@ -17222,7 +17241,34 @@ function extRun(tp){
  if(EXT.posSet){master.tick=EXT.pos|0;EXT.posSet=0;}
  playing=1;master.next=tp;EXT.p0=master.tick;
  S.pat.t.forEach((T,i)=>resyncTrack(i));arpResync();
+ // [DÉCALAGE MIDI] positif = avance cet iPad, négatif = le retarde.
+ if(EXT.decalageMs) djShiftTransport(-EXT.decalageMs/1000);
  horlogeDesarmer();horlogeArmer();sched();postClk();
+}
+// [DÉCALAGE MIDI] réglage local du suiveur MIDI (même logique de signe que LINK :
+// positif = avance cet iPad). En lecture, la valeur courante rejoint la cible par
+// petits pas dans extRampeDecalage() (appelé par sched), pour rester fluide.
+function extDecalage(ms){
+ if(ms==null) return EXT.decalageCible;
+ const v=Math.max(-200,Math.min(200,Math.round(+ms||0)));
+ EXT.decalageCible=v;
+ if(!EXT.on||!playing){EXT.decalageMs=v;EXT.rampeT=0;}
+ return v;
+}
+// Rampe de phase : 0,10 s de décalage par seconde, par pas de quelques ms.
+// Le décalage reste ainsi réglable en direct, sans saut sec de la grille.
+function extRampeDecalage(){
+ if(!EXT.on||!playing||!ctx){EXT.decalageMs=EXT.decalageCible;return;}
+ if(EXT.decalageMs===EXT.decalageCible){EXT.rampeT=ctx.currentTime;return;}
+ const t=ctx.currentTime,dt=EXT.rampeT?Math.max(0,Math.min(.1,t-EXT.rampeT)):.02;
+ EXT.rampeT=t;
+ let delta=(EXT.decalageCible-EXT.decalageMs)/1000;
+ const maxPas=Math.min(.003,Math.max(.0002,.10*dt));
+ if(delta>maxPas)delta=maxPas;else if(delta<-maxPas)delta=-maxPas;
+ let v=EXT.decalageMs+delta*1000;
+ if(Math.abs(v-EXT.decalageCible)<.01)v=EXT.decalageCible;
+ EXT.decalageMs=v;
+ if(delta)djShiftTransport(-delta);
 }
 // t = DOMHighResTimeStamp du pilote MIDI (performance.now) ; sans t : heure d'arrivée (ctx.currentTime), comportement d'avant.
 function extPulse(t){
@@ -17246,9 +17292,9 @@ function extPulse(t){
  const pret=!hasT||!!EXT.off;
  // instant de référence du tempo : horodatage du pilote (monotone) quand il existe, sinon heure d'arrivée audio
  const at=hasT?t/1000:when;
- if(EXT.tsMode!==hasT){EXT.tsMode=hasT;EXT.per=[];EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.anc=0;EXT.trans=0;EXT.transN=0;EXT.bpmB=0;}
+  if(EXT.tsMode!==hasT){EXT.tsMode=hasT;EXT.per=[];EXT.horsPer=0;EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.anc=0;EXT.trans=0;EXT.transN=0;EXT.bpmB=0;}
  // plus d'une seconde sans impulsion (station arrêtée sans FC, câble) : on repart de l'historique, sans arrêter la lecture
- if(EXT.lastAt&&at-EXT.lastAt>1){EXT.per=[];EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.anc=0;EXT.trans=0;EXT.transN=0;EXT.bpmB=0;}
+  if(EXT.lastAt&&at-EXT.lastAt>1){EXT.per=[];EXT.horsPer=0;EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.anc=0;EXT.trans=0;EXT.transN=0;EXT.bpmB=0;}
  let pas=1;                                              // impulsions attendues depuis la précédente (2+ si une a été manquée)
  if(pret){
   // intervalle : doublons/rafales (<2 ms) et valeurs à plus de 30 % de la médiane écartés. Un intervalle de 2×, 3× ou 4× la
@@ -17257,7 +17303,11 @@ function extPulse(t){
   if(EXT.lastAt){const d=at-EXT.lastAt,med=EXT.per.length>=3?extMed(EXT.per):0;
    if(d>=.002&&d<.5){
     if(med&&d>med*1.5){const m=Math.round(d/med);if(m>=2&&m<=4&&Math.abs(d-med*m)<=med*.3)pas=m;}
-    if(!med||Math.abs(d-med)<=med*.3){EXT.per.push(d);if(EXT.per.length>24)EXT.per.shift();}}}
+    if(!med||Math.abs(d-med)<=med*.3){EXT.per.push(d);if(EXT.per.length>24)EXT.per.shift();EXT.horsPer=0;}
+    // [SYNCHRO · CHANGEMENT DE TEMPO] 8 intervalles cohérents mais hors de l'ancienne
+    // médiane : ce n'est pas une impulsion perdue, c'est un nouveau tempo → on repart
+    // de l'historique. Sans cela, un saut de plus de 30 % restait bloqué sur l'ancien BPM.
+    else if(++EXT.horsPer>=4){EXT.per=[];EXT.anc=0;EXT.trans=0;EXT.transN=0;EXT.horsPer=0;if(EXT.bpmSet){EXT.bpmE=EXT.bpmB=S.bpm;}}}}
   EXT.lastAt=at;
   // tempo : moyenne des 24 derniers intervalles filtrés, arrondie à 0,05 BPM. Le bruit de gigue du pilote (±3 ms) ne doit pas
   // devenir un changement de tempo : on lisse (0,04 par impulsion). Un écart franc (>1,6 BPM) ouvre un suivi rapide (0,65 par
@@ -17275,11 +17325,14 @@ function extPulse(t){
  const n=EXT.n;EXT.n+=pas;
  if(n%6)return;
  if(!pret){EXT.anc=0;return;}
- const kk=master.tick+(when-master.next)/base16(),tgt=EXT.p0+n/6,d=kk-tgt;
+ // La phase est comptée en doubles croches (base16), pas en temps : un décalage
+ // en millisecondes se convertit donc par la durée d'une double croche.
+ const decB=EXT.decalageMs/1000/base16();
+ const kk=master.tick+(when-master.next)/base16(),tgt=EXT.p0+n/6+decB,d=kk-tgt;
  // première mesure fiable : on prend la phase telle quelle (la correspondance des horloges vient d'être acquise)
- if(!EXT.anc){EXT.anc=1;EXT.p0=Math.round(kk)-n/6;EXT.err=[];return;}
+ if(!EXT.anc){EXT.anc=1;EXT.p0=Math.round(kk-decB)-n/6;EXT.err=[];return;}
  // plus d'un quart de temps d'écart (d est en doubles croches) : impulsion manquée ou transport décalé → on ré-ancre, on ne saute pas
- if(Math.abs(d)>1){EXT.p0=Math.round(kk)-n/6;EXT.err=[];return;}
+ if(Math.abs(d)>1){EXT.p0=Math.round(kk-decB)-n/6;EXT.err=[];return;}
  // erreur en secondes, moyenne des 3 dernières mesures, zone morte 1,5 ms, correction bornée à ±1,5 ms par correction
  EXT.err.push(d*base16());if(EXT.err.length>3)EXT.err.shift();
  const e=EXT.err.reduce((a,b)=>a+b,0)/EXT.err.length;
@@ -19287,7 +19340,7 @@ return{get S(){return S},get ctx(){return ctx},get playing(){return playing},NAM
  transport:{beat:()=>playing&&ctx?(ctx.currentTime-(master.next-master.tick*base16()))/(4*base16()):null,beatAudible,shift:djShiftTransport,clock:()=>DJ.clk?Object.assign({},DJ.clk):null,audioTiming},
  // [SYNCHRO] qui commande le tempo : Ableton Link, horloge MIDI externe, ou TAMBOUR (TAMBOUR SUIT ne force alors pas le tempo)
  sync:{set:synSet,get owner(){return synOwner()},tempoMaitre:verrouBpm},
-ext:{follow:extFollow,pulse:extPulse,start:extStart,cont:extCont,stop:extStop,spp:extSpp},
+ ext:{follow:extFollow,pulse:extPulse,start:extStart,cont:extCont,stop:extStop,spp:extSpp,decalage:extDecalage},
  pistes:{get actives(){return S.act?S.act.slice():Array(NV).fill(1)},set:actSet,ok:actOK},
  srec:{start:smpRec,stop:smpRecStop,state:smpRecState},
  lib:{KINDS:LIB_KINDS,list:libList,save:libSave,load:libLoad,del:libDel,get:libGet,export:libExport,import:libImport,doc:{get:docGet,put:docPut}},
@@ -22563,7 +22616,7 @@ const MODES = (() => {
 
   // encodeurs de la grille 8×8 : la page « PISTE · PAS » change avec le mode de la matrice (voir encSet plus bas) ;
   // la page « NOTES DE LA RANGÉE » garde la hauteur des 8 pas de la rangée active.
-  const GTS = [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64], PRL = ['100 %', '90 %', '50 %', '25 %', '10 %'], MODEL = ['AVANT', 'ARRIÈRE', 'PING-PONG', 'HASARD'];
+  const PRL = ['100 %', '90 %', '50 %', '25 %', '10 %'], MODEL = ['AVANT', 'ARRIÈRE', 'PING-PONG', 'HASARD'];
   const lastStep = () => { const T = stepT(), k = ST.stepLast; return k >= 0 && k < 64 ? T.s[k] : null; };
   const rowIdx = (n) => (ST.stepRow | 0) * 8 + n;
   function noteText(i, nt) { return TB.KIND[i] === 'drum' ? (nt > 0 ? '+' : '') + nt : PARAMS.note(TB.tonal.stepNote(i, nt)); }
@@ -22618,9 +22671,11 @@ const MODES = (() => {
     { l: () => 'HAUTEUR', v: () => { const st = lastStep(); return st ? noteText(ST.sel, st.nt || 0) : '—'; },
       x: () => { const st = lastStep(); return st ? ((st.nt || 0) + 24) / 48 : 0.5; },
       d: (s) => { const st = lastStep(); if (!st) return; st.nt = clamp((st.nt || 0) + s, -24, 24); delete st.sm; if (!TB.playing) auditionStep(ST.sel, ST.stepLast); }, slow: 2 },
-    { l: () => 'DURÉE', v: () => { const st = lastStep(); return st ? String(st.gt || 1).replace('.', ',') + ' PAS' : '—'; },
-      x: () => { const st = lastStep(); return st ? Math.max(0, GTS.indexOf(st.gt || 1)) / (GTS.length - 1) : 0; },
-      d: (s) => { const st = lastStep(); if (!st) return; const k = Math.max(0, GTS.indexOf(st.gt || 1)); st.gt = GTS[clamp(k + s, 0, GTS.length - 1)]; }, slow: 3 },
+    // [DURÉE] incrément pas à pas : 1, 2, 3 … 64 pas (un cran = +1/-1), au lieu des
+    // anciens paliers 0,25 · 0,5 · 1 · 2 · 4 · 8 · 16 · 32 · 64.
+    { l: () => 'DURÉE', v: () => { const st = lastStep(); return st ? Math.max(1, Math.min(64, Math.round(st.gt || 1))) + ' PAS' : '—'; },
+      x: () => { const st = lastStep(); return st ? (Math.max(1, Math.min(64, Math.round(st.gt || 1))) - 1) / 63 : 0; },
+      d: (s) => { const st = lastStep(); if (!st) return; st.gt = clamp(Math.round(st.gt || 1) + s, 1, 64); }, slow: 3 },
     { l: () => 'ACCENT', v: () => { const st = lastStep(); return st ? (st.acc ? 'OUI' : 'NON') : '—'; }, x: () => { const st = lastStep(); return st && st.acc ? 1 : 0; }, d: (s) => { const st = lastStep(); if (st) st.acc = s > 0 ? 1 : 0; }, slow: 2 },
     { l: () => 'POSITION', v: () => { const k = ST.stepLast | 0; return k >= 0 && k < 64 ? 'PAS ' + (k + 1) + '/64' : '—'; },
       x: () => { const k = ST.stepLast | 0; return k >= 0 && k < 64 ? k / 63 : 0; },
@@ -24199,10 +24254,36 @@ const MIDI = (() => {
       try { if (ts != null) o.port.send(msg, ts); else o.port.send(msg); noterTrafic(o.phys, 'tx'); }
       catch (e) { try { o.port.send(msg); noterTrafic(o.phys, 'tx'); } catch (e2) { /* sortie fermée */ } }
     });
-    const b = TB.transport.beat(), play = !!TB.playing && b != null;
-    const now = ctx.currentTime, bpm = Math.max(20, Math.min(420, +TB.S.bpm || 120)), spb = 60 / bpm;
-    let base = performance.now() - now * 1000;   // base Web MIDI = performance.now() ; getOutputTimestamp = correspondance exacte
-    try { const ot = ctx.getOutputTimestamp && ctx.getOutputTimestamp(); if (ot && ot.performanceTime > 0 && ot.contextTime > 0) { const o = ot.performanceTime - ot.contextTime * 1000; if (Math.abs(o - base) < 250) base = o; } } catch (e) { /* repli */ }
+    // [LINK] En session Ableton Link (LinkKit) partagée, les ticks sont DÉRIVÉS de la
+    // référence Link : beat et tempo relus dans l'état natif (calculé à l'heure de rendu
+    // audio), une impulsion tous les 1/24 de temps, datée dans la base performance.now puis
+    // confiée à Web MIDI ou au pont natif (CoreMIDI horodaté). On ne fait pas avancer une
+    // seconde horloge : la position part de Link à chaque passage.
+    let refL = null;
+    try {
+      if (typeof ST !== 'undefined' && ST.syncMode === 'link' && typeof LINK !== 'undefined') {
+        const sl = LINK.state;
+        if (sl && sl.enabled && sl.beat != null && !sl.local) refL = sl;
+      }
+    } catch (e) { /* rien */ }
+    const now = refL ? performance.now() / 1000 : ctx.currentTime;
+    let base = refL ? 0 : performance.now() - now * 1000;   // base Web MIDI = performance.now()
+    let b = TB.transport.beat(), play = !!TB.playing && b != null;
+    let bpm = Math.max(20, Math.min(420, +TB.S.bpm || 120));
+    if (refL) {
+      bpm = Math.max(20, Math.min(420, +refL.tempo || bpm));
+      // Le beat Link est daté de la lecture native : on l'extrapole au présent (tempo
+      // constant sur quelques dizaines de ms), puis on en déduit les ticks suivants.
+      let age = 0;
+      try { if (refL.recuMs) age = Math.max(0, Math.min(250, performance.now() - refL.recuMs)) / 1000; } catch (e) { age = 0; }
+      b = +refL.beat + age * bpm / 60;
+      play = !!TB.playing && Number.isFinite(b);
+    }
+    const spb = 60 / bpm;
+    if (!refL) {
+      // base Web MIDI = performance.now() ; getOutputTimestamp = correspondance exacte
+      try { const ot = ctx.getOutputTimestamp && ctx.getOutputTimestamp(); if (ot && ot.performanceTime > 0 && ot.contextTime > 0) { const o = ot.performanceTime - ot.contextTime * 1000; if (Math.abs(o - base) < 250) base = o; } } catch (e) { /* repli */ }
+    }
     if (play && !CK.on) {   // départ : FA, ou position (double-croches) + reprise FB si la lecture est déjà en cours
       CK.on = true; CK.n = b > 0 ? Math.floor(b * 24) : -1;
       if (b > 0.25) { const pos = Math.max(0, Math.min(16383, Math.floor(b * 4))); all([0xF2, pos & 0x7F, (pos >> 7) & 0x7F]); all([0xFB]); } else all([0xFA]);
@@ -33004,6 +33085,10 @@ const REG = (() => {
         if (!(await SYNCHRO.setRole(v ? 'slave' : 'master'))) toast((SYNCHRO.error || 'CHANGEMENT DE RÔLE IMPOSSIBLE').toUpperCase());
         roleBusy = false; open('sync');
       });
+      const linkSettingsBtn = btn('OUVRIR LES RÉGLAGES LINKKIT', async () => {
+        const ok = await LINK.openSettings();
+        if (!ok) toast((LINK.err || 'RÉGLAGES LINKKIT INDISPONIBLES').toUpperCase());
+      });
       // [MIDI CLOCK] émission et réception : routes indépendantes de la SYNCHRO (jamais de canal pour l'horloge).
       const clkOutSeg = seg(['NON', 'OUI'], ST.clockOut ? 1 : 0, (v) => {
         ST.clockOut = v ? 1 : 0;
@@ -33022,6 +33107,28 @@ const REG = (() => {
       const dec = h('input', { type: 'range', min: -200, max: 200, step: 1, value: LINK.offset, class: 'pd-rg', 'aria-label': 'Décalage Link' });
       const decV = h('span', { class: 'rtxt' }, LINK.offset + ' ms');
       dec.addEventListener('input', () => { LINK.setOffset(+dec.value); decV.textContent = LINK.offset + ' ms'; });
+      // [DÉCALAGE MIDI] réglage propre à cet iPad, séparé du DÉCALAGE LINK.
+      let decMidiVal = 0;
+      try {
+        if (typeof TB !== 'undefined' && TB.ext && TB.ext.decalage) decMidiVal = +TB.ext.decalage() || 0;
+        else if (typeof STORE !== 'undefined' && STORE.lireTexte) decMidiVal = +STORE.lireTexte('tambour5.midiOffset') || 0;
+      } catch (e) { decMidiVal = 0; }
+      decMidiVal = Math.max(-200, Math.min(200, Math.round(decMidiVal)));
+      const decMidi = h('input', { type: 'range', min: -200, max: 200, step: 1, value: decMidiVal, class: 'pd-rg', 'aria-label': 'Décalage MIDI', style: 'flex:1 1 160px;min-width:110px;width:auto;' });
+      const decMidiV = h('span', { class: 'rtxt' }, decMidiVal + ' ms');
+      const setMidiDecalage = (valeur) => {
+        let v = Math.max(-200, Math.min(200, Math.round(+valeur || 0)));
+        try { if (typeof TB !== 'undefined' && TB.ext && TB.ext.decalage) v = TB.ext.decalage(v); } catch (e) { /* moteur pas prêt */ }
+        try { if (typeof STORE !== 'undefined' && STORE.ecrireTexte) STORE.ecrireTexte('tambour5.midiOffset', String(v)); } catch (e) { /* stockage absent */ }
+        decMidi.value = String(v);
+        decMidiV.textContent = v + ' ms';
+        return v;
+      };
+      decMidi.addEventListener('input', () => setMidiDecalage(+decMidi.value));
+      const decMidiMoins = btn('−', () => setMidiDecalage((+decMidi.value || 0) - 1), 'x');
+      const decMidiPlus = btn('+', () => setMidiDecalage((+decMidi.value || 0) + 1), 'x');
+      const decMidiBox = h('span', { style: 'display:flex;align-items:center;gap:8px;flex:1 1 320px;min-width:240px' });
+      decMidiBox.append(decMidi, decMidiMoins, decMidiV, decMidiPlus);
       live.push(() => {
         const s = LINK.state, n = s ? (s.peers | 0) : 0;
         const mode = ST.syncMode, role = roleDe();
@@ -33074,7 +33181,7 @@ const REG = (() => {
       });
       const rows = [
         line('SYNCHRO', modeSeg, st),
-        h('p', { class: 'rpara' }, 'LA SYNCHRO DÉCIDE QUI PILOTE LE TEMPO ET LE TRANSPORT. OFF : autonome. LINK : entre applications TAMBOUR. MIDI : horloge MIDI — le rôle MAÎTRE envoie le départ, 24 impulsions par noire et l’arrêt ; le rôle ESCLAVE reçoit l’horloge d’une source verrouillée et suit son tempo et son transport. Un esclave verrouillé ne peut ni lancer/arrêter la lecture, ni imposer un tempo.'),
+        h('p', { class: 'rpara' }, 'LA SYNCHRO DÉCIDE QUI PILOTE LE TEMPO ET LE TRANSPORT. OFF : autonome. LINK : Ableton Link (LinkKit) partage tempo, grille et phase ; le rôle MAÎTRE envoie le tempo, le départ et l’arrêt à la session, l’ESCLAVE suit. MIDI : horloge MIDI — le rôle MAÎTRE envoie le départ, 24 impulsions par noire et l’arrêt ; le rôle ESCLAVE reçoit l’horloge d’une source verrouillée et suit son tempo et son transport. Un esclave verrouillé ne peut ni lancer/arrêter la lecture, ni imposer un tempo.'),
       ];
       if (ST.syncMode === 'link' || ST.syncMode === 'midi') {
         rows.push(line('RÔLE', roleSeg, h('span', { class: 'rnote' }, ST.syncMode === 'midi'
@@ -33084,7 +33191,8 @@ const REG = (() => {
       if (ST.syncMode === 'midi') {
         rows.push(
           line('MIDI CLOCK ENVOI', envoi, h('span', { class: 'rnote' }, 'COMMANDÉ PAR LE RÔLE : émission en MAÎTRE (24 impulsions par noire, départ, reprise, arrêt, jamais vers le SMC-Mixer), arrêtée en ESCLAVE')),
-          line('MIDI CLOCK RÉCEPTION', clk, h('span', { class: 'rnote' }, 'COMMANDÉE PAR LE RÔLE : suivie en ESCLAVE (une seule source verrouillée), ignorée en MAÎTRE'))
+          line('MIDI CLOCK RÉCEPTION', clk, h('span', { class: 'rnote' }, 'COMMANDÉE PAR LE RÔLE : suivie en ESCLAVE (une seule source verrouillée), ignorée en MAÎTRE')),
+          line('DÉCALAGE MIDI', decMidiBox, h('span', { class: 'rnote' }, 'pour cet iPad seulement : positif = avance sa lecture, négatif = la retarde ; curseur et boutons −/+ par pas de 1 ms'))
         );
       } else {
         rows.push(
@@ -33095,13 +33203,14 @@ const REG = (() => {
       if (ST.syncMode === 'link') {
         rows.push(
           line('APPAREILS CONNECTÉS', ap),
+          line('LINKKIT', linkSettingsBtn, h('span', { class: 'rnote' }, 'LINK, SYNC START/STOP ET APPAREILS CONNECTÉS (PANNEAU OFFICIEL ABLETON LINK)')),
           line('DÉCALAGE', dec, decV, h('span', { class: 'rnote' }, 'pour cet iPad seulement, si sa sortie audio est plus lente que la référence')),
           line('AUDIO', audioLk, h('span', { class: 'rnote' }, 'LE GRAPHE (48 000 Hz) ET LE QUANTUM (128 FRAMES · 2,67 ms) SONT IDENTIQUES SUR TOUS LES iPAD ; LE TAMPON RÉEL EST CELUI ACCORDÉ PAR iOS ET PEUT DIFFÉRER SELON LE MODÈLE.'))
         );
       }
       rows.push(
         h('p', { class: 'rpara' }, 'HORS SYNCHRO MIDI (OFF OU LINK), L’HORLOGE MIDI ENVOI ET RÉCEPTION RESTENT DES ROUTES INDÉPENDANTES : reçue, elle est comptée mais ne pilote ni tempo ni transport. L’HORLOGE MIDI n’a pas de canal : tous les appareils du port la voient. Les notes, contrôleurs et programmes MIDI, eux, circulent sur 16 canaux (omni ou canal choisi) et sont toujours reçus.'),
-        h('p', { class: 'rpara' }, 'LINK TAMBOUR fonctionne uniquement entre applications TAMBOUR. Le mode Ableton Link vers Ableton Live ou djay demande une autorisation multicast d’Apple qui n’est pas accordée à cette signature.')
+        h('p', { class: 'rpara' }, 'LINKKIT (ABLETON LINK) EXIGE L’AUTORISATION RÉSEAU LOCAL ET UN PROFIL DE SIGNATURE QUI PORTE L’ENTITLEMENT MULTICAST. LE REPLI LINK TAMBOUR, SANS MULTICAST, RESTE UTILISÉ QUAND LINKKIT N’EST PAS PRÉSENT DANS L’APP.')
       );
       return rows;
     },
@@ -39212,10 +39321,11 @@ const NET = (() => {
 // Le Pi envoie `mpk:<note MIDI>` en NRPN à l'iPad choisi par le sélecteur A–D : valeur > 0 = note-on
 // (vélocité), 0 = note-off. On appelle directement la piste choisie (ST.sel) de cet iPad : ça joue
 // sur tous les écrans, sans dépendre de l'écran CLAVIER ni de ZONE SÉQUENCES du MIDI.
-// Le MPK est un clavier de JEU : ces notes ne passent jamais par l'enregistrement
-// (même si REC ou une piste est armée) et ne lancent donc jamais la lecture.
+// Ces notes s'enregistrent comme une entrée MIDI : une piste armée (ou REC / recv tenu)
+// écrit le pas de la note jouée, et le note-off fixe la durée tenue (GATE). Si REC est
+// armé sans lecture, la première note lance la lecture, comme au clavier de l'app.
 if (typeof CTRL !== 'undefined') {
-  const notesMpk = new Map();   // clé "mpk:<note>" -> { i, n }
+  const notesMpk = new Map();   // clé "mpk:<note>" -> { i, n, rec }
   CTRL.ext('mpk', {
     fire(r, on, vel) {
       const num = Math.max(0, Math.min(127, +r.arg | 0));
@@ -39224,6 +39334,7 @@ if (typeof CTRL !== 'undefined') {
         const o = notesMpk.get(cle); if (!o) return;
         notesMpk.delete(cle);
         TB.noteOff(o.i, o.n);
+        if (o.rec) CTRL.recordEnd(o.rec);
         return;
       }
       const i = (typeof ST !== 'undefined' && ST && ST.sel != null) ? ST.sel | 0 : 0;
@@ -39231,15 +39342,17 @@ if (typeof CTRL !== 'undefined') {
       if (precedent) {
         notesMpk.delete(cle);
         TB.noteOff(precedent.i, precedent.n);
+        if (precedent.rec) CTRL.recordEnd(precedent.rec);
       }
       const v = Math.max(0.01, Math.min(1, Number(vel) || 0.8));
       if (!TB.ctx) return;
       if (TB.KIND && TB.KIND[i] === 'drum') {
         TB.hit(i, v, num - 60);
+        CTRL.record(i, num, v);
         return;
       }
       TB.noteOn(i, num, v);
-      notesMpk.set(cle, { i, n: num });
+      notesMpk.set(cle, { i, n: num, rec: CTRL.record(i, num, v) });
     },
     label: (r) => 'CLAVIER MPK · NOTE ' + (+r.arg | 0)
   });
@@ -39465,21 +39578,22 @@ const DJMIDI = (() => {
 </script>
 <script>
 /* interface/ui-link.js */
-/* TAMBOUR·5 — interface : LINK TAMBOUR (v9, liaison directe entre iPad TAMBOUR).
+/* TAMBOUR·5 — interface : SYNCHRO LINK (Ableton Link via LinkKit) et repli LINK TAMBOUR.
  *
- * Pourquoi pas Ableton Link ici : LinkKit ne parle qu'en IP multicast (224.76.78.75:20808),
- * qui exige depuis iPadOS 14 l'entitlement Apple com.apple.developer.networking.multicast.
- * Une IPA re-signée avec un Apple ID ordinaire ne l'obtient pas : LinkKit reste muet.
- * TAMBOUR utilise donc son propre transport de session : Bonjour + UDP unicast
- * (TambourLinkLocal.swift), qui ne demande que l'autorisation « Réseau local ».
+ * Chemin préféré : Ableton Link (LinkKit), déjà compilé dans le module natif TambourNatif.
+ * Link n'a ni maître ni ticks : les applications partagent un tempo, une grille et une
+ * phase. L'état natif est lu à l'heure de rendu audio (outputHostTime = maintenant +
+ * latence de sortie + tampon) ; la phase et le tempo sont suivis, jamais imposés.
+ * LinkKit exige l'entitlement com.apple.developer.networking.multicast et l'autorisation
+ * « Réseau local » : le transport de repli LINK TAMBOUR (Bonjour + UDP unicast, sans
+ * multicast) reste utilisé quand le pont natif n'expose pas LinkKit.
  *
- * La page montre la SYNCHRO : OFF · LINK · MIDI, et le rôle MAÎTRE/ESCLAVE en LINK comme en MIDI.
- * En LINK, le rôle MAÎTRE/ESCLAVE et les appareils connectés ; LINK partage le tempo, une grille à 16 temps
- * et le départ/arrêt. En MIDI, le MAÎTRE émet l'horloge MIDI (départ, 24 impulsions par noire, arrêt) et ne
- * suit aucune horloge entrante ; l'ESCLAVE suit l'horloge MIDI reçue et n'émet pas.
- * [RÔLE MAÎTRE / ESCLAVE] En LINK, le rôle explicite décide de tout : le MAÎTRE donne le tempo et
- * commande TOUJOURS le départ et l'arrêt ; l'ESCLAVE reçoit ces trois informations et ne décide pas.
- * SYNC START/STOP n'est plus qu'un verrou de l'ancien mode automatique (bancs d'essai sans ST.syncRole).
+ * La page montre la SYNCHRO : OFF · LINK · MIDI. En LINK (Ableton Link), il n'y a ni maître ni
+ * esclave : tempo, grille et phase sont partagés et le départ/arrêt est synchronisé (SYNC
+ * START/STOP de LinkKit). En MIDI seulement, le rôle MAÎTRE émet l'horloge MIDI (départ,
+ * 24 impulsions par noire, arrêt) et ne suit aucune horloge entrante ; l'ESCLAVE suit l'horloge
+ * MIDI reçue et n'émet pas. Le repli LINK TAMBOUR (transport local Bonjour/UDP) garde, lui,
+ * son rôle MAÎTRE/ESCLAVE et sa grille à 16 temps pour les bancs et les anciens iPad.
  * [HORLOGE MIDI] En OFF et LINK, l'émission et la réception d'horloge MIDI restent des routes
  * indépendantes de la SYNCHRO (la réception y est comptée, sans piloter TAMBOUR).
  *
@@ -39623,7 +39737,163 @@ const LINK = (() => {
       && (p.mr === undefined || p.mr === 0 || p.mr === 1);
   }
 
+  // ---- Ableton Link (LinkKit) : chemin préféré quand le pont natif le propose. ----
+  // Le LINK TAMBOUR local (Bonjour/UDP) ci-dessus reste le repli : pont sans LinkKit ou
+  // anciens bancs d'essai. Link n'a ni maître ni ticks : on lit tempo, grille et phase
+  // partagés dans l'état natif, calculé par ABLLinkBeatAtTime à l'heure de rendu audio.
+  const K = { on: false, st: null, err: '', busy: false, sent: 0, wasPlaying: false, linkPlaying: false, boucle: 0, tempoEnvoye: 0, playEnvoye: 0, imposerTransport: false };
+  const kitDispo = () => {
+    const p = P();
+    return !!(p && p.linkEnable && p.linkState && p.linkSetTempo && p.linkSetEnabled);
+  };
+  const kitMode = () => modeActif() === 'link';
+  async function kitTick() {
+    if (K.busy || !kitDispo()) return;
+    K.busy = true;
+    try {
+      const p = P();
+      let s; try { s = await p.linkState({ quantum: L.quantum }); } catch (e) { K.err = errText(e); return; }
+      const recu = performance.now();
+      const role = roleActif();
+      const peers = s ? (s.peers | 0) : 0;
+      // `recuMs` : instant JS de la lecture Link. L'horloge MIDI dérivée de Link
+      // extrapole le beat depuis cet instant (la lecture native a jusqu'à 33 ms).
+      // [RÔLE] LinkKit n'a pas de maître protocolaire : le rôle de TAMBOUR décide qui
+      // envoie les changements locaux. Le maître et l'esclave suivent tous deux la session.
+      const master = role === 'master';
+      const masterId = role === 'slave' && peers > 0 ? 'ableton-link' : '';
+      K.st = s ? Object.assign({}, s, { recuMs: recu, role: role === 'auto' ? '' : role, master, masterId, conflit: false }) : s;
+      K.on = !!(s && s.enabled && s.active);
+      TB.sync.set('link', kitMode() && K.on && peers > 0);
+      if (!s || !s.active || !s.enabled || !kitMode()) return;
+      // TEMPO : le MAÎTRE (et l'ancien mode auto) envoie un changement local ; l'ESCLAVE
+      // ne l'envoie jamais. Tous suivent ensuite le tempo de la session Link.
+      const bpm = TB.S.bpm;
+      if (Math.abs(bpm - K.sent) > 0.004) {
+        if (role !== 'slave') {
+          K.sent = bpm;
+          K.tempoEnvoye = recu;
+          try { await p.linkSetTempo({ bpm }); } catch (e) { /* rien */ }
+        }
+      }
+      const attendreTempo = recu - (K.tempoEnvoye || 0) < 600;
+      if (peers > 0 && s.tempo && !attendreTempo) {
+        if (Math.abs(s.tempo - TB.S.bpm) > 0.004) { try { TB.setBpm(s.tempo); } catch (e) { /* rien */ } }
+        K.sent = s.tempo;
+      }
+      // LECTURE / ARRÊT : le maître envoie son geste local ; l'esclave ne l'envoie jamais.
+      // Une variation venue de la session s'applique par transportDistant (elle traverse
+      // le verrou local d'un esclave).
+      const partage = !!s.startStop;
+      const joue = !!TB.playing;
+      // Au démarrage, le MAÎTRE impose son transport s'il diffère de celui de la session.
+      if (K.imposerTransport) {
+        K.imposerTransport = false;
+        if (partage && peers > 0 && role !== 'slave' && s.playing !== joue) {
+          K.linkPlaying = joue;
+          K.playEnvoye = recu;
+          K.wasPlaying = joue;
+          try { await p.linkSetPlaying({ playing: joue }); } catch (e) { /* rien */ }
+        }
+      }
+      if (partage) {
+        if (joue !== K.wasPlaying && role !== 'slave') {
+          K.linkPlaying = joue;
+          K.playEnvoye = recu;
+          K.wasPlaying = joue;
+          try { await p.linkSetPlaying({ playing: joue }); } catch (e) { /* rien */ }
+        }
+        const attendreJeu = recu - (K.playEnvoye || 0) < 600;
+        const changeSession = s.playing !== K.linkPlaying;
+        const corrigerEsclave = role === 'slave' && s.playing !== joue;
+        if (peers > 0 && !attendreJeu && (changeSession || corrigerEsclave)) {
+          K.linkPlaying = !!s.playing;
+          if (s.playing !== TB.playing) {
+            try {
+              if (typeof CTRL.transportDistant === 'function') CTRL.transportDistant(!!s.playing);
+              else CTRL.fire(s.playing ? 'play' : 'stop');
+            } catch (e) { /* rien */ }
+          }
+          K.wasPlaying = !!s.playing;
+        }
+      } else {
+        K.linkPlaying = !!s.playing;
+      }
+      K.wasPlaying = !!TB.playing;
+      // PHASE : la position Link est lue À L'HEURE DE RENDU par le natif (outputHostTime =
+      // maintenant + latence de sortie + tampon). On la compare à la position que le
+      // haut-parleur joue réellement, puis on ne corrige que par petits pas.
+      const b = beatAudible(performance.now());
+      if (b == null || !TB.playing || !peers) { K.err = ''; return; }
+      const q = L.quantum || 4, beatSec = 60 / Math.max(20, +TB.S.bpm || (s.tempo || 120));
+      const lp = s.phase + L.offset / 1000 / beatSec;
+      const diff = wrap(lp - (b % q), q);
+      if (Math.abs(diff) >= 0.002) {
+        const shift = Math.max(-0.0035, Math.min(0.0035, -diff * beatSec * 0.5));
+        TB.transport.shift(shift);
+      }
+      K.err = '';
+    } catch (e) { K.err = errText(e); } finally { K.busy = false; }
+  }
+  function kitDemarrer() {
+    if (K.boucle) return;
+    const pas = async () => { await kitTick(); K.boucle = setTimeout(pas, (K.on && kitMode()) ? 33 : 700); };
+    K.boucle = setTimeout(pas, 0);
+  }
+  async function kitSetEnabled(on) {
+    const p = P();
+    if (!p || !kitDispo()) return false;
+    try {
+      if (on) {
+        await p.linkEnable({ on: true, quantum: L.quantum });
+        if (p.linkSetEnabled) {
+          const r = await p.linkSetEnabled({ on: true });
+          K.on = !!(r && r.enabled);
+          if (!K.on) { K.err = 'LinkKit n’a pas pu être activé'; return false; }
+        }
+        // Lecture/arrêt partagés actifs par défaut : c'est le comportement attendu de LINK.
+        if (p.linkSetStartStop) { try { await p.linkSetStartStop({ on: true }); } catch (e) { /* rien */ } }
+        K.sent = 0; K.tempoEnvoye = 0; K.playEnvoye = 0; K.linkPlaying = false;
+        K.wasPlaying = !!TB.playing;
+        // Le MAÎTRE impose son transport au démarrage ; l'ESCLAVE attend celui de la session.
+        K.imposerTransport = roleActif() !== 'slave';
+      } else {
+        try { if (p.linkSetEnabled) await p.linkSetEnabled({ on: false }); } catch (e) { /* rien */ }
+        try { await p.linkEnable({ on: false }); } catch (e) { /* rien */ }
+        K.on = false;
+        K.st = K.st ? Object.assign({}, K.st, { enabled: false, peers: 0 }) : { active: false, enabled: false, peers: 0 };
+        K.sent = 0; K.wasPlaying = false; K.linkPlaying = false; K.tempoEnvoye = 0; K.playEnvoye = 0; K.imposerTransport = false;
+        TB.sync.set('link', false);
+      }
+      kitDemarrer();
+      await kitTick();
+      return true;
+    } catch (e) { K.err = errText(e); return false; }
+  }
+  async function kitSetStartStop(on) {
+    const p = P(); if (!p || !p.linkSetStartStop) return false;
+    try {
+      await p.linkSetStartStop({ on: !!on });
+      if (K.st) K.st = Object.assign({}, K.st, { startStop: !!on });
+      K.err = '';
+      return true;
+    } catch (e) { K.err = errText(e); return false; }
+  }
+  async function kitActivate() {
+    if (modeActif() !== 'link') return true;
+    if (K.on) { kitDemarrer(); return true; }
+    return kitSetEnabled(true);
+  }
+  // [LINK] ouvre le panneau de réglages officiel de LinkKit (Link, Sync Start/Stop,
+  // appareils connectés). Il sert aussi de secours si l'activation automatique échoue.
+  async function openSettings() {
+    const p = P();
+    if (!p || !p.linkSettings) return false;
+    try { const r = await p.linkSettings(); K.err = ''; return !!(r && r.shown); } catch (e) { K.err = errText(e); return false; }
+  }
+
   async function tick() {
+    if (kitDispo()) return kitTick();
     if (L.busy) return;
     const p = P();
     if (!p || !p.localLinkPoll || !p.localLinkSend) { TB.sync.set('link', false); return; }
@@ -39927,6 +40197,7 @@ const LINK = (() => {
   }
 
   async function activate() {
+    if (kitDispo()) return kitActivate();
     const p = P(); if (!p || !p.localLinkStart) { if (!L.st) L.st = null; return false; }
     if (modeActif() !== 'link') {
       if (L.on || R.running) return setEnabled(false);
@@ -39938,6 +40209,7 @@ const LINK = (() => {
 
   // [LINK] ON/OFF : démarre ou arrête le transport Bonjour/UDP local.
   async function setEnabled(on) {
+    if (kitDispo()) return kitSetEnabled(on);
     on = !!on;
     if (on && modeActif() !== 'link') return false;
     const p = P(); if (!p || !p.localLinkStart || !p.localLinkStop) { L.err = 'LINK TAMBOUR N’EXISTE QUE DANS L’APP iPAD'; return false; }
@@ -39968,6 +40240,7 @@ const LINK = (() => {
 
   // [LINK] SYNC START/STOP : lecture et arrêt partagés avec les autres iPad qui l'ont aussi activé.
   async function setStartStop(on) {
+    if (kitDispo()) return kitSetStartStop(on);
     on = !!on;
     if (R.startStop === on) return true;
     startStopVoulu = on; R.startStop = on; R.appliedTo = null;
@@ -39989,17 +40262,17 @@ const LINK = (() => {
   async function netConnect(s) { const p = P(); if (!p || !p.midiNetworkConnect) return null; try { return await p.midiNetworkConnect({ name: s.name, host: s.host, port: s.port }); } catch (e) { return null; } }
   async function netDisconnect(s) { const p = P(); if (!p || !p.midiNetworkDisconnect) return null; try { return await p.midiNetworkDisconnect({ name: s.name, host: s.host, port: s.port }); } catch (e) { return null; } }
   return {
-    activate, setEnabled, setStartStop, setQuantum, setOffset, midiNet, netList, netConnect, netDisconnect, tick,
-    get available() { const p = P(); return !!(p && p.localLinkStart && p.localLinkPoll); },
-    get on() { return L.on; }, get state() { return L.st; },
-    get startStop() { return R.startStop; },
-    get quantum() { return L.quantum; }, get offset() { return L.offset; }, get err() { return L.err; },
+    activate, setEnabled, setStartStop, setQuantum, setOffset, midiNet, netList, netConnect, netDisconnect, tick, openSettings,
+    get available() { const p = P(); return !!(p && ((p.linkEnable && p.linkState) || (p.localLinkStart && p.localLinkPoll))); },
+    get on() { return kitDispo() ? K.on : L.on; }, get state() { return kitDispo() ? K.st : L.st; },
+    get startStop() { return kitDispo() ? !!(K.st && K.st.startStop) : R.startStop; },
+    get quantum() { return L.quantum; }, get offset() { return L.offset; }, get err() { return kitDispo() ? (K.err || (K.st && K.st.error) || '') : L.err; },
     // Appelé après la migration des réglages : retire l'ancien champ `on` devenu redondant.
     oublierAncienMode: keep,
     // diagnostic développeur : le natif fournit l'âge, les reconnexions et les rejets ; le JS fournit
     // le RTT, le décalage d'horloge et l'écart de phase mesuré sur la référence courante.
     get diag() {
-      const s = L.st || {}, d = (s.diag && typeof s.diag === 'object') ? s.diag : {};
+      const s = (kitDispo() ? K.st : L.st) || {}, d = (s.diag && typeof s.diag === 'object') ? s.diag : {};
       return {
         pairs: s.enabled ? (s.peers | 0) : 0, ageMs: Number.isFinite(d.lastMessageAgeMs) && d.lastMessageAgeMs >= 0 ? d.lastMessageAgeMs : null,
         rttMs: Number.isFinite(s.rttMs) ? s.rttMs : null, clockMs: Number.isFinite(s.clockMs) ? s.clockMs : null,
@@ -40010,7 +40283,7 @@ const LINK = (() => {
     },
     // texte court pour le voyant de l'afficheur BPM : le mode actif est toujours visible.
     get badge() {
-      if (modeActif() === 'link') { const s = L.st; return 'LINK ' + (L.on && s && s.enabled ? (s.peers | 0) : 0); }
+      if (modeActif() === 'link') { const s = kitDispo() ? K.st : L.st; const on = kitDispo() ? K.on : L.on; return 'LINK ' + (on && s && s.enabled ? (s.peers | 0) : 0); }
       return modeActif() === 'midi' ? 'MIDI' : 'OFF';
     }
   };

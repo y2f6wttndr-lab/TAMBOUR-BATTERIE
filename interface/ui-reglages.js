@@ -211,6 +211,10 @@ const REG = (() => {
         if (!(await SYNCHRO.setRole(v ? 'slave' : 'master'))) toast((SYNCHRO.error || 'CHANGEMENT DE RÔLE IMPOSSIBLE').toUpperCase());
         roleBusy = false; open('sync');
       });
+      const linkSettingsBtn = btn('OUVRIR LES RÉGLAGES LINKKIT', async () => {
+        const ok = await LINK.openSettings();
+        if (!ok) toast((LINK.err || 'RÉGLAGES LINKKIT INDISPONIBLES').toUpperCase());
+      });
       // [MIDI CLOCK] émission et réception : routes indépendantes de la SYNCHRO (jamais de canal pour l'horloge).
       const clkOutSeg = seg(['NON', 'OUI'], ST.clockOut ? 1 : 0, (v) => {
         ST.clockOut = v ? 1 : 0;
@@ -255,7 +259,7 @@ const REG = (() => {
         const s = LINK.state, n = s ? (s.peers | 0) : 0;
         const mode = ST.syncMode, role = roleDe();
         const etat = mode === 'off' ? 'OFF'
-          : mode === 'link' ? 'LINK'
+          : mode === 'link' ? 'LINK ' + (role === 'slave' ? 'ESCLAVE' : 'MAÎTRE')
           : 'MIDI ' + (role === 'slave' ? 'ESCLAVE' : 'MAÎTRE');
         if (mode === 'link') {
           if (!LINK.available) st.textContent = etat + ' · INDISPONIBLE ICI (APP iPAD SEULEMENT)';
@@ -263,7 +267,8 @@ const REG = (() => {
           else if (!s.enabled) st.textContent = etat + ' · ARRÊTÉ';
           else {
             st.textContent = etat + ' · ACTIF';
-            if (n === 0) st.textContent += ' · EN ATTENTE D’UN APPAREIL';
+            if (role === 'slave') st.textContent += s.masterId ? ' · SUIT LE MAÎTRE' : ' · EN ATTENTE DU MAÎTRE';
+            else if (s.conflit) st.textContent += ' · AUTRE MAÎTRE DÉTECTÉ';
           }
           if (s && s.enabled && s.error) st.textContent += ' · ' + String(s.error).toUpperCase();
         } else if (mode === 'midi') {
@@ -302,12 +307,12 @@ const REG = (() => {
       });
       const rows = [
         line('SYNCHRO', modeSeg, st),
-        h('p', { class: 'rpara' }, 'LA SYNCHRO DÉCIDE QUI PILOTE LE TEMPO ET LE TRANSPORT. OFF : autonome. LINK : Ableton Link (LinkKit) partage tempo, grille et phase ; il n’y a ni maître ni esclave, le départ/arrêt est partagé. MIDI : horloge MIDI — le rôle MAÎTRE envoie le départ, 24 impulsions par noire et l’arrêt ; le rôle ESCLAVE reçoit l’horloge d’une source verrouillée et suit son tempo et son transport. Un esclave verrouillé ne peut ni lancer/arrêter la lecture, ni imposer un tempo.'),
+        h('p', { class: 'rpara' }, 'LA SYNCHRO DÉCIDE QUI PILOTE LE TEMPO ET LE TRANSPORT. OFF : autonome. LINK : Ableton Link (LinkKit) partage tempo, grille et phase ; le rôle MAÎTRE envoie le tempo, le départ et l’arrêt à la session, l’ESCLAVE suit. MIDI : horloge MIDI — le rôle MAÎTRE envoie le départ, 24 impulsions par noire et l’arrêt ; le rôle ESCLAVE reçoit l’horloge d’une source verrouillée et suit son tempo et son transport. Un esclave verrouillé ne peut ni lancer/arrêter la lecture, ni imposer un tempo.'),
       ];
-      if (ST.syncMode === 'midi') {
+      if (ST.syncMode === 'link' || ST.syncMode === 'midi') {
         rows.push(line('RÔLE', roleSeg, h('span', { class: 'rnote' }, ST.syncMode === 'midi'
           ? 'MAÎTRE : TAMBOUR émet l’horloge MIDI et ne suit aucune horloge entrante. ESCLAVE : TAMBOUR suit l’horloge MIDI reçue et n’émet pas.'
-          : '')));
+          : 'MAÎTRE : envoie le tempo, le départ et l’arrêt ; les esclaves lui obéissent. ESCLAVE : reçoit tempo, départ et arrêt du maître et ne décide pas.')));
       }
       if (ST.syncMode === 'midi') {
         rows.push(
@@ -324,13 +329,14 @@ const REG = (() => {
       if (ST.syncMode === 'link') {
         rows.push(
           line('APPAREILS CONNECTÉS', ap),
+          line('LINKKIT', linkSettingsBtn, h('span', { class: 'rnote' }, 'LINK, SYNC START/STOP ET APPAREILS CONNECTÉS (PANNEAU OFFICIEL ABLETON LINK)')),
           line('DÉCALAGE', dec, decV, h('span', { class: 'rnote' }, 'pour cet iPad seulement, si sa sortie audio est plus lente que la référence')),
           line('AUDIO', audioLk, h('span', { class: 'rnote' }, 'LE GRAPHE (48 000 Hz) ET LE QUANTUM (128 FRAMES · 2,67 ms) SONT IDENTIQUES SUR TOUS LES iPAD ; LE TAMPON RÉEL EST CELUI ACCORDÉ PAR iOS ET PEUT DIFFÉRER SELON LE MODÈLE.'))
         );
       }
       rows.push(
         h('p', { class: 'rpara' }, 'HORS SYNCHRO MIDI (OFF OU LINK), L’HORLOGE MIDI ENVOI ET RÉCEPTION RESTENT DES ROUTES INDÉPENDANTES : reçue, elle est comptée mais ne pilote ni tempo ni transport. L’HORLOGE MIDI n’a pas de canal : tous les appareils du port la voient. Les notes, contrôleurs et programmes MIDI, eux, circulent sur 16 canaux (omni ou canal choisi) et sont toujours reçus.'),
-        h('p', { class: 'rpara' }, 'LINK TAMBOUR fonctionne uniquement entre applications TAMBOUR. Le mode Ableton Link vers Ableton Live ou djay demande une autorisation multicast d’Apple qui n’est pas accordée à cette signature.')
+        h('p', { class: 'rpara' }, 'LINKKIT (ABLETON LINK) EXIGE L’AUTORISATION RÉSEAU LOCAL ET UN PROFIL DE SIGNATURE QUI PORTE L’ENTITLEMENT MULTICAST. LE REPLI LINK TAMBOUR, SANS MULTICAST, RESTE UTILISÉ QUAND LINKKIT N’EST PAS PRÉSENT DANS L’APP.')
       );
       return rows;
     },

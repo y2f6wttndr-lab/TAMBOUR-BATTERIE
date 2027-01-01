@@ -27,8 +27,8 @@ assert.ok(reglages.includes("seg(['OFF', 'LINK', 'MIDI']"), 'la SYNCHRO doit pro
 assert.ok(reglages.includes("line('MIDI CLOCK ENVOI'"), 'le réglage MIDI CLOCK ENVOI doit être indépendant de SYNCHRO');
 assert.ok(reglages.includes("line('MIDI CLOCK RÉCEPTION'"), 'le réglage MIDI CLOCK RÉCEPTION doit être indépendant de SYNCHRO');
 assert.ok(!/MIDI SEND|MIDI RECEIVE/.test(reglages), 'les anciens modes exclusifs MIDI SEND / MIDI RECEIVE ne doivent plus être proposés');
-assert.ok(reglages.includes("if (ST.syncMode === 'midi') {") && reglages.includes("line('RÔLE', roleSeg"),
-  'le rôle MAÎTRE/ESCLAVE ne s’applique qu’à la SYNCHRO MIDI (Ableton Link n’a pas de maître)');
+assert.ok(reglages.includes("if (ST.syncMode === 'link' || ST.syncMode === 'midi') {") && reglages.includes("line('RÔLE', roleSeg"),
+  'le rôle MAÎTRE/ESCLAVE doit être proposé en SYNCHRO LINK et MIDI');
 assert.ok(reglages.includes('Ableton Link') && reglages.includes('LINK :'),
   'la SYNCHRO LINK doit être présentée comme Ableton Link (LinkKit)');
 const lien = fs.readFileSync(path.join(ROOT, 'interface/ui-link.js'), 'utf8');

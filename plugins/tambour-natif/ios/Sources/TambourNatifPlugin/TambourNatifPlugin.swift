@@ -31,6 +31,7 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
         CAPPluginMethod(name: "linkSetPlaying", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "linkSetEnabled", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "linkSetStartStop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "linkSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "localLinkStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "localLinkStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "localLinkSend", returnType: CAPPluginReturnPromise),
@@ -73,6 +74,7 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
     ]
 
     private var link: ABLLinkRef?
+    private var linkActive = false
     // [DOSSIER MÉMOIRE] dossier choisi hors de l'app (iCloud Drive, Sur mon iPad).
     // Le signet est rangé dans le trousseau iOS : il survit à la fermeture de l'app
     // et, dans la mesure où iPadOS le conserve, à une réinstallation de même identifiant.
@@ -1085,9 +1087,44 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
 
     private func ensure() -> ABLLinkRef {
         if let l = link { return l }
+        // ABLLinkNew construit aussi la vue de réglages UIKit de LinkKit : elle doit
+        // être créée sur le thread principal, comme le recommande Ableton.
+        if !Thread.isMainThread {
+            return DispatchQueue.main.sync { self.ensure() }
+        }
         let l = ABLLinkNew(120)!
         link = l
         return l
+    }
+    // LinkKit range les interrupteurs « Link » et « Sync Start/Stop » dans ses préférences
+    // (NSUserDefaults). Son panneau officiel les écrit ; on écrit les mêmes clés pour que
+    // l'activation depuis TAMBOUR soit effective dès la création de l'instance.
+    private func setLinkEnabledPreference(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: "ABLLinkEnabledKey")
+        UserDefaults.standard.synchronize()
+    }
+    private func setStartStopPreference(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: "ABLStartStopSyncEnabled")
+        UserDefaults.standard.synchronize()
+    }
+    // Si l'interrupteur privé de LinkKit refuse le changement, on recrée l'instance :
+    // ABLLinkNew relit les préférences et applique l'état demandé.
+    private func recreateLink() -> ABLLinkRef {
+        if let old = link {
+            ABLLinkSetActive(old, false)
+            ABLLinkDelete(old)
+            link = nil
+        }
+        let l = ensure()
+        ABLLinkSetActive(l, linkActive)
+        return l
+    }
+    private func destroyLink() {
+        if let old = link {
+            ABLLinkSetActive(old, false)
+            ABLLinkDelete(old)
+            link = nil
+        }
     }
 
     // heure « maintenant » au sens de Link : hostTimeAtOutput (l'heure à laquelle le son atteint la sortie audio).
@@ -1104,51 +1141,77 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
     }
 
     @objc func linkEnable(_ call: CAPPluginCall) {
-        let l = ensure()
-        quantum = call.getDouble("quantum") ?? quantum
-        ABLLinkSetActive(l, call.getBool("on") ?? true)
-        call.resolve(["enabled": ABLLinkIsEnabled(l), "connected": ABLLinkIsConnected(l)])
+        let on = call.getBool("on") ?? true
+        DispatchQueue.main.async {
+            self.linkActive = on
+            self.setLinkEnabledPreference(on)
+            self.quantum = call.getDouble("quantum") ?? self.quantum
+            if on { self.setStartStopPreference(true) }
+            if !on {
+                self.destroyLink()
+                call.resolve(["enabled": false, "connected": false])
+                return
+            }
+            var l = self.ensure()
+            if ABLLinkIsEnabled(l) != on {
+                if let vc = self.linkSettingsVC(l), self.flipLinkSwitch(vc, "enableLink:", on), ABLLinkIsEnabled(l) == on {
+                    // Réglage LinkKit mis à jour par son propre panneau.
+                } else {
+                    l = self.recreateLink()
+                }
+            }
+            ABLLinkSetActive(l, on)
+            call.resolve(["enabled": ABLLinkIsEnabled(l), "connected": ABLLinkIsConnected(l)])
+        }
     }
 
     @objc func linkState(_ call: CAPPluginCall) {
-        guard let l = link else { call.resolve(["active": false]); return }
-        // [LINK] la page envoie sa mesure (quantum) à chaque lecture : pas besoin d'un autre appel pour la changer
-        if let q = call.getDouble("quantum"), q > 0 { quantum = q }
-        let st = ABLLinkCaptureAppSessionState(l)
-        // LECTURE SEULE : surtout PAS de ABLLinkCommitAppSessionState ici. La capture est un membre réutilisé de
-        // LinkKit (aucune fuite), et la commettre 30 fois par seconde republie un état périmé dans la session :
-        // avec un autre TAMBOUR qui fait la même chose, les deux se renvoyaient leur tempo/phase et la session
-        // ne se stabilisait jamais (ça marchait avec Ableton Live, qui ne se laisse pas écraser).
-        let t = outputHostTime()
-        call.resolve([
-            "active": true,
-            "enabled": ABLLinkIsEnabled(l),
-            "connected": ABLLinkIsConnected(l),
-            "peers": ABLLinkNumPeers(l),
-            "tempo": ABLLinkGetTempo(st),
-            "beat": ABLLinkBeatAtTime(st, t, quantum),
-            "phase": ABLLinkPhaseAtTime(st, t, quantum),
-            "playing": ABLLinkIsPlaying(st),
-            "startStop": ABLLinkIsStartStopSyncEnabled(l),
-            "quantum": quantum,
-            "hostMs": machMs(t)
-        ])
+        DispatchQueue.main.async {
+            guard let l = self.link else { call.resolve(["active": false]); return }
+            // [LINK] la page envoie sa mesure (quantum) à chaque lecture : pas besoin d'un autre appel pour la changer
+            if let q = call.getDouble("quantum"), q > 0 { self.quantum = q }
+            let st = ABLLinkCaptureAppSessionState(l)
+            // LECTURE SEULE : surtout PAS de ABLLinkCommitAppSessionState ici. La capture est un membre réutilisé de
+            // LinkKit (aucune fuite), et la commettre 30 fois par seconde republie un état périmé dans la session :
+            // avec un autre TAMBOUR qui fait la même chose, les deux se renvoyaient leur tempo/phase et la session
+            // ne se stabilisait jamais (ça marchait avec Ableton Live, qui ne se laisse pas écraser).
+            let t = self.outputHostTime()
+            call.resolve([
+                "active": true,
+                "enabled": ABLLinkIsEnabled(l),
+                "connected": ABLLinkIsConnected(l),
+                "peers": ABLLinkNumPeers(l),
+                "tempo": ABLLinkGetTempo(st),
+                "beat": ABLLinkBeatAtTime(st, t, self.quantum),
+                "phase": ABLLinkPhaseAtTime(st, t, self.quantum),
+                "playing": ABLLinkIsPlaying(st),
+                "startStop": ABLLinkIsStartStopSyncEnabled(l),
+                "quantum": self.quantum,
+                "hostMs": self.machMs(t)
+            ])
+        }
     }
 
     @objc func linkSetTempo(_ call: CAPPluginCall) {
-        let l = ensure()
-        let st = ABLLinkCaptureAppSessionState(l)
-        ABLLinkSetTempo(st, call.getDouble("bpm") ?? 120, outputHostTime())
-        ABLLinkCommitAppSessionState(l, st)
-        call.resolve()
+        let bpm = call.getDouble("bpm") ?? 120
+        DispatchQueue.main.async {
+            guard let l = self.link else { call.resolve(); return }
+            let st = ABLLinkCaptureAppSessionState(l)
+            ABLLinkSetTempo(st, bpm, self.outputHostTime())
+            ABLLinkCommitAppSessionState(l, st)
+            call.resolve()
+        }
     }
 
     @objc func linkSetPlaying(_ call: CAPPluginCall) {
-        let l = ensure()
-        let st = ABLLinkCaptureAppSessionState(l)
-        ABLLinkSetIsPlaying(st, call.getBool("playing") ?? false, outputHostTime())
-        ABLLinkCommitAppSessionState(l, st)
-        call.resolve()
+        let playing = call.getBool("playing") ?? false
+        DispatchQueue.main.async {
+            guard let l = self.link else { call.resolve(); return }
+            let st = ABLLinkCaptureAppSessionState(l)
+            ABLLinkSetIsPlaying(st, playing, self.outputHostTime())
+            ABLLinkCommitAppSessionState(l, st)
+            call.resolve()
+        }
     }
 
     // [LINK] la page de TAMBOUR a exactement trois réglages : LINK (ON/OFF), SYNC START/STOP, APPAREILS CONNECTÉS.
@@ -1169,20 +1232,71 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
     }
 
     @objc func linkSetEnabled(_ call: CAPPluginCall) {
+        let on = call.getBool("on") ?? true
         DispatchQueue.main.async {
-            let l = self.ensure()
-            guard let vc = self.linkSettingsVC(l) else { call.reject("Réglages Link indisponibles"); return }
-            guard self.flipLinkSwitch(vc, "enableLink:", call.getBool("on") ?? true) else { call.reject("Interrupteur Link indisponible"); return }
+            self.linkActive = on
+            self.setLinkEnabledPreference(on)
+            if on { self.setStartStopPreference(true) }
+            if !on {
+                self.destroyLink()
+                call.resolve(["enabled": false, "connected": false, "peers": 0])
+                return
+            }
+            var l = self.ensure()
+            if ABLLinkIsEnabled(l) != on {
+                if let vc = self.linkSettingsVC(l), self.flipLinkSwitch(vc, "enableLink:", on), ABLLinkIsEnabled(l) == on {
+                    // Interrupteur LinkKit mis à jour.
+                } else {
+                    l = self.recreateLink()
+                }
+            }
+            ABLLinkSetActive(l, on)
             call.resolve(["enabled": ABLLinkIsEnabled(l), "connected": ABLLinkIsConnected(l), "peers": ABLLinkNumPeers(l)])
         }
     }
 
     @objc func linkSetStartStop(_ call: CAPPluginCall) {
+        let on = call.getBool("on") ?? true
         DispatchQueue.main.async {
-            let l = self.ensure()
-            guard let vc = self.linkSettingsVC(l) else { call.reject("Réglages Link indisponibles"); return }
-            guard self.flipLinkSwitch(vc, "enableStartStopSync:", call.getBool("on") ?? true) else { call.reject("Interrupteur Link indisponible"); return }
+            self.setStartStopPreference(on)
+            guard let courant = self.link else {
+                // Aucune instance LinkKit encore créée : la préférence sera relue au prochain ABLLinkNew.
+                call.resolve(["startStop": on])
+                return
+            }
+            var l = courant
+            if ABLLinkIsStartStopSyncEnabled(l) != on {
+                if let vc = self.linkSettingsVC(l), self.flipLinkSwitch(vc, "enableStartStopSync:", on), ABLLinkIsStartStopSyncEnabled(l) == on {
+                    // Interrupteur Start/Stop de LinkKit mis à jour.
+                } else {
+                    l = self.recreateLink()
+                }
+            }
             call.resolve(["startStop": ABLLinkIsStartStopSyncEnabled(l)])
+        }
+    }
+
+    // [LINK] présente le panneau officiel de LinkKit (Link ON/OFF, Sync Start/Stop et liste
+    // des appareils connectés). C'est aussi une porte de secours si l'état LinkKit doit être
+    // vérifié ou réarmé à la main.
+    private func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let windows = scenes.flatMap { $0.windows }
+        var top = windows.first(where: { $0.isKeyWindow })?.rootViewController ?? windows.first?.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        if let nav = top as? UINavigationController { top = nav.visibleViewController ?? nav }
+        if let tab = top as? UITabBarController { top = tab.selectedViewController ?? tab }
+        return top
+    }
+
+    @objc func linkSettings(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let l = self.link else { call.reject("LINK N'EST PAS ACTIVÉ"); return }
+            guard let vc = self.linkSettingsVC(l) else { call.reject("RÉGLAGES LINKKIT INDISPONIBLES"); return }
+            guard let top = self.topViewController() else { call.reject("FENÊTRE INDISPONIBLE"); return }
+            let nav = UINavigationController(rootViewController: vc)
+            nav.modalPresentationStyle = .formSheet
+            top.present(nav, animated: true) { call.resolve(["shown": true]) }
         }
     }
 

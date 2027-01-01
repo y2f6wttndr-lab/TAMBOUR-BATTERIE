@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TAMBOUR BATTERIE — fabrique une IPA NON SIGNÉE.
+# TAMBOUR BATTERIE — fabrique une IPA signée ad hoc avec l'entitlement multicast (LinkKit).
 #
 #   TAMBOUR_ROLE=rythme bash scripts/build-ipa.sh
 #   TAMBOUR_ROLE=synthe bash scripts/build-ipa.sh
@@ -214,6 +214,8 @@ fi
 codesign --force --sign - --timestamp=none --entitlements "$ENT_PLIST" "$APP" \
   || die "signature ad hoc de l'app impossible"
 codesign -d --entitlements :- "$APP" >/dev/null 2>&1 || die "entitlements absents après signature"
+codesign -d --entitlements :- "$APP" 2>/dev/null | grep -q 'com.apple.developer.networking.multicast' \
+  || die "l'entitlement multicast manque dans la signature ad hoc (LinkKit sera muet)"
 
 echo "── fabrication de l'IPA"
 rm -rf out/Payload
@@ -238,4 +240,4 @@ shasum -a 256 "out/${APP_NAME}.ipa" | tee "out/SHA256SUMS" "out/SHA256SUMS-${ROL
 cp "out/version.txt" "out/version-${ROLE}.txt"
 
 du -h "out/${APP_NAME}.ipa" | sed 's/^/   /'
-echo "✓ out/${APP_NAME}.ipa — IPA NON SIGNÉE (à resigner avec Sideloadly, AltStore ou TrollStore)."
+echo "✓ out/${APP_NAME}.ipa — IPA ad hoc avec entitlement multicast (TrollStore ou profil payant avec multicast requis pour LinkKit)."

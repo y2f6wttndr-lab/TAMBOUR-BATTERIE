@@ -1,4 +1,4 @@
-# TAMBOUR BATTERIE COMPLÈTE — fabrique l'IPA NON SIGNÉE de la version complète (rôle unique FULL BUNDLE).
+# TAMBOUR BATTERIE COMPLÈTE — fabrique l'IPA ad hoc (entitlement multicast) de la version complète (rôle unique FULL BUNDLE).
 #
 #   push sur main/master → vérification puis IPA TAMBOUR BATTERIE (artefact, 30 jours)
 #   tag v1.2.0          → en plus, release GitHub avec l'IPA complète attachée
@@ -112,7 +112,7 @@ jobs:
             echo "| Rôle | \`FULL BUNDLE\` |"
             echo "| Identifiant | \`com.symphonikla.tambourbatterie\` |"
             echo ""
-            echo "IPA **signée ad hoc** avec l'entitlement multicast : la resigner avec un profil qui inclut \`com.apple.developer.networking.multicast\` (compte développeur Apple payant, entitlement accordé à l'App ID)."
+            echo "IPA **signée ad hoc** avec l'entitlement multicast. Pour LinkKit, l'installer **sans le retirer** : TrollStore (IPA ad hoc) ou signature avec un compte développeur Apple payant et un profil qui inclut \`com.apple.developer.networking.multicast\`. **Sideloadly avec un Apple ID gratuit retire cet entitlement : LinkKit ne voit alors aucun appareil.**"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Garder l'IPA
@@ -142,5 +142,5 @@ jobs:
             gh release create "$TAG" "out/TAMBOUR-BATTERIE.ipa" out/SHA256SUMS out/version.txt \
               out/SHA256SUMS-fullbundle out/version-fullbundle.txt \
               --title "TAMBOUR $TAG" \
-              --notes "IPA **signée ad hoc** avec l'entitlement multicast. La resigner avec Sideloadly, AltStore ou TrollStore avec un profil qui inclut \`com.apple.developer.networking.multicast\`."
+              --notes "IPA **signée ad hoc** avec l'entitlement multicast. Pour LinkKit, l'installer **sans le retirer** : TrollStore (IPA ad hoc) ou signature avec un compte développeur Apple payant et un profil qui inclut \`com.apple.developer.networking.multicast\`. Sideloadly avec un Apple ID gratuit retire cet entitlement : LinkKit ne voit alors aucun appareil."
           fi

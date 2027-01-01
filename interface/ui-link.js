@@ -161,7 +161,7 @@ const LINK = (() => {
   // Le LINK TAMBOUR local (Bonjour/UDP) ci-dessus reste le repli : pont sans LinkKit ou
   // anciens bancs d'essai. Link n'a ni maître ni ticks : on lit tempo, grille et phase
   // partagés dans l'état natif, calculé par ABLLinkBeatAtTime à l'heure de rendu audio.
-  const K = { on: false, st: null, err: '', busy: false, sent: 0, wasPlaying: false, linkPlaying: false, boucle: 0 };
+  const K = { on: false, st: null, err: '', busy: false, sent: 0, wasPlaying: false, linkPlaying: false, boucle: 0, tempoEnvoye: 0, playEnvoye: 0, imposerTransport: false };
   const kitDispo = () => {
     const p = P();
     return !!(p && p.linkEnable && p.linkState && p.linkSetTempo && p.linkSetEnabled);
@@ -173,35 +173,73 @@ const LINK = (() => {
     try {
       const p = P();
       let s; try { s = await p.linkState({ quantum: L.quantum }); } catch (e) { K.err = errText(e); return; }
+      const recu = performance.now();
+      const role = roleActif();
+      const peers = s ? (s.peers | 0) : 0;
       // `recuMs` : instant JS de la lecture Link. L'horloge MIDI dérivée de Link
       // extrapole le beat depuis cet instant (la lecture native a jusqu'à 33 ms).
-      K.st = s ? Object.assign({}, s, { recuMs: performance.now() }) : s;
+      // [RÔLE] LinkKit n'a pas de maître protocolaire : le rôle de TAMBOUR décide qui
+      // envoie les changements locaux. Le maître et l'esclave suivent tous deux la session.
+      const master = role === 'master';
+      const masterId = role === 'slave' && peers > 0 ? 'ableton-link' : '';
+      K.st = s ? Object.assign({}, s, { recuMs: recu, role: role === 'auto' ? '' : role, master, masterId, conflit: false }) : s;
       K.on = !!(s && s.enabled && s.active);
-      const peers = s ? (s.peers | 0) : 0;
       TB.sync.set('link', kitMode() && K.on && peers > 0);
       if (!s || !s.active || !s.enabled || !kitMode()) return;
-      // TEMPO : un changement fait ici part vers la session ; celui des autres est suivi
-      // sans être renvoyé tel quel (on ne réimpose pas notre tempo en permanence).
+      // TEMPO : le MAÎTRE (et l'ancien mode auto) envoie un changement local ; l'ESCLAVE
+      // ne l'envoie jamais. Tous suivent ensuite le tempo de la session Link.
       const bpm = TB.S.bpm;
       if (Math.abs(bpm - K.sent) > 0.004) {
-        K.sent = bpm;
-        try { await p.linkSetTempo({ bpm }); } catch (e) { /* rien */ }
-      } else if (peers > 0 && s.tempo && Math.abs(s.tempo - bpm) > 0.004) {
-        try { TB.setBpm(s.tempo); } catch (e) { /* rien */ }
-        K.sent = s.tempo;
-      }
-      // LECTURE / ARRÊT partagés (SYNC START/STOP de LinkKit).
-      if (s.startStop) {
-        if (s.playing !== K.linkPlaying) {
-          K.linkPlaying = s.playing;
-          if (s.playing && !TB.playing) { try { CTRL.fire('play'); } catch (e) { /* rien */ } }
-          else if (!s.playing && TB.playing) { try { CTRL.fire('stop'); } catch (e) { /* rien */ } }
-        } else if (TB.playing !== K.wasPlaying) {
-          try { p.linkSetPlaying({ playing: !!TB.playing }); } catch (e) { /* rien */ }
+        if (role !== 'slave') {
+          K.sent = bpm;
+          K.tempoEnvoye = recu;
+          try { await p.linkSetTempo({ bpm }); } catch (e) { /* rien */ }
         }
       }
+      const attendreTempo = recu - (K.tempoEnvoye || 0) < 600;
+      if (peers > 0 && s.tempo && !attendreTempo) {
+        if (Math.abs(s.tempo - TB.S.bpm) > 0.004) { try { TB.setBpm(s.tempo); } catch (e) { /* rien */ } }
+        K.sent = s.tempo;
+      }
+      // LECTURE / ARRÊT : le maître envoie son geste local ; l'esclave ne l'envoie jamais.
+      // Une variation venue de la session s'applique par transportDistant (elle traverse
+      // le verrou local d'un esclave).
+      const partage = !!s.startStop;
+      const joue = !!TB.playing;
+      // Au démarrage, le MAÎTRE impose son transport s'il diffère de celui de la session.
+      if (K.imposerTransport) {
+        K.imposerTransport = false;
+        if (partage && peers > 0 && role !== 'slave' && s.playing !== joue) {
+          K.linkPlaying = joue;
+          K.playEnvoye = recu;
+          K.wasPlaying = joue;
+          try { await p.linkSetPlaying({ playing: joue }); } catch (e) { /* rien */ }
+        }
+      }
+      if (partage) {
+        if (joue !== K.wasPlaying && role !== 'slave') {
+          K.linkPlaying = joue;
+          K.playEnvoye = recu;
+          K.wasPlaying = joue;
+          try { await p.linkSetPlaying({ playing: joue }); } catch (e) { /* rien */ }
+        }
+        const attendreJeu = recu - (K.playEnvoye || 0) < 600;
+        const changeSession = s.playing !== K.linkPlaying;
+        const corrigerEsclave = role === 'slave' && s.playing !== joue;
+        if (peers > 0 && !attendreJeu && (changeSession || corrigerEsclave)) {
+          K.linkPlaying = !!s.playing;
+          if (s.playing !== TB.playing) {
+            try {
+              if (typeof CTRL.transportDistant === 'function') CTRL.transportDistant(!!s.playing);
+              else CTRL.fire(s.playing ? 'play' : 'stop');
+            } catch (e) { /* rien */ }
+          }
+          K.wasPlaying = !!s.playing;
+        }
+      } else {
+        K.linkPlaying = !!s.playing;
+      }
       K.wasPlaying = !!TB.playing;
-      if (!s.startStop) K.linkPlaying = !!s.playing;
       // PHASE : la position Link est lue À L'HEURE DE RENDU par le natif (outputHostTime =
       // maintenant + latence de sortie + tampon). On la compare à la position que le
       // haut-parleur joue réellement, puis on ne corrige que par petits pas.
@@ -231,15 +269,20 @@ const LINK = (() => {
         if (p.linkSetEnabled) {
           const r = await p.linkSetEnabled({ on: true });
           K.on = !!(r && r.enabled);
+          if (!K.on) { K.err = 'LinkKit n’a pas pu être activé'; return false; }
         }
         // Lecture/arrêt partagés actifs par défaut : c'est le comportement attendu de LINK.
         if (p.linkSetStartStop) { try { await p.linkSetStartStop({ on: true }); } catch (e) { /* rien */ } }
+        K.sent = 0; K.tempoEnvoye = 0; K.playEnvoye = 0; K.linkPlaying = false;
+        K.wasPlaying = !!TB.playing;
+        // Le MAÎTRE impose son transport au démarrage ; l'ESCLAVE attend celui de la session.
+        K.imposerTransport = roleActif() !== 'slave';
       } else {
         try { if (p.linkSetEnabled) await p.linkSetEnabled({ on: false }); } catch (e) { /* rien */ }
         try { await p.linkEnable({ on: false }); } catch (e) { /* rien */ }
         K.on = false;
         K.st = K.st ? Object.assign({}, K.st, { enabled: false, peers: 0 }) : { active: false, enabled: false, peers: 0 };
-        K.sent = 0; K.linkPlaying = false;
+        K.sent = 0; K.wasPlaying = false; K.linkPlaying = false; K.tempoEnvoye = 0; K.playEnvoye = 0; K.imposerTransport = false;
         TB.sync.set('link', false);
       }
       kitDemarrer();
@@ -260,6 +303,13 @@ const LINK = (() => {
     if (modeActif() !== 'link') return true;
     if (K.on) { kitDemarrer(); return true; }
     return kitSetEnabled(true);
+  }
+  // [LINK] ouvre le panneau de réglages officiel de LinkKit (Link, Sync Start/Stop,
+  // appareils connectés). Il sert aussi de secours si l'activation automatique échoue.
+  async function openSettings() {
+    const p = P();
+    if (!p || !p.linkSettings) return false;
+    try { const r = await p.linkSettings(); K.err = ''; return !!(r && r.shown); } catch (e) { K.err = errText(e); return false; }
   }
 
   async function tick() {
@@ -632,7 +682,7 @@ const LINK = (() => {
   async function netConnect(s) { const p = P(); if (!p || !p.midiNetworkConnect) return null; try { return await p.midiNetworkConnect({ name: s.name, host: s.host, port: s.port }); } catch (e) { return null; } }
   async function netDisconnect(s) { const p = P(); if (!p || !p.midiNetworkDisconnect) return null; try { return await p.midiNetworkDisconnect({ name: s.name, host: s.host, port: s.port }); } catch (e) { return null; } }
   return {
-    activate, setEnabled, setStartStop, setQuantum, setOffset, midiNet, netList, netConnect, netDisconnect, tick,
+    activate, setEnabled, setStartStop, setQuantum, setOffset, midiNet, netList, netConnect, netDisconnect, tick, openSettings,
     get available() { const p = P(); return !!(p && ((p.linkEnable && p.linkState) || (p.localLinkStart && p.localLinkPoll))); },
     get on() { return kitDispo() ? K.on : L.on; }, get state() { return kitDispo() ? K.st : L.st; },
     get startStop() { return kitDispo() ? !!(K.st && K.st.startStop) : R.startStop; },
